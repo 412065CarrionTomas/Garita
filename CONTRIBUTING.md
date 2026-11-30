@@ -18,7 +18,8 @@ Reglas de trabajo con Git para el repositorio de Garita. Las convenciones de có
 - Nunca se commitea directo en `main` ni en `develop`: todo entra por pull request.
 - Nombres en minúscula y con guiones: `feature/lectura-nfc`, `fix/sync-offline`, `release/1.2.0`.
 - Las ramas `feature/*` y `fix/*` se integran con merge commit (`--no-ff`) para conservar la historia de cada tarea.
-- Al cerrar un `release/*` o `hotfix/*` en `main` se crea el tag `vX.Y.Z` siguiendo [SemVer](https://semver.org/lang/es/).
+- Al cerrar un `release/*` o `hotfix/*` en `main`, `release.yml` publica la imagen `ghcr.io/412065carriontomas/garita-api:X.Y.Z` y crea el tag `vX.Y.Z` con su GitHub Release, siguiendo [SemVer](https://semver.org/lang/es/). Un `hotfix/*` suma un parche a la última release. La rama de release va sin `v`: `release/1.4.0`.
+- Después de publicar, se abre a mano el pull request de `main` a `develop`.
 
 ### Flujo de una tarea
 
@@ -54,4 +55,4 @@ Refs: SCRUM-<n>
 
 - Título con el mismo formato que un commit.
 - Completar la plantilla: tarea de Jira, qué cambia y cómo se probó.
-- El pipeline de CI (lint, typecheck, test y build) debe pasar antes de mergear.
+- Son obligatorios para mergear a `main` y `develop`: lint, tipos, tests y build; integración de la API; búsqueda de secretos, y nombre de la rama.

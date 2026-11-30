@@ -65,3 +65,14 @@ El perfil `preview` genera un APK de distribución interna para instalar en los 
 | `CORS_ORIGINS`        | API        | Render                          |
 | `VITE_API_URL`        | Web        | Vercel                          |
 | `EXPO_PUBLIC_API_URL` | App        | EAS (entorno `preview`)         |
+
+## Ejecutar una versión publicada
+
+Cada release publica la imagen de la API en GHCR. Se ejecuta en cualquier equipo con Docker, con las variables de `apps/api/.env.example` en un archivo fuera del repositorio, sin comillas y con `FIREBASE_PRIVATE_KEY` en una sola línea (`\n` literales). Dentro del contenedor, `localhost` es el propio contenedor: usar la dirección real de PostgreSQL y Redis, o `host.docker.internal` en Docker Desktop.
+
+```bash
+docker run --rm --env-file ../garita.env ghcr.io/412065carriontomas/garita-api:1.4.0 npx prisma migrate deploy
+docker run -d --name garita-api -p 3000:3000 --env-file ../garita.env ghcr.io/412065carriontomas/garita-api:1.4.0
+```
+
+Para volver atrás se ejecuta la imagen anterior. Las migraciones no se revierten: deben ser compatibles con la versión anterior del código. Si el paquete es privado, antes hay que iniciar sesión con `docker login ghcr.io`.
