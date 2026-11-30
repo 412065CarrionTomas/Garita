@@ -126,3 +126,33 @@ jobs:
 
       - name: Tests de integración
         run: pnpm --filter api test:e2e
+
+  imagen-api:
+    name: Imagen Docker de la API
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Construir la imagen
+        run: docker build -f apps/api/Dockerfile -t garita-api .
+
+      - name: Aplicar migraciones y arrancar la API
+        env:
+          DATABASE_URL: postgresql://garita:garita@localhost:5432/garita
+          REDIS_URL: redis://localhost:6379
+          FIREBASE_PROJECT_ID: garita-ci
+          FIREBASE_CLIENT_EMAIL: ci@example.invalid
+        run: |
+          docker compose up -d --wait
+          # Firebase Admin exige una clave con formato válido; todas las claves son descartables.
+          FIREBASE_PRIVATE_KEY=$(openssl genrsa 2048)
+          QR_SIGNING_SECRET=$(openssl rand -hex 32)
+          SHIFT_CREDENTIAL_SECRET=$(openssl rand -hex 32)
+          export FIREBASE_PRIVATE_KEY QR_SIGNING_SECRET SHIFT_CREDENTIAL_SECRET
+          docker run --rm --network host -e DATABASE_URL garita-api npx prisma migrate deploy
+          docker run -d --name api --network host -e DATABASE_URL -e REDIS_URL \
+            -e FIREBASE_PROJECT_ID -e FIREBASE_CLIENT_EMAIL -e FIREBASE_PRIVATE_KEY \
+            -e QR_SIGNING_SECRET -e SHIFT_CREDENTIAL_SECRET garita-api
+          curl -fsS --retry 20 --retry-delay 2 --retry-all-errors \
+            http://localhost:3000/api/v1/health/ready || { docker logs api; exit 1; }
