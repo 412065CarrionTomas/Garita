@@ -1,0 +1,23 @@
+# Lista de permitidos: solo entra lo que compila la API.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!packages
+!apps/api
+!apps/web/package.json
+!apps/mobile/package.json
+
+# Nunca entran secretos ni artefactos locales.
+**/node_modules
+**/dist
+**/generated
+**/.turbo
+**/coverage
+**/*.tsbuildinfo
+**/.env
+**/.env.*
+**/*service-account*.json
+**/*.pem
+**/*.p8
+**/*.p12
