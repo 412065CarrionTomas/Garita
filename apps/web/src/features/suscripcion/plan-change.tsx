@@ -53,7 +53,7 @@ export function PlanChange({
         `/suscripcion/cambio-plan/simular?plan=${encodeURIComponent(planId)}`,
         planChangeSimulationSchema,
       ),
-    enabled: Boolean(planId),
+    enabled: canChange && Boolean(planId),
     staleTime: 0,
   });
   const needed = required ?? simulation.data?.guardSelectionRequired ?? null;

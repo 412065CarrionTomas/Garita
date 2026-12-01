@@ -32,7 +32,8 @@ it('no muestra "Invalid Date" con una fecha que no se entiende', () => {
   expect(fullDateTime('no es fecha', TZ)).toBe('—');
   expect(fullDate('no es fecha', TZ)).toBe('—');
   expect(clockTime('no es fecha', TZ)).toBe('—');
-  expect(shortRange('no es fecha', 'no es fecha', TZ)).not.toContain('Invalid');
+  expect(shortRange('no es fecha', 'no es fecha', TZ)).toBe('—');
+  expect(shortRange('2020-06-10T11:00:00Z', 'no es fecha', TZ)).toBe('—');
 });
 
 it('escribe demoras legibles', () => {

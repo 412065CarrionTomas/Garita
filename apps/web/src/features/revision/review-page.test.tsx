@@ -256,7 +256,7 @@ it('al cambiar de filtro no pide la primera ventana de la bandeja anterior', asy
   expect(screen.queryByText('No hay rondas en revisión')).not.toBeInTheDocument();
 });
 
-it('con la bandeja vacía, cambiar un filtro no abre un panel dividido vacío', async () => {
+it('con la bandeja vacía, cambiar un filtro muestra que está cargando', async () => {
   const user = userEvent.setup();
   const empty = { ...queue, count: 0, overdue: 0, total: 0, items: [] };
   jest.mocked(apiGet).mockImplementation((url, schema) => {
@@ -275,7 +275,8 @@ it('con la bandeja vacía, cambiar un filtro no abre un panel dividido vacío', 
   await waitFor(() => {
     expect(apiGet).toHaveBeenCalledWith(expect.stringContaining('predio=p1'), expect.anything());
   });
-  expect(screen.getByText('Ninguna ventana coincide con los filtros')).toBeVisible();
+  expect(screen.getByText('Cargando ventanas…')).toBeInTheDocument();
+  expect(screen.queryByText('Ninguna ventana coincide con los filtros')).not.toBeInTheDocument();
   expect(screen.queryByText('No quedan otras rondas en revisión.')).not.toBeInTheDocument();
 });
 
@@ -284,15 +285,18 @@ it('una página fuera de rango vuelve a la última sin cerrar la decisión abier
   window.history.replaceState({}, '', '/revision?pagina=2');
   let total = 25;
   jest.mocked(apiGet).mockImplementation((url, schema) => {
+    // La primera página tarda: la decisión tiene que seguir abierta mientras tanto.
+    if (url.includes('pagina=1&')) return new Promise<never>(() => undefined);
     const body = url.startsWith('/ventanas-ronda/en-revision')
-      ? { ...queue, total }
+      ? { ...queue, total, items: total > 10 ? queue.items : [] }
       : url.startsWith('/predios')
         ? [{ id: 'p1', name: 'Depósito' }]
         : detail;
     return Promise.resolve(schema.parse(body) as never);
   });
   const user = userEvent.setup();
-  renderPage('w1');
+  routeId = 'w1';
+  renderWithQueryClient(<ReviewPage />);
   const flagged = await screen.findByRole('region', { name: 'Lecturas a decidir (1)' });
   await user.click(within(flagged).getByRole('button', { name: 'Invalidar' }));
   expect(screen.getByRole('dialog')).toBeInTheDocument();
@@ -301,8 +305,9 @@ it('una página fuera de rango vuelve a la última sin cerrar la decisión abier
     window.dispatchEvent(new Event('visibilitychange'));
   });
   await waitFor(() => {
-    expect(window.location.search).toBe('');
+    expect(apiGet).toHaveBeenCalledWith(expect.stringContaining('pagina=1&'), expect.anything());
   });
+  expect(window.location.search).toBe('');
   expect(mockNavigate).not.toHaveBeenCalled();
   expect(screen.getByRole('dialog')).toBeInTheDocument();
 });

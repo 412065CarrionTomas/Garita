@@ -62,6 +62,7 @@ export const clockTime = (value: DateInput, timeZone?: string) =>
 
 /** "25/11, 08:00–16:00" si termina el mismo día; si no, "25/11, 22:00 – 26/11, 06:00". */
 export function shortRange(startsAt: DateInput, endsAt: DateInput, timeZone?: string) {
+  if ([startsAt, endsAt].some((value) => Number.isNaN(toDate(value).getTime()))) return '—';
   return fullDate(startsAt, timeZone) === fullDate(endsAt, timeZone)
     ? `${shortDateTime(startsAt, timeZone)}–${clockTime(endsAt, timeZone)}`
     : `${shortDateTime(startsAt, timeZone)} – ${shortDateTime(endsAt, timeZone)}`;

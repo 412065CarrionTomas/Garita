@@ -1,4 +1,5 @@
-import { screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithQueryClient } from '@/test/render';
 import { apiGet, apiPost } from '@/lib/api-client';
@@ -290,4 +291,22 @@ it('con la suscripción pausada no pide los planes ni ofrece anular la baja', as
   expect(await screen.findByText(/Baja a Ampliado programada/)).toBeVisible();
   expect(screen.queryByText(/Elegí el plan vigente/)).not.toBeInTheDocument();
   expect(apiGet).not.toHaveBeenCalledWith('/planes', expect.anything());
+});
+
+it('si la suscripción se cancela con un plan elegido, deja de simular el cambio', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const ui = (subscription: Omit<typeof current, 'cancelAt'> & { cancelAt: string | null }) => (
+    <QueryClientProvider client={client}>
+      <PlanChange subscription={subscription} />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(ui(current));
+  await screen.findByRole('option', { name: /Ampliado/ });
+  await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Nuevo plan' }), 'premium');
+  await screen.findByText(/Diferencia a pagar/);
+  rerender(ui({ ...current, cancelAt: simulation.effectiveAt }));
+  jest.mocked(apiGet).mockClear();
+  await client.invalidateQueries();
+  expect(apiGet).toHaveBeenCalledWith('/suscripcion/historial', expect.anything());
+  expect(apiGet).not.toHaveBeenCalledWith(expect.stringContaining('simular'), expect.anything());
 });

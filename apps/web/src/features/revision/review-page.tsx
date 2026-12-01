@@ -43,13 +43,11 @@ function useReviewQueue(filters: Record<string, string> & { estado: Estado }) {
   return useQuery({
     queryKey: ['revision', 'queue', query.toString()],
     queryFn: () => apiGet(`/ventanas-ronda/en-revision?${query.toString()}`, queueSchema),
-    // Otro filtro de la misma lista no la vacía; pendientes y resueltas nunca se mezclan. Una página
-    // vacía fuera de rango no sirve: al volver a la última, un "no hay" falso parpadearía.
-    placeholderData: (previous, previousQuery) => {
-      const shown = new URLSearchParams(previousQuery?.queryKey[2]);
-      const usable = Boolean(previous?.items.length) || shown.get('pagina') === '1';
-      return shown.get('estado') === filters.estado && usable ? previous : undefined;
-    },
+    // Otro filtro de la misma lista no la vacía; pendientes y resueltas nunca se mezclan.
+    placeholderData: (previous, previousQuery) =>
+      new URLSearchParams(previousQuery?.queryKey[2]).get('estado') === filters.estado
+        ? previous
+        : undefined,
     refetchInterval: 30_000,
   });
 }
@@ -237,6 +235,11 @@ export function ReviewPage() {
   // en la lista. Mientras se pide otro filtro, la bandeja vieja no elige nada.
   const selectedId = id ?? (queue.isPlaceholderData ? undefined : items[0]?.id);
 
+  // Sin filas de qué partir, lo anterior no dice nada de lo que se está pidiendo: se espera.
+  const waiting =
+    queue.isPending ||
+    (!selectedId && items.length === 0 && (queue.isPlaceholderData || outOfRange));
+
   return (
     <section className="space-y-4" aria-labelledby="review-title">
       <PageHeader
@@ -315,7 +318,7 @@ export function ReviewPage() {
       {notice && (
         <FloatingNotice key={notice.id} text={notice.text} tone={notice.tone} onClose={close} />
       )}
-      {queue.isPending && (
+      {waiting && (
         <div role="status" className="space-y-2">
           <span className="sr-only">Cargando ventanas…</span>
           {[0, 1, 2, 3].map((i) => (
@@ -331,7 +334,7 @@ export function ReviewPage() {
           </Button>
         </Alert>
       )}
-      {data && !selectedId && !outOfRange && items.length === 0 && (
+      {data && !selectedId && !waiting && items.length === 0 && (
         <EmptyState
           action={
             hasFilters ? (

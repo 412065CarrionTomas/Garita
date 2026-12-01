@@ -41,6 +41,10 @@ const notice: z.infer<typeof noticeSchema> = {
   site: { name: 'Depósito', minutesToSignal: 200 },
   shift: { startsAt: '2030-01-01T22:00:00Z', endsAt: '2035-01-02T06:00:00Z' },
 };
+const { VITE_FIREBASE_MESSAGING_SENDER_ID, VITE_FIREBASE_VAPID_KEY } = env;
+afterEach(() => {
+  Object.assign(env, { VITE_FIREBASE_MESSAGING_SENDER_ID, VITE_FIREBASE_VAPID_KEY });
+});
 beforeEach(() => {
   jest.clearAllMocks();
   jest.mocked(apiGet).mockResolvedValue([] as never);
@@ -221,6 +225,8 @@ it('un equipo activado mientras se pedía la lista no se borra con esa respuesta
     window.dispatchEvent(new Event(STATUS_EVENT));
   });
   answers[0]?.([]);
+  // Recién acá terminó de procesarse la respuesta.
+  expect(await screen.findByText(/Todavía no activaste/)).toBeInTheDocument();
   expect(localStorage.getItem('garita-notification-device-id')).toBe('d2');
 });
 
@@ -265,6 +271,4 @@ it('al quitar este equipo también borra su token push y la lista se pide una so
     expect(deleteToken).toHaveBeenCalled();
   });
   expect(listRequests()).toBe(2);
-  env.VITE_FIREBASE_MESSAGING_SENDER_ID = '';
-  env.VITE_FIREBASE_VAPID_KEY = '';
 });
