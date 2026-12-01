@@ -271,6 +271,48 @@ it('valida el diálogo y resuelve una alerta confirmada por otra persona', async
   });
 });
 
+it('abre en lo que falta resolver y muestra la respuesta de cada alerta', async () => {
+  jest.mocked(apiGet).mockImplementation((path) =>
+    Promise.resolve(
+      path === '/predios'
+        ? [alert.site]
+        : {
+            items: [
+              alert,
+              {
+                ...alert,
+                id: '019cbfe6-bdb0-7000-8000-123456789013',
+                status: 'confirmed',
+                confirmedAt: '2026-10-13T06:26:30.000Z',
+                confirmedBy: { id: 'laura', name: 'Laura Gómez' },
+              },
+            ],
+            total: 2,
+            activeCount: 1,
+            openCount: 2,
+            page: 1,
+            pageSize: 10,
+          },
+    ),
+  );
+  renderWithQueryClient(
+    <MemoryRouter>
+      <PanicListPage />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByRole('button', { name: 'Sin resolver (2)' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  expect(apiGet).toHaveBeenCalledWith(
+    '/alertas-panico?pagina=1&porPagina=10&estado=open',
+    expect.anything(),
+  );
+  expect(screen.getByText('en 1 min 30 s')).toBeVisible();
+  expect(screen.getByText(/Sin respuesta hace/)).toBeVisible();
+  expect(screen.getAllByText(/Sin resolver hace/)).toHaveLength(2);
+});
+
 it('filtra el historial por predio y estado', async () => {
   jest
     .mocked(apiGet)
@@ -360,7 +402,7 @@ it('indica SMS, falta de verificación y número diferente también en el listad
       <PanicListPage />
     </MemoryRouter>,
   );
-  expect(await screen.findByText('Por SMS')).toBeVisible();
+  expect(await screen.findByText('SMS, en 15 min 0 s')).toBeVisible();
   expect(screen.getByText('No verificada')).toBeVisible();
   expect(screen.getByText('El número no coincide')).toBeVisible();
 });

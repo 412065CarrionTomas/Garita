@@ -1,5 +1,9 @@
 import { ConflictException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import type { ResolvePanicAlertRequest, panicAlertsQuerySchema } from '@garita/shared';
+import {
+  localDateTimeToUtc,
+  type ResolvePanicAlertRequest,
+  type panicAlertsQuerySchema,
+} from '@garita/shared';
 import type { z } from 'zod';
 import { CLOCK, type Clock } from '../../common/clock';
 import { REALTIME_PORT, type RealtimePort } from '../../common/ports/realtime.port';
@@ -12,6 +16,7 @@ import { PrismaService } from '../prisma/prisma.service';
 const summaryInclude = {
   site: { select: { id: true, name: true } },
   guard: { select: { firstName: true, lastName: true, phone: true } },
+  confirmedBy: { select: { id: true, firstName: true, lastName: true } },
 } satisfies Prisma.PanicAlertInclude;
 type Summary = Prisma.PanicAlertGetPayload<{ include: typeof summaryInclude }>;
 const person = (user: { id: string; firstName: string; lastName: string } | null) =>
@@ -27,31 +32,57 @@ export class PanicAttentionService {
     @Inject(REALTIME_PORT) private readonly realtime: RealtimePort,
   ) {}
 
-  async list(filters: z.infer<typeof panicAlertsQuerySchema>, user?: AuthenticatedUser) {
+  async list(filters: z.infer<typeof panicAlertsQuerySchema>, user: AuthenticatedUser) {
+    const visible = suspendedVisiblePanicWhere(user);
     const where: Prisma.PanicAlertWhereInput = {
-      ...suspendedVisiblePanicWhere(user),
-      ...(filters.estado ? { status: filters.estado } : {}),
+      ...visible,
+      ...(filters.estado
+        ? { status: filters.estado === 'open' ? { not: 'resolved' } : filters.estado }
+        : {}),
       ...(filters.predio ? { siteId: filters.predio } : {}),
+      ...(filters.vigilador ? { guardId: filters.vigilador } : {}),
+      ...(filters.desde || filters.hasta
+        ? { triggeredAt: await this.dayRange(filters.desde, filters.hasta, user) }
+        : {}),
     };
-    const [items, total, activeCount] = await Promise.all([
+    const [items, total, activeCount, openCount] = await Promise.all([
       this.prisma.tenantPrisma.panicAlert.findMany({
         where,
         include: summaryInclude,
-        orderBy: [{ receivedAt: 'desc' }, { id: 'desc' }],
+        // Primero lo que hay que atender: activas, confirmadas y resueltas (el orden del enum).
+        orderBy: [{ status: 'asc' }, { receivedAt: 'desc' }, { id: 'desc' }],
         skip: (filters.pagina - 1) * filters.porPagina,
         take: filters.porPagina,
       }),
       this.prisma.tenantPrisma.panicAlert.count({ where }),
+      this.prisma.tenantPrisma.panicAlert.count({ where: { ...visible, status: 'active' } }),
       this.prisma.tenantPrisma.panicAlert.count({
-        where: { ...suspendedVisiblePanicWhere(user), status: 'active' },
+        where: { ...visible, status: { not: 'resolved' } },
       }),
     ]);
     return {
       items: items.map((row) => this.summary(row)),
       total,
       activeCount,
+      openCount,
       page: filters.pagina,
       pageSize: filters.porPagina,
+    };
+  }
+
+  /** Días de calendario (los dos incluidos) en la zona de la empresa. */
+  private async dayRange(
+    desde: string | undefined,
+    hasta: string | undefined,
+    user: AuthenticatedUser,
+  ) {
+    const company = await this.prisma.tenantPrisma.company.findUniqueOrThrow({
+      where: { id: user.companyId },
+      select: { timezone: true },
+    });
+    return {
+      ...(desde ? { gte: localDateTimeToUtc(desde, 0, company.timezone) } : {}),
+      ...(hasta ? { lt: localDateTimeToUtc(hasta, 1440, company.timezone) } : {}),
     };
   }
 
@@ -62,7 +93,6 @@ export class PanicAttentionService {
       include: {
         ...summaryInclude,
         company: { select: { timezone: true } },
-        confirmedBy: { select: { id: true, firstName: true, lastName: true } },
         resolvedBy: { select: { id: true, firstName: true, lastName: true } },
         smsDeliveries: {
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
@@ -77,10 +107,7 @@ export class PanicAttentionService {
       latitude: row.latitude === null ? null : Number(row.latitude),
       longitude: row.longitude === null ? null : Number(row.longitude),
       accuracyMeters: row.accuracyMeters === null ? null : Number(row.accuracyMeters),
-      confirmedBy: person(row.confirmedBy),
       resolvedBy: person(row.resolvedBy),
-      resolvedAt: row.resolvedAt?.toISOString() ?? null,
-      outcome: row.outcome,
       resolutionComment: row.resolutionComment,
       smsDeliveries: row.smsDeliveries.map((delivery) => ({
         ...delivery,
@@ -147,7 +174,10 @@ export class PanicAttentionService {
       triggeredAt: row.triggeredAt.toISOString(),
       receivedAt: row.receivedAt.toISOString(),
       confirmedAt: row.confirmedAt?.toISOString() ?? null,
+      confirmedBy: person(row.confirmedBy),
       escalatedAt: row.escalatedAt?.toISOString() ?? null,
+      resolvedAt: row.resolvedAt?.toISOString() ?? null,
+      outcome: row.outcome,
       site: row.site,
       guard: { name: `${row.guard.firstName} ${row.guard.lastName}`, phone: row.guard.phone },
     };

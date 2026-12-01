@@ -58,11 +58,16 @@ export const resolvePanicAlertRequestSchema = z.object({
 });
 export type ResolvePanicAlertRequest = z.infer<typeof resolvePanicAlertRequestSchema>;
 
-/** Supervisor/admin inbox; the active count ignores the current filters. */
+/** Supervisor/admin inbox; the active and open counts ignore the current filters. */
 export const panicAlertsQuerySchema = z
   .object({
-    estado: z.enum(PANIC_STATUSES).optional(),
+    /** `open`: las que falta resolver (activas y confirmadas). */
+    estado: z.enum([...PANIC_STATUSES, 'open']).optional(),
     predio: z.string().min(1).max(100).optional(),
+    vigilador: z.string().min(1).max(100).optional(),
+    /** Día en que se envió, en la zona de la empresa; los dos incluidos. */
+    desde: z.iso.date().optional(),
+    hasta: z.iso.date().optional(),
     pagina: z.coerce.number().int().min(1).max(100000).default(1),
     porPagina: pageSizeSchema,
   })
@@ -79,7 +84,10 @@ export const panicAlertSummarySchema = z.object({
   site: z.object({ id: z.string(), name: z.string() }),
   guard: z.object({ name: z.string(), phone: z.string().nullable() }),
   confirmedAt: isoDateTime.nullable(),
+  confirmedBy: z.object({ id: z.string(), name: z.string() }).nullable().default(null),
   escalatedAt: isoDateTime.nullable(),
+  resolvedAt: isoDateTime.nullable().default(null),
+  outcome: z.enum(PANIC_OUTCOMES).nullable().default(null),
 });
 
 export const panicAlertDetailSchema = panicAlertSummarySchema.extend({
@@ -88,10 +96,7 @@ export const panicAlertDetailSchema = panicAlertSummarySchema.extend({
   latitude: z.number().nullable(),
   longitude: z.number().nullable(),
   accuracyMeters: z.number().nullable(),
-  confirmedBy: z.object({ id: z.string(), name: z.string() }).nullable(),
-  resolvedAt: isoDateTime.nullable(),
   resolvedBy: z.object({ id: z.string(), name: z.string() }).nullable(),
-  outcome: z.enum(PANIC_OUTCOMES).nullable(),
   resolutionComment: z.string().nullable(),
   smsDeliveries: z.array(
     z.object({
