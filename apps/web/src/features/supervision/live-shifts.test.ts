@@ -1,0 +1,60 @@
+import type { ShiftRow } from './contracts';
+import { compareByUrgency, liveBadge, liveStage, matchesFilter } from './live-shifts';
+
+const now = Date.parse('2030-01-01T12:00:00Z');
+const row = (change: Partial<ShiftRow>): ShiftRow => ({
+  id: 's',
+  site: { id: 'p', name: 'Predio' },
+  startsAt: '2030-01-01T08:00:00Z',
+  endsAt: '2030-01-01T16:00:00Z',
+  status: 'in_progress',
+  syncStatus: null,
+  assignment: null,
+  windows: {},
+  ...change,
+});
+
+it('separa lo vigente de lo próximo y lo terminado', () => {
+  expect(liveStage(row({}), now)).toBe('live');
+  expect(liveStage(row({ endsAt: '2030-01-01T11:00:00Z' }), now)).toBe('live');
+  expect(liveStage(row({ status: 'scheduled' }), now)).toBe('live');
+  expect(liveStage(row({ status: 'unassigned', startsAt: '2030-01-01T14:00:00Z' }), now)).toBe(
+    'upcoming',
+  );
+  expect(liveStage(row({ status: 'auto_closed' }), now)).toBe('finished');
+  expect(liveStage(row({ status: 'without_guard', endsAt: '2030-01-01T11:00:00Z' }), now)).toBe(
+    'finished',
+  );
+});
+
+it('junta los problemas, vigentes o no', () => {
+  expect(matchesFilter(row({ status: 'uncovered' }), 'problems', now)).toBe(true);
+  expect(matchesFilter(row({ windows: { late: 1 } }), 'problems', now)).toBe(true);
+  expect(matchesFilter(row({ status: 'no_show' }), 'problems', now)).toBe(true);
+  expect(matchesFilter(row({}), 'problems', now)).toBe(false);
+  expect(matchesFilter(row({ status: 'auto_closed' }), 'problems', now)).toBe(false);
+});
+
+it('ordena por urgencia y después por lo que termina antes', () => {
+  const rows = [
+    row({ id: 'normal-tarde' }),
+    row({ id: 'normal-antes', endsAt: '2030-01-01T13:00:00Z' }),
+    row({ id: 'tardia', windows: { late: 1 } }),
+    row({ id: 'sin-cobertura', status: 'uncovered' }),
+    row({ id: 'sin-iniciar', status: 'scheduled' }),
+  ];
+  expect(rows.sort((a, b) => compareByUrgency(a, b, now)).map(({ id }) => id)).toEqual([
+    'sin-cobertura',
+    'sin-iniciar',
+    'tardia',
+    'normal-antes',
+    'normal-tarde',
+  ]);
+});
+
+it('un turno que todavía no empezó no figura como no iniciado', () => {
+  expect(liveBadge(row({ status: 'scheduled', startsAt: '2030-01-01T14:00:00Z' }), now).label).toBe(
+    'Programado',
+  );
+  expect(liveBadge(row({ status: 'scheduled' }), now).label).toBe('No iniciado');
+});

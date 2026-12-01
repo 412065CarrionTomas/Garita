@@ -1,0 +1,66 @@
+import type { StatusTone } from '@/components/status-badge';
+import { shiftLabels, shiftTones, type ShiftRow } from './contracts';
+
+/** En qué momento está un turno de hoy: define qué se ve al entrar a En vivo. */
+export type LiveStage = 'live' | 'upcoming' | 'finished';
+export type LiveFilter = 'live' | 'problems' | 'upcoming' | 'finished';
+
+const FINISHED = new Set<ShiftRow['status']>([
+  'closed',
+  'auto_closed',
+  'no_show',
+  'cancelled',
+  'cancelled_by_suspension',
+]);
+
+export const isLate = (row: ShiftRow) => (row.windows.late ?? 0) > 0;
+export const isOff = (row: ShiftRow) =>
+  row.syncStatus?.status === 'sin_contacto' || row.syncStatus?.status === 'esperando_hasta';
+
+export function liveStage(row: ShiftRow, now: number): LiveStage {
+  if (FINISHED.has(row.status)) return 'finished';
+  // En curso sigue vigente aunque se haya pasado de hora: todavía no cerró.
+  if (row.status === 'in_progress') return 'live';
+  if (Date.parse(row.endsAt) <= now) return 'finished';
+  return Date.parse(row.startsAt) > now ? 'upcoming' : 'live';
+}
+
+const withoutGuard = (row: ShiftRow) =>
+  row.status === 'without_guard' || row.status === 'unassigned';
+
+/** Qué tan urgente es, de más a menos; null si el turno viene bien. */
+function urgency(row: ShiftRow, now: number): number | null {
+  if (row.status === 'uncovered') return 0;
+  const stage = liveStage(row, now);
+  if (withoutGuard(row)) return stage === 'live' ? 1 : 5;
+  // En hora y sin iniciar.
+  if (row.status === 'scheduled' && stage === 'live') return 2;
+  if (row.status === 'in_progress' && isLate(row)) return 3;
+  if (row.status === 'in_progress' && isOff(row)) return 4;
+  return row.status === 'no_show' ? 6 : null;
+}
+
+export const hasProblem = (row: ShiftRow, now: number) => urgency(row, now) !== null;
+
+export function matchesFilter(row: ShiftRow, filter: LiveFilter, now: number) {
+  return filter === 'problems' ? hasProblem(row, now) : liveStage(row, now) === filter;
+}
+
+/** Lo urgente arriba; a igual urgencia, lo que termina antes (lo terminado, lo último primero). */
+export function compareByUrgency(a: ShiftRow, b: ShiftRow, now: number) {
+  const rank = (row: ShiftRow) => urgency(row, now) ?? 9;
+  const byEnd = Date.parse(a.endsAt) - Date.parse(b.endsAt);
+  const finished = liveStage(a, now) === 'finished' && liveStage(b, now) === 'finished';
+  return rank(a) - rank(b) || (finished ? -byEnd : byEnd);
+}
+
+/** El sello de la fila: lo más importante que hay que saber del turno ahora. */
+export function liveBadge(row: ShiftRow, now: number): { label: string; tone: StatusTone } {
+  if (row.status === 'in_progress' && isLate(row)) return { label: 'Tardía', tone: 'warning' };
+  if (row.status === 'in_progress' && isOff(row)) return { label: 'Sin señal', tone: 'neutral' };
+  // "No iniciado" antes de hora es lo normal: todavía es un turno programado.
+  if (row.status === 'scheduled' && liveStage(row, now) === 'upcoming')
+    return { label: 'Programado', tone: 'neutral' };
+  if (row.status === 'scheduled') return { label: shiftLabels.scheduled, tone: 'warning' };
+  return { label: shiftLabels[row.status], tone: shiftTones[row.status] };
+}

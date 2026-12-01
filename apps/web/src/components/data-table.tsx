@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { compareValues, isEmpty, type DataColumnType, type SortValue } from '@/lib/compare-values';
 import { Pagination } from '@/components/pagination';
@@ -70,6 +70,7 @@ export function DataTable<T>({
   label,
   className,
   rowClassName,
+  rowProps,
   sortable = true,
   sort: serverSort,
   onSortChange,
@@ -81,6 +82,8 @@ export function DataTable<T>({
   label: string;
   className?: string;
   rowClassName?: (row: T) => string | undefined;
+  /** Lo demás que necesite la fila (p. ej. marcarla junto con un mapa). */
+  rowProps?: (row: T) => ComponentProps<'tr'> & { 'data-state'?: string };
   /** false en listas paginadas en el servidor: ordenar solo la página visible confunde. */
   sortable?: boolean;
   /**
@@ -316,7 +319,7 @@ export function DataTable<T>({
         </TableHeader>
         <TableBody>
           {shown.map((row) => (
-            <TableRow key={getRowId(row)} className={rowClassName?.(row)}>
+            <TableRow key={getRowId(row)} className={rowClassName?.(row)} {...rowProps?.(row)}>
               {visible.map((column) => (
                 <TableCell
                   key={column.id}

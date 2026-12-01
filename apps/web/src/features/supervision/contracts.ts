@@ -36,7 +36,10 @@ export const shiftListSchema = z.array(
     status: shiftStatusSchema,
     syncStatus: syncStatusSchema.nullable(),
     assignment: z
-      .object({ guard: z.object({ firstName: z.string(), lastName: z.string() }).nullable() })
+      .object({
+        guardId: z.string().nullish(),
+        guard: z.object({ firstName: z.string(), lastName: z.string() }).nullable(),
+      })
       .nullable(),
     windows: z.record(z.string(), z.number()),
   }),
@@ -140,7 +143,7 @@ export const shiftLabels: Record<z.infer<typeof shiftStatusSchema>, string> = {
   in_progress: 'En curso',
   uncovered: 'Sin cobertura',
   closed: 'Cerrado',
-  auto_closed: 'Cerrado automáticamente',
+  auto_closed: 'Cierre automático',
   no_show: 'No presentado',
   without_guard: 'Sin vigilador',
   unassigned: 'Sin vigilador',

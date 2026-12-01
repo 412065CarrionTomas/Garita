@@ -51,6 +51,13 @@ const row = {
   assignment: { guard: { firstName: 'Pedro', lastName: 'Díaz' } },
   windows: {},
 };
+// Vigente: empezó hace una hora y termina en siete.
+const liveRow = {
+  ...row,
+  startsAt: new Date(Date.now() - 3_600_000).toISOString(),
+  endsAt: new Date(Date.now() + 7 * 3_600_000).toISOString(),
+  assignment: { guardId: 'g1', guard: { firstName: 'Pedro', lastName: 'Díaz' } },
+};
 const detail = {
   id: 's1',
   site: { ...row.site, connectivityType: 'without_signal', minutesToSignal: 200 },
@@ -131,7 +138,7 @@ beforeEach(() => {
           ? detail
           : path.includes('/reemplazos')
             ? [{ id: 'u2', firstName: 'Juan', lastName: 'Pérez' }]
-            : [row]) as never,
+            : [liveRow]) as never,
       ),
     );
 });
@@ -145,22 +152,49 @@ it('muestra estados, hora de contacto y filtros operables con teclado', async ()
   expect(
     await screen.findByText(`Sin contacto desde ${time(row.syncStatus.since)} (quedan 2 eventos)`),
   ).toBeInTheDocument();
-  expect(screen.getByText('En curso', { selector: '[data-slot="badge"]' })).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: 'Tardías' }));
-  expect(screen.getByText('Sin rondas en este estado')).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: 'Sin señal' }));
+  // Sin señal: es lo más importante del turno en curso.
   expect(screen.getByText('Sin señal', { selector: '[data-slot="badge"]' })).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: 'Todas' }));
+  const status = screen.getByLabelText('Qué turnos ver');
+  expect(status).toHaveValue('live');
+  await userEvent.selectOptions(status, 'finished');
+  expect(screen.getByText('Todavía no terminó ningún turno')).toBeInTheDocument();
+  await userEvent.selectOptions(status, 'problems');
   expect(screen.getByRole('link', { name: 'Depósito Ruta 9' })).toHaveAttribute(
     'href',
     '/supervision/turnos/s1',
   );
 });
 
+it('filtra por predio o vigilador, con buscador o desplegables', async () => {
+  jest.mocked(apiGet).mockResolvedValue([
+    liveRow,
+    {
+      ...liveRow,
+      id: 's2',
+      site: { id: 'p2', name: 'Torre Alvear' },
+      assignment: { guardId: 'g2', guard: { firstName: 'Ana', lastName: 'Paz' } },
+    },
+  ] as never);
+  renderWithQueryClient(
+    <MemoryRouter>
+      <SupervisionPage />
+    </MemoryRouter>,
+  );
+  await screen.findByRole('link', { name: 'Torre Alvear' });
+  await userEvent.selectOptions(screen.getByLabelText('Vigilador'), 'g1');
+  expect(screen.queryByRole('link', { name: 'Torre Alvear' })).not.toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByLabelText('Vigilador'), '');
+  await userEvent.type(screen.getByRole('searchbox'), 'ana');
+  expect(screen.getByRole('link', { name: 'Torre Alvear' })).toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: 'Depósito Ruta 9' })).not.toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByLabelText('Predio'), 'p1');
+  expect(screen.getByText('Ningún turno coincide con los filtros')).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Quitar los filtros' }));
+  expect(screen.getAllByRole('link')).toHaveLength(2);
+});
+
 it('al pasar el mouse marca solo ese turno aunque el predio tenga otro', async () => {
-  jest
-    .mocked(apiGet)
-    .mockResolvedValue([row, { ...row, id: 's2', startsAt: '2030-01-02T08:00:00Z' }] as never);
+  jest.mocked(apiGet).mockResolvedValue([liveRow, { ...liveRow, id: 's2' }] as never);
   renderWithQueryClient(
     <MemoryRouter>
       <SupervisionPage />
@@ -179,13 +213,14 @@ it.each([
   ['no_show', 'No presentado'],
   ['uncovered', 'Sin cobertura'],
 ])('destaca %s', async (status, label) => {
-  jest.mocked(apiGet).mockResolvedValue([{ ...row, status, syncStatus: null }] as never);
+  jest.mocked(apiGet).mockResolvedValue([{ ...liveRow, status, syncStatus: null }] as never);
   renderWithQueryClient(
     <MemoryRouter>
       <SupervisionPage />
     </MemoryRouter>,
   );
-  expect(await screen.findByText(label)).toBeInTheDocument();
+  await userEvent.selectOptions(await screen.findByLabelText('Qué turnos ver'), 'problems');
+  expect(await screen.findByText(label, { selector: '[data-slot="badge"]' })).toBeInTheDocument();
 });
 
 it.each([
@@ -194,7 +229,7 @@ it.each([
 ])('muestra %s', async (status, expected) => {
   jest.mocked(apiGet).mockResolvedValue([
     {
-      ...row,
+      ...liveRow,
       syncStatus:
         status === 'sincronizando'
           ? { status, pendingCount: 2 }
@@ -417,10 +452,16 @@ it('soporta 100 turnos simultáneos', async () => {
   expect(await screen.findAllByRole('link', { name: /^Predio / })).toHaveLength(100);
 });
 
-it('filtra por rondas tardías y resume las ventanas en casilleros', async () => {
+it('junta las tardías en los problemas y resume las ventanas en casilleros', async () => {
   jest.mocked(apiGet).mockResolvedValue([
-    { ...row, windows: { complete: 2, late: 1, pending: 1 } },
-    { ...row, id: 's2', site: { id: 'p2', name: 'Torre Alvear' }, windows: { complete: 4 } },
+    { ...liveRow, windows: { complete: 2, late: 1, pending: 1 } },
+    {
+      ...liveRow,
+      syncStatus: null,
+      id: 's2',
+      site: { id: 'p2', name: 'Torre Alvear' },
+      windows: { complete: 4 },
+    },
   ] as never);
   renderWithQueryClient(
     <MemoryRouter>
@@ -429,7 +470,7 @@ it('filtra por rondas tardías y resume las ventanas en casilleros', async () =>
   );
   expect(await screen.findByRole('link', { name: 'Torre Alvear' })).toBeInTheDocument();
   expect(screen.getByRole('img', { name: /4 de 4 ventanas a tiempo/ })).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: 'Tardías' }));
+  await userEvent.selectOptions(screen.getByLabelText('Qué turnos ver'), 'problems');
   expect(screen.queryByRole('link', { name: 'Torre Alvear' })).not.toBeInTheDocument();
   expect(screen.getByText('Tardía', { selector: '[data-slot="badge"]' })).toBeInTheDocument();
 });

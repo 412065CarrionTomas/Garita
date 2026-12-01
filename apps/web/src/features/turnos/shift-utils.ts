@@ -69,7 +69,7 @@ export const SHIFT_STATES: Partial<Record<string, { label: string; tone: StatusT
   unassigned: { label: 'Sin vigilador', tone: 'warning' },
   in_progress: { label: 'En curso', tone: 'success' },
   closed: { label: 'Cerrado', tone: 'info' },
-  auto_closed: { label: 'Cerrado por el sistema', tone: 'warning' },
+  auto_closed: { label: 'Cierre automático', tone: 'warning' },
   cancelled: { label: 'Cancelado', tone: 'neutral' },
   cancelled_by_suspension: { label: 'Cancelado por suspensión', tone: 'neutral' },
   no_show: { label: 'No presentado', tone: 'danger' },
