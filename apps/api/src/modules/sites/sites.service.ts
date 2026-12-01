@@ -143,10 +143,16 @@ export class SitesService {
 
   /** Da de alta el cliente y, en la misma transacción, la persona que recibe la invitación. */
   async createClient(input: ClientInput, adminId: string, companyId: string) {
-    const { firstName, lastName, email, position } = input;
+    const { firstName, lastName, email } = input;
     let clientId = '';
     const user = await this.users.create(
-      { firstName, lastName, email, position, role: 'client' },
+      {
+        firstName,
+        lastName,
+        email,
+        position: clientData(input).position ?? undefined,
+        role: 'client',
+      },
       adminId,
       companyId,
       async (tx) => {
@@ -168,7 +174,11 @@ export class SitesService {
   /** El contacto del cliente es el usuario del portal con su mismo correo. */
   private findContact(client: { id: string; email: string }) {
     return this.prisma.tenantPrisma.user.findFirst({
-      where: { clientId: client.id, role: 'client', email: client.email },
+      where: {
+        clientId: client.id,
+        role: 'client',
+        email: { equals: client.email, mode: 'insensitive' },
+      },
     });
   }
 
@@ -176,7 +186,9 @@ export class SitesService {
     await this.resources.findOwnedOrThrow('Client', id);
     const current = await this.prisma.tenantPrisma.client.findUniqueOrThrow({ where: { id } });
     const contact = await this.findContact(current);
-    const emailChanged = contact !== null && contact.email !== input.email;
+    // Hay correos anteriores guardados con mayúsculas: para Firebase son el mismo.
+    const emailChanged =
+      contact !== null && contact.email.toLowerCase() !== input.email.toLowerCase();
     if (emailChanged) {
       // El correo es único entre empresas: la consulta de sistema es necesaria.
       if (await this.prisma.systemPrisma.user.findUnique({ where: { email: input.email } }))
@@ -189,10 +201,11 @@ export class SitesService {
         throw error;
       }
     }
-    const client = await this.prisma.tenantPrisma
+    const { client, contactStatus } = await this.prisma.tenantPrisma
       .$transaction(async (tx) => {
-        if (contact)
-          await tx.user.update({
+        const updated =
+          contact &&
+          (await tx.user.update({
             where: { id: contact.id },
             data: {
               firstName: input.firstName,
@@ -200,14 +213,18 @@ export class SitesService {
               email: input.email,
               position: clientData(input).position,
             },
-          });
+          }));
         // El enlace que salió al correo anterior deja de servir.
         if (emailChanged)
           await tx.invitation.updateMany({
             where: { userId: contact.id, usedAt: null, replacedAt: null },
             data: { replacedAt: this.clock.now() },
           });
-        return tx.client.update({ where: { id }, data: clientData(input) });
+        return {
+          client: await tx.client.update({ where: { id }, data: clientData(input) }),
+          // Releído acá: pudo activar su cuenta desde la consulta de arriba.
+          contactStatus: updated?.status,
+        };
       })
       .catch(async (error: unknown) => {
         // Compensación: sin esto la persona entraría con un correo que Garita no conoce.
@@ -225,7 +242,7 @@ export class SitesService {
       });
     this.logger.log({ event: 'client_updated', actorUserId: adminId, clientId: id, emailChanged });
     const resent =
-      emailChanged && contact.status === 'invitation_pending'
+      emailChanged && contactStatus === 'invitation_pending'
         ? await this.users.resend(contact.id, adminId)
         : null;
     return { ...client, invitationStatus: resent?.invitationStatus ?? null };

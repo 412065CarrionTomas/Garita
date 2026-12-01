@@ -32,7 +32,7 @@ function setup() {
         { id: 'u2', firebaseUid: 'f2' },
       ]),
       findFirst: jest.fn().mockResolvedValue(null),
-      update: jest.fn(),
+      update: jest.fn().mockResolvedValue({ status: 'invitation_pending' }),
       updateMany: jest.fn(),
     },
     shift: {
@@ -249,11 +249,26 @@ describe('contacto único del cliente', () => {
   it('no reenvía si la cuenta ya está activa ni toca Firebase si el correo no cambia', async () => {
     const { service, db, firebase, users } = setup();
     db.user.findFirst.mockResolvedValue({ ...contact, status: 'active' });
+    db.user.update.mockResolvedValue({ ...contact, status: 'active' });
     await service.updateClient('client', input, 'admin');
     expect(users.resend).not.toHaveBeenCalled();
     firebase.setEmail.mockClear();
     await service.updateClient('client', { ...input, email: contact.email }, 'admin');
     expect(firebase.setEmail).not.toHaveBeenCalled();
+  });
+
+  it('no reenvía si activó su cuenta durante la edición ni cambia el acceso por mayúsculas', async () => {
+    const { service, db, firebase, users } = setup();
+    db.user.findFirst.mockResolvedValue(contact);
+    db.user.update.mockResolvedValueOnce({ ...contact, status: 'active' });
+    await expect(service.updateClient('client', input, 'admin')).resolves.toMatchObject({
+      invitationStatus: null,
+    });
+    firebase.setEmail.mockClear();
+    db.user.findFirst.mockResolvedValue({ ...contact, email: 'OLD@example.invalid' });
+    await service.updateClient('client', { ...input, email: 'old@example.invalid' }, 'admin');
+    expect(firebase.setEmail).not.toHaveBeenCalled();
+    expect(users.resend).not.toHaveBeenCalled();
   });
 
   it('rechaza un correo en uso y restaura Firebase si falla la base', async () => {

@@ -26,7 +26,7 @@ export const clientInputSchema = z.object({
     .trim()
     .regex(/^\+?[0-9 ().-]{7,30}$/, 'Ingresá un teléfono válido'),
   /** Recibe la invitación y es el inicio de sesión de la persona en el portal. */
-  email: z.email('Ingresá un correo válido').max(320),
+  email: z.email('Ingresá un correo válido').max(320).toLowerCase(),
   /** Se guarda solo con dígitos para que el índice único no dependa de los guiones. */
   taxId: z
     .string()

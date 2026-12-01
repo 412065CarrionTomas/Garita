@@ -262,6 +262,23 @@ describe('SubscriptionsService.syncPreapproval', () => {
     });
   });
 
+  it('marks a subscription that was active and got cancelled in Mercado Pago, not an abandoned checkout', async () => {
+    for (const [before, data] of [
+      ['authorized', { cancelRequestedAt: NOW }],
+      ['pending', {}],
+    ] as const) {
+      const { service, db, mercadoPago } = setup({
+        local: { id: 'sub-1', companyId: 'company-1', status: before, cancelRequestedAt: null },
+      });
+      mercadoPago.getPreapproval.mockResolvedValue({ id: 'mp-1', status: 'cancelled' });
+      await service.syncPreapproval('mp-1');
+      expect(db.subscription.update).toHaveBeenCalledWith({
+        where: { id: 'sub-1' },
+        data: { status: 'cancelled', nextChargeAt: null, lastFailureReason: null, ...data },
+      });
+    }
+  });
+
   it('links by external reference a webhook that arrives before the preapproval id is stored', async () => {
     const { service, db, mercadoPago } = setup();
     db.subscription.findUnique

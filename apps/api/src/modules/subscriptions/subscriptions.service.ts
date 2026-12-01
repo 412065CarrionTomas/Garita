@@ -408,6 +408,12 @@ export class SubscriptionsService {
         nextChargeAt,
         lastFailureReason:
           status === 'authorized' ? null : (lastRejected?.payment?.status_detail ?? null),
+        // Cancelled on Mercado Pago's side after being active: not an abandoned checkout, get() shows it.
+        ...(status === 'cancelled' &&
+        (subscription.status === 'authorized' || subscription.status === 'paused') &&
+        !subscription.cancelRequestedAt
+          ? { cancelRequestedAt: this.clock.now() }
+          : {}),
       },
     });
     if (
