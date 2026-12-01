@@ -22,7 +22,7 @@ import type { ShiftDetail, ShiftRow } from '@/features/supervision/contracts';
 export function useRealtime(enabled: boolean) {
   const queryClient = useQueryClient();
   const [connected, setConnected] = useState(false);
-  const [incident, setIncident] = useState('');
+  const [incident, setIncident] = useState<{ id: number; text: string } | null>(null);
   const [announcement, setAnnouncement] = useState('');
 
   useEffect(() => {
@@ -118,7 +118,8 @@ export function useRealtime(enabled: boolean) {
         site = match?.[1]?.site.name;
       }
       const message = `Incidente nuevo en ${site ?? 'un predio'}`;
-      setIncident(message);
+      // Con `id` propio, dos incidentes seguidos en el mismo predio avisan las dos veces.
+      setIncident((previous) => ({ id: (previous?.id ?? 0) + 1, text: message }));
       setAnnouncement(message);
     });
     socket.connect();
@@ -132,7 +133,7 @@ export function useRealtime(enabled: boolean) {
     incident,
     announcement,
     dismissIncident: () => {
-      setIncident('');
+      setIncident(null);
     },
   };
 }

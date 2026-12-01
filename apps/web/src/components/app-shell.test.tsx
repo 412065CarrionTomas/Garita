@@ -39,6 +39,7 @@ function renderShell({
           homePath="/turnos"
           sections={sections}
           accountLinks={[{ path: '/suscripcion', title: 'Suscripción y cobros' }]}
+          notificationsPath="/preferencias"
           alert={alert}
           notice={notice}
           userName="Ana Pérez"
@@ -90,7 +91,11 @@ it('el menú de la cuenta cambia el tema, enlaza la configuración y cierra sesi
   expect(document.documentElement).not.toHaveClass('dark');
   expect(localStorage.getItem('garita-theme')).toBe('light');
 
-  expect(screen.getByText('Sin activar en este dispositivo')).toBeInTheDocument();
+  // El estado de las notificaciones es un enlace a la pantalla que lo resuelve.
+  expect(screen.getByRole('menuitem', { name: /Notificaciones/ })).toHaveAttribute(
+    'href',
+    '/preferencias',
+  );
   expect(screen.getByRole('menuitem', { name: 'Suscripción y cobros' })).toHaveAttribute(
     'href',
     '/suscripcion',

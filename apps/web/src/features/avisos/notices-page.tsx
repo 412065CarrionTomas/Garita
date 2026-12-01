@@ -37,6 +37,7 @@ import { clockTime, fullDateTime, shortDateTime, shortRange } from '@/lib/format
 import { useFloatingNotice } from '@/lib/use-floating-notice';
 import { cn } from '@/lib/utils';
 import { DEFAULT_PAGE_SIZE, lastPage } from '@/lib/page-items';
+import { useAccountSuspension } from '../cuenta/suspendida/use-account-suspension';
 import { noticeLabels, noticeMark, noticeTone, resolutionLabels } from './labels';
 
 type Notice = z.infer<typeof noticeSchema>;
@@ -143,6 +144,7 @@ export function NoticesPage() {
   });
   const open = notices.data?.openCount ?? 0;
   const unseen = notices.data?.unseenOpenCount ?? 0;
+  const suspended = useAccountSuspension();
   const client = useQueryClient();
   const { notice: result, notify, close } = useFloatingNotice();
   const [confirming, setConfirming] = useState(false);
@@ -201,7 +203,9 @@ export function NoticesPage() {
             : undefined
         }
         counters={
-          unseen > 0 && (
+          // Con la cuenta suspendida la API solo deja marcar de a uno.
+          unseen > 0 &&
+          !suspended && (
             <Button
               variant="outline"
               className="h-10"

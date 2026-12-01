@@ -1,18 +1,19 @@
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import type { z } from 'zod';
 import type { noticeSchema } from '@garita/shared';
-import { apiGet, apiPut, apiPost } from '@/lib/api-client';
+import { apiDelete, apiGet, apiPut, apiPost } from '@/lib/api-client';
 import { renderWithQueryClient } from '@/test/render';
 import { NoticeActions } from './notice-actions';
 import { NoticeRow } from './notice-row';
-import { NotificationPreferencesPage } from './notification-preferences-page';
+import { NotificationPreferencesPage } from '../notificaciones/notification-preferences-page';
 
 jest.mock('@/lib/api-client', () => ({
   apiGet: jest.fn(),
   apiPut: jest.fn(),
   apiPost: jest.fn(),
+  apiDelete: jest.fn(),
   ApiError: class extends Error {},
 }));
 const notice: z.infer<typeof noticeSchema> = {
@@ -58,7 +59,11 @@ it.each([
   },
 );
 it('el interruptor tiene etiqueta, aria-checked y confirmación anunciada al guardar', async () => {
-  jest.mocked(apiGet).mockResolvedValue({ shift_not_started: true });
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path) =>
+      Promise.resolve((path === '/dispositivos' ? [] : { shift_not_started: true }) as never),
+    );
   jest.mocked(apiPut).mockResolvedValue({ shift_not_started: false });
   renderWithQueryClient(
     <MemoryRouter>
@@ -68,7 +73,7 @@ it('el interruptor tiene etiqueta, aria-checked y confirmación anunciada al gua
   const toggle = await screen.findByRole('switch', { name: 'Notificarme los turnos no iniciados' });
   expect(toggle).toHaveAttribute('aria-checked', 'true');
   await userEvent.setup().click(toggle);
-  expect(await screen.findByRole('status')).toHaveTextContent('Preferencia guardada.');
+  expect(await screen.findByText('Silenciaste los turnos no iniciados.')).toBeInTheDocument();
   expect(toggle).toHaveAttribute('aria-checked', 'false');
   expect(apiPut).toHaveBeenCalledWith(
     '/mis-preferencias/notificaciones',
@@ -111,7 +116,11 @@ it('muestra motivo, actor y las dos horas reales del cierre recibido tarde', () 
   expect(screen.getByText('Motivo').nextSibling).toHaveTextContent('Me descompuse');
 });
 it('conserva el estado del interruptor si guardar falla', async () => {
-  jest.mocked(apiGet).mockResolvedValue({ shift_not_started: true });
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path) =>
+      Promise.resolve((path === '/dispositivos' ? [] : { shift_not_started: true }) as never),
+    );
   jest.mocked(apiPut).mockRejectedValue(new Error('offline'));
   renderWithQueryClient(
     <MemoryRouter>
@@ -122,4 +131,43 @@ it('conserva el estado del interruptor si guardar falla', async () => {
   await userEvent.setup().click(toggle);
   expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos guardar');
   expect(toggle).toHaveAttribute('aria-checked', 'true');
+});
+
+it('lista los dispositivos, marca el actual y lo quita', async () => {
+  localStorage.setItem('garita-notification-device-id', 'd1');
+  const device = {
+    id: 'd1',
+    kind: 'web',
+    platform: 'web',
+    label: 'Chrome en Windows' as string | null,
+    createdAt: '2026-11-01T10:00:00Z',
+    lastSeenAt: '2026-11-20T10:00:00Z',
+  };
+  let devices = [device, { ...device, id: 'd2', label: null, platform: 'android' }];
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path) =>
+      Promise.resolve((path === '/dispositivos' ? devices : { shift_not_started: true }) as never),
+    );
+  jest.mocked(apiDelete).mockImplementation(() => {
+    devices = devices.slice(1);
+    return Promise.resolve({ ok: true } as never);
+  });
+  renderWithQueryClient(
+    <MemoryRouter>
+      <NotificationPreferencesPage />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByText('Este dispositivo', { selector: 'span' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Quitar Android' })).toBeInTheDocument();
+  expect(screen.getAllByText('Siempre activa')).toHaveLength(7);
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Quitar Chrome en Windows' }));
+  expect(await screen.findByText(/Dispositivo quitado/)).toBeInTheDocument();
+  expect(apiDelete).toHaveBeenCalledWith('/dispositivos/d1', expect.anything());
+  expect(localStorage.getItem('garita-notification-device-id')).toBeNull();
+  await waitFor(() => {
+    expect(
+      screen.queryByRole('button', { name: 'Quitar Chrome en Windows' }),
+    ).not.toBeInTheDocument();
+  });
 });

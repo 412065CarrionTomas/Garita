@@ -1,44 +1,100 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { env } from '@/config/env';
 import { NotificationControl } from './notification-control';
+import { deviceLabel } from './notifications';
 
 const originalUserAgent = navigator.userAgent;
+const setUserAgent = (value: string) => {
+  Object.defineProperty(navigator, 'userAgent', { configurable: true, value });
+};
+const setPermission = (permission: NotificationPermission, requestPermission = jest.fn()) => {
+  Object.defineProperty(window, 'Notification', {
+    configurable: true,
+    value: { permission, requestPermission },
+  });
+};
 
 beforeEach(() => {
-  env.VITE_FIREBASE_MESSAGING_SENDER_ID = '';
-  env.VITE_FIREBASE_VAPID_KEY = '';
-  Object.defineProperty(navigator, 'userAgent', { configurable: true, value: originalUserAgent });
+  localStorage.clear();
+  env.VITE_FIREBASE_MESSAGING_SENDER_ID = 'sender';
+  env.VITE_FIREBASE_VAPID_KEY = 'vapid';
+  setUserAgent(originalUserAgent);
   window.matchMedia = jest.fn().mockReturnValue({ matches: false }) as typeof window.matchMedia;
+  Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: {} });
+  setPermission('default');
+  globalThis.ResizeObserver = jest.fn().mockImplementation(() => ({
+    observe: jest.fn(),
+    unobserve: jest.fn(),
+    disconnect: jest.fn(),
+  }));
 });
 
-it('indica cuando falta la configuración pública de FCM', async () => {
+it('sin configuración o ya activas, no muestra la campana', () => {
+  env.VITE_FIREBASE_VAPID_KEY = '';
+  const { unmount } = render(<NotificationControl />);
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  unmount();
+  env.VITE_FIREBASE_VAPID_KEY = 'vapid';
+  setPermission('granted');
+  localStorage.setItem('garita-notification-device-id', 'd1');
   render(<NotificationControl />);
-  fireEvent.click(screen.getByRole('button', { name: 'Activar notificaciones' }));
-  expect(await screen.findByRole('status')).toHaveTextContent('Notificaciones no configuradas');
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
 });
 
 it('explica cómo instalar el panel en iPhone antes de pedir permiso', async () => {
-  env.VITE_FIREBASE_MESSAGING_SENDER_ID = 'sender';
-  env.VITE_FIREBASE_VAPID_KEY = 'vapid';
-  Object.defineProperty(navigator, 'userAgent', { configurable: true, value: 'iPhone' });
+  setUserAgent('iPhone');
   render(<NotificationControl />);
-  fireEvent.click(screen.getByRole('button', { name: 'Activar notificaciones' }));
-  expect(await screen.findByRole('status')).toHaveTextContent(
-    'Primero agregá el panel a la pantalla de inicio',
-  );
+  await userEvent.click(screen.getByRole('button', { name: /falta instalar el panel/ }));
+  expect(screen.getByRole('dialog')).toHaveTextContent('agregá el panel a la pantalla de inicio');
 });
 
-it('muestra instrucciones cuando los permisos ya fueron rechazados', async () => {
-  env.VITE_FIREBASE_MESSAGING_SENDER_ID = 'sender';
-  env.VITE_FIREBASE_VAPID_KEY = 'vapid';
-  Object.defineProperty(window, 'Notification', {
-    configurable: true,
-    value: { permission: 'denied' },
-  });
+it('bloqueadas: explica solo este equipo y el globo se cierra', async () => {
+  setPermission('denied');
   render(<NotificationControl />);
-  fireEvent.click(screen.getByRole('button', { name: 'Activar notificaciones' }));
-  const status = await screen.findByRole('status');
-  expect(status).toHaveTextContent('Android: permití las notificaciones');
-  expect(status).toHaveTextContent('iPhone: en iOS 16.4 o posterior');
-  expect(status).toHaveTextContent('Computadora: permití las notificaciones');
+  await userEvent.click(screen.getByRole('button', { name: /bloqueadas/ }));
+  const help = screen.getByRole('dialog');
+  expect(help).toHaveTextContent('a la izquierda de la dirección');
+  expect(help).not.toHaveTextContent('Ajustes');
+  await userEvent.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: /bloqueadas/ }));
+  await userEvent.click(screen.getByRole('button', { name: 'Cerrar' }));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+});
+
+it('si el permiso cambia en el navegador, el globo y la campana se van solos', async () => {
+  setPermission('denied');
+  render(<NotificationControl />);
+  await userEvent.click(screen.getByRole('button', { name: /bloqueadas/ }));
+  setPermission('granted');
+  localStorage.setItem('garita-notification-device-id', 'd1');
+  act(() => {
+    window.dispatchEvent(new Event('focus'));
+  });
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+});
+
+it('si se rechaza el permiso al pedirlo, muestra cómo permitirlas', async () => {
+  const request = jest.fn(() => {
+    setPermission('denied');
+    return Promise.resolve('denied');
+  });
+  setPermission('default', request);
+  render(<NotificationControl />);
+  await userEvent.click(screen.getByRole('button', { name: 'Activar notificaciones' }));
+  expect(request).toHaveBeenCalledTimes(1);
+  await waitFor(() => {
+    expect(screen.getByRole('dialog')).toHaveTextContent('elegí Permitir');
+  });
+});
+
+it.each([
+  ['Mozilla/5.0 (Windows NT 10.0) Chrome/150.0 Safari/537.36', 'Chrome en Windows'],
+  ['Mozilla/5.0 (Windows NT 10.0) Chrome/150.0 Safari/537.36 Edg/150.0', 'Edge en Windows'],
+  ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1', 'Safari en iPhone'],
+  ['Mozilla/5.0 (Linux; Android 15) Chrome/150.0 Safari/537.36', 'Chrome en Android'],
+])('reconoce el equipo para la lista de dispositivos (%s)', (userAgent, label) => {
+  expect(deviceLabel(userAgent)).toBe(label);
 });

@@ -22,6 +22,6 @@ Al crear un aviso mutable se consultan preferencias push=false de su empresa y s
 
 ## Panel y comprobación manual
 
-`/avisos/preferencias` se enlaza desde Avisos. El Switch tiene etiqueta visible, estado accesible y confirmación role=status. Los tres avisos abiertos reutilizan ReassignDialog para reasignar, cubrir o asignar. `aviso.actualizado` ya invalida lista y detalle mediante la clave avisos.
+`/preferencias` se enlaza desde el menú de la cuenta (`/avisos/preferencias` redirige). Muestra el estado de este dispositivo, qué se notifica (los obligatorios como "Siempre activa") y los dispositivos registrados. El Switch tiene nombre accesible y el resultado se confirma en un aviso flotante. Los tres avisos abiertos reutilizan ReassignDialog para reasignar, cubrir o asignar. `aviso.actualizado` ya invalida lista y detalle mediante la clave avisos.
 
 Pendiente en un panel con push real y lector de pantalla: BDD 1 (no iniciado y reasignación), BDD 3 (silenciar solo un supervisor), BDD 4 (motivo, autor y cubrir), BDD 6 (sin vigilador y asignación); verificar claro/oscuro, 360 px, Tab y Escape. Los tests automatizados no reemplazan estas verificaciones.
