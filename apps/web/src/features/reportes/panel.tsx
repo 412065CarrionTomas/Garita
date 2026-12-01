@@ -38,7 +38,7 @@ export function Panel({
         role="group"
         aria-labelledby={titleId}
         tabIndex={0}
-        className={cn('min-h-0 flex-1 overflow-auto', bodyClassName)}
+        className={cn('relative min-h-0 flex-1 overflow-auto', bodyClassName)}
       >
         {children}
       </div>

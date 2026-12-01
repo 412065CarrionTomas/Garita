@@ -26,14 +26,14 @@ it('filtra por estado, contadores y búsqueda, y salta de página por número', 
   await user.selectOptions(screen.getByRole('combobox', { name: 'Estado' }), 'unknown');
   await waitFor(() => {
     expect(apiGet).toHaveBeenLastCalledWith(
-      '/sms-recibidos?pagina=1&porPagina=20&estado=unknown',
+      '/sms-recibidos?pagina=1&porPagina=10&estado=unknown',
       expect.anything(),
     );
   });
   await user.click(screen.getByRole('button', { name: 'Página 2' }));
   await waitFor(() => {
     expect(apiGet).toHaveBeenLastCalledWith(
-      '/sms-recibidos?pagina=2&porPagina=20&estado=unknown',
+      '/sms-recibidos?pagina=2&porPagina=10&estado=unknown',
       expect.anything(),
     );
   });
@@ -44,7 +44,7 @@ it('filtra por estado, contadores y búsqueda, y salta de página por número', 
   await user.type(screen.getByRole('searchbox', { name: 'Buscar SMS' }), 'ayuda');
   await waitFor(() => {
     expect(apiGet).toHaveBeenLastCalledWith(
-      '/sms-recibidos?pagina=1&porPagina=20&buscar=ayuda',
+      '/sms-recibidos?pagina=1&porPagina=10&buscar=ayuda',
       expect.anything(),
     );
   });
@@ -86,14 +86,14 @@ it('muestra remitente, horas y enlace de la alerta asociada', async () => {
   await userEvent.click(screen.getByRole('button', { name: /Origen/ }));
   await waitFor(() => {
     expect(apiGet).toHaveBeenLastCalledWith(
-      '/sms-recibidos?pagina=1&porPagina=20&orden=origen&sentido=asc',
+      '/sms-recibidos?pagina=1&porPagina=10&orden=origen&sentido=asc',
       expect.anything(),
     );
   });
   await userEvent.click(await screen.findByRole('button', { name: /Origen/ }));
   await waitFor(() => {
     expect(apiGet).toHaveBeenLastCalledWith(
-      '/sms-recibidos?pagina=1&porPagina=20&orden=origen&sentido=desc',
+      '/sms-recibidos?pagina=1&porPagina=10&orden=origen&sentido=desc',
       expect.anything(),
     );
   });

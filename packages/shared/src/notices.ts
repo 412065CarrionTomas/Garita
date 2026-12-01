@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { pageSizeValueSchema } from './pagination';
 
 /**
  * Sprint 4 contract for the supervisor notices (HU-17, HU-35, HU-44): what the panel lists and what each emitter
@@ -64,7 +65,7 @@ export const noticesQuerySchema = z.object({
   siteId: z.string().min(1).optional(),
   /** Sin `pageSize` vienen todos (el contador del menú y el tiempo real los usan así). */
   page: z.coerce.number().int().min(1).max(100000).default(1),
-  pageSize: z.coerce.number().int().min(1).max(50).optional(),
+  pageSize: pageSizeValueSchema.optional(),
 });
 export type NoticesQuery = z.infer<typeof noticesQuerySchema>;
 

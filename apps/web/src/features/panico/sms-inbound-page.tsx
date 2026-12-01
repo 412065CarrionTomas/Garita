@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { Skeleton } from '@/components/ui/skeleton';
-import { lastPage } from '@/lib/page-items';
+import { DEFAULT_PAGE_SIZE, lastPage, type PageSize } from '@/lib/page-items';
 import { apiGet } from '@/lib/api-client';
 import { useDebouncedSearch } from '@/lib/use-debounced-search';
 import { cn } from '@/lib/utils';
@@ -32,7 +32,7 @@ const dateTime = (iso: string) =>
 export function SmsInboundPage() {
   const [estado, setEstado] = useState('');
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
   // Orden elegido en el encabezado; sin elegir, lo más nuevo primero.
   const [sort, setSort] = useState<DataSort>(null);
   // Busca solo cuando se deja de tipear, sin botón de buscar.

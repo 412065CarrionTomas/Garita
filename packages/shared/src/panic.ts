@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { fieldLocationSchema } from './field/shift-execution';
 import { deviceClockSchema } from './field/trusted-time';
+import { pageSizeSchema } from './pagination';
 
 /**
  * Sprint 4 contract for the panic alert: the app sends it (HU-21, HU-22, HU-23), the panel attends it (HU-24) and the
@@ -63,7 +64,7 @@ export const panicAlertsQuerySchema = z
     estado: z.enum(PANIC_STATUSES).optional(),
     predio: z.string().min(1).max(100).optional(),
     pagina: z.coerce.number().int().min(1).max(100000).default(1),
-    porPagina: z.coerce.number().int().min(1).max(50).default(25),
+    porPagina: pageSizeSchema,
   })
   .strict();
 

@@ -32,6 +32,7 @@ import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Skeleton } from '@/components/ui/skeleton';
 import { ApiError, apiGet, apiPost } from '@/lib/api-client';
 import { errorMessage } from '@/lib/error-message';
+import { parsePageSize } from '@/lib/page-items';
 import { loadAvailableGuards } from '../personal/available-guards';
 import { ReassignDialog } from '../supervision/reassign-dialog';
 import { ShiftEditor, type ShiftEditorTarget } from './shift-form-dialog';
@@ -137,7 +138,7 @@ export function ShiftsPage() {
     return Number.isInteger(number) && number >= 1 && number <= max ? number : fallback;
   };
   const page = positive(value('pagina'), 1, Number.MAX_SAFE_INTEGER);
-  const pageSize = positive(value('porPagina'), 25, 100);
+  const pageSize = parsePageSize(value('porPagina'));
   const orden = (SHIFT_LIST_ORDERS as readonly string[]).includes(value('orden'))
     ? value('orden')
     : 'inicio:desc';

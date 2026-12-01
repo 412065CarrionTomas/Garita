@@ -22,6 +22,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { apiGet } from '@/lib/api-client';
+import { parsePageSize } from '@/lib/page-items';
 import { cn } from '@/lib/utils';
 import {
   ClassificationBadge,
@@ -90,7 +91,7 @@ export function IncidentsTable() {
   const [params, setParams] = useSearchParams();
   const value = (key: FilterKey) => params.get(key) ?? '';
   const page = Number(params.get('pagina') ?? '1') || 1;
-  const pageSize = Number(params.get('porPagina') ?? '25') || 25;
+  const pageSize = parsePageSize(params.get('porPagina'));
   const orden = params.get('orden') ?? 'fecha:desc';
   const update = (changes: Record<string, string | number | null>, resetPage = true) => {
     setParams(

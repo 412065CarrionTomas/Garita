@@ -133,7 +133,7 @@ export function SupervisionPage() {
           onChange={setFilter}
         />
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto border-t border-input">
+      <div className="relative min-h-0 flex-1 overflow-y-auto border-t border-input">
         {isPending ? (
           <RowsSkeleton />
         ) : isError ? (

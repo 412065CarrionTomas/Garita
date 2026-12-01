@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { cn } from '@/lib/utils';
-import { lastPage } from '@/lib/page-items';
+import { DEFAULT_PAGE_SIZE, lastPage } from '@/lib/page-items';
 import { noticeLabels, noticeTone, resolutionLabels } from './labels';
 
 type Notice = z.infer<typeof noticeSchema>;
@@ -108,7 +108,7 @@ function filtersFromUrl(search: URLSearchParams) {
     kind,
     siteId: url.predio,
     page: 1,
-    pageSize: 10,
+    pageSize: DEFAULT_PAGE_SIZE,
   };
 }
 

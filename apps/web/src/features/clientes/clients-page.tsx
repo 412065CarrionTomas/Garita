@@ -11,7 +11,7 @@ import {
 import { EllipsisVertical, Search } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
-import { lastPage } from '@/lib/page-items';
+import { DEFAULT_PAGE_SIZE, lastPage, type PageSize } from '@/lib/page-items';
 import { apiGet, apiPost, apiPatch } from '@/lib/api-client';
 import { useAuth } from '../auth/auth-context';
 import { ClientUsersPanel } from './client-users-panel';
@@ -151,7 +151,7 @@ export function ClientsPage() {
   const { busy, run } = useBusy();
   const [form, setForm] = useState(EMPTY_FORM);
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
   const [status, setStatus] = useState('');
   // Arranca como lo ordena la API por defecto (nombre A–Z): el primer clic ya invierte.
   const [sort, setSort] = useState<DataSort>({ id: 'nombre', dir: 'asc' });

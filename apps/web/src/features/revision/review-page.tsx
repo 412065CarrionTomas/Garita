@@ -396,7 +396,7 @@ export function ReviewPage() {
           // Alto fijo solo en dos columnas; en pantallas angostas fluye y scrollea la página.
           className="grid min-h-0 border-[1.5px] border-input lg:h-(--fill) lg:grid-cols-[minmax(0,2fr)_minmax(0,5fr)]"
         >
-          <div className="min-h-0 overflow-y-auto border-b-[1.5px] border-input bg-card lg:border-r-[1.5px] lg:border-b-0">
+          <div className="relative min-h-0 overflow-y-auto border-b-[1.5px] border-input bg-card lg:border-r-[1.5px] lg:border-b-0">
             {items.length === 0 ? (
               <div className="space-y-3 p-4">
                 <p className="text-base text-muted-foreground">

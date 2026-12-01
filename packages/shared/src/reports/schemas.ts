@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ROUND_WINDOW_STATUSES } from '../supervision/window-status';
 import { localReportDay, SITE_DAY_STATUSES } from './compliance';
+import { DEFAULT_PAGE_SIZE } from '../pagination';
 
 const id = z.string().min(1).max(100);
 const day = z.iso.date();
@@ -28,7 +29,7 @@ export const reportDetailQuerySchema = z
     dia: day.optional(),
     orden: z.enum(['asc', 'desc']).optional(),
     page: z.coerce.number().int().min(1).default(1),
-    pageSize: z.coerce.number().int().min(1).max(100).default(25),
+    pageSize: z.coerce.number().int().min(1).max(100).default(DEFAULT_PAGE_SIZE),
   })
   .strict()
   .refine(validPeriod, { message: 'Período inválido: máximo 12 meses e inicio anterior al fin.' });

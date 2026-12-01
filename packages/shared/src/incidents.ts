@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { fieldLocationSchema } from './field/shift-execution';
 import { deviceClockSchema } from './field/trusted-time';
+import { pageSizeSchema } from './pagination';
 
 export const INCIDENT_TYPES = [
   'intrusion',
@@ -102,7 +103,7 @@ export const incidentListQuerySchema = z
       .regex(new RegExp(`^(${INCIDENT_SORT_FIELDS.join('|')}):(asc|desc)$`))
       .optional(),
     pagina: z.coerce.number().int().min(1).default(1),
-    porPagina: z.coerce.number().int().min(10).max(100).default(25),
+    porPagina: pageSizeSchema,
   })
   .strict();
 export type IncidentListQuery = z.infer<typeof incidentListQuerySchema>;

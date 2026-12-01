@@ -158,7 +158,7 @@ it('filtra por vencer desde el resumen y guarda el filtro en la URL', async () =
   expect(window.location.search).toContain('estado=por_vencer');
   await waitFor(() => {
     expect(apiGet).toHaveBeenCalledWith(
-      '/programaciones-turnos?estado=por_vencer&pagina=1&porPagina=20',
+      '/programaciones-turnos?estado=por_vencer&pagina=1&porPagina=10',
       expect.anything(),
     );
   });

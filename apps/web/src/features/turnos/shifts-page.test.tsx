@@ -306,7 +306,7 @@ describe('<ShiftsPage /> lista', () => {
       screen.getByRole('img', { name: 'De una programación, editado a mano' }),
     ).toBeInTheDocument();
     expect(apiGet).toHaveBeenCalledWith(
-      '/turnos?pagina=1&porPagina=25&orden=inicio%3Adesc',
+      '/turnos?pagina=1&porPagina=10&orden=inicio%3Adesc',
       expect.anything(),
     );
   });
@@ -318,7 +318,7 @@ describe('<ShiftsPage /> lista', () => {
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Estado' }), 'problema');
     await waitFor(() => {
       expect(apiGet).toHaveBeenCalledWith(
-        '/turnos?pagina=1&porPagina=25&orden=inicio%3Adesc&estado=problema',
+        '/turnos?pagina=1&porPagina=10&orden=inicio%3Adesc&estado=problema',
         expect.anything(),
       );
     });
@@ -339,7 +339,7 @@ describe('<ShiftsPage /> lista', () => {
     renderPage('/turnos?vista=lista&desde=2030-10-14&hasta=2030-10-14');
     await waitFor(() => {
       expect(apiGet).toHaveBeenCalledWith(
-        '/turnos?pagina=1&porPagina=25&orden=inicio%3Adesc&desde=2030-10-14T03%3A00%3A00.000Z&hasta=2030-10-15T02%3A59%3A59.999Z',
+        '/turnos?pagina=1&porPagina=10&orden=inicio%3Adesc&desde=2030-10-14T03%3A00%3A00.000Z&hasta=2030-10-15T02%3A59%3A59.999Z',
         expect.anything(),
       );
     });

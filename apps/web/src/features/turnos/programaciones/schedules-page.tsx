@@ -16,7 +16,7 @@ import {
 } from '@garita/shared';
 import { DataTable } from '@/components/data-table';
 import { Pagination } from '@/components/pagination';
-import { PAGE_SIZES, lastPage } from '@/lib/page-items';
+import { DEFAULT_PAGE_SIZE, lastPage, parsePageSize } from '@/lib/page-items';
 import { EmptyState } from '@/components/empty-state';
 import { PageHeader } from '@/components/page-header';
 import { Alert } from '@/components/ui/alert';
@@ -185,10 +185,7 @@ export function SchedulesPage() {
   // Entero entre 1 y el tope de la API: otro valor en la URL respondería 400.
   const asked = Number(value('pagina'));
   const page = Number.isInteger(asked) && asked >= 1 && asked <= 100_000 ? asked : 1;
-  // Un tamaño que la API no acepta respondería 400: se usa el de siempre.
-  const pageSize = (PAGE_SIZES as readonly number[]).includes(Number(value('porPagina')))
-    ? Number(value('porPagina'))
-    : 20;
+  const pageSize = parsePageSize(value('porPagina'));
   query.set('pagina', String(page));
   query.set('porPagina', String(pageSize));
   const schedules = useQuery({
@@ -525,7 +522,7 @@ export function SchedulesPage() {
               update({ pagina: next > 1 ? String(next) : null });
             }}
             onPageSize={(size) => {
-              update({ porPagina: size === 20 ? null : String(size) });
+              update({ porPagina: size === DEFAULT_PAGE_SIZE ? null : String(size) });
             }}
           />
         </div>

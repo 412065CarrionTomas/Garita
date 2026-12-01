@@ -14,7 +14,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Label } from '@/components/ui/label';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { apiGet } from '@/lib/api-client';
-import { lastPage } from '@/lib/page-items';
+import { DEFAULT_PAGE_SIZE, lastPage, type PageSize } from '@/lib/page-items';
 import { panicListSchema, panicStatuses } from './queries';
 import { SmsBadges } from './sms-badges';
 
@@ -60,8 +60,8 @@ export function PanicListPage() {
     estado: Status;
     predio: string;
     pagina: number;
-    porPagina: number;
-  }>({ estado: '', predio: '', pagina: 1, porPagina: 10 });
+    porPagina: PageSize;
+  }>({ estado: '', predio: '', pagina: 1, porPagina: DEFAULT_PAGE_SIZE });
   const params = new URLSearchParams({
     pagina: String(filters.pagina),
     porPagina: String(filters.porPagina),

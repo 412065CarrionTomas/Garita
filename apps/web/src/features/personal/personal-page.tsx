@@ -13,7 +13,7 @@ import {
   usersPageSchema,
 } from '@garita/shared';
 import { ApiError, apiGet, apiPatch, apiPost } from '@/lib/api-client';
-import { lastPage } from '@/lib/page-items';
+import { DEFAULT_PAGE_SIZE, lastPage, type PageSize } from '@/lib/page-items';
 import { useBusy } from '@/lib/use-busy';
 import { useDebouncedSearch } from '@/lib/use-debounced-search';
 import { cn } from '@/lib/utils';
@@ -97,7 +97,7 @@ export function PersonalPage() {
   const [role, setRole] = useState('');
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
   // Busca solo cuando se deja de tipear, sin botón de buscar.
   const { input: searchInput, setInput: setSearchInput, search } = useDebouncedSearch(setPage);
   // Orden elegido en el encabezado; sin elegir, el de la API por defecto.

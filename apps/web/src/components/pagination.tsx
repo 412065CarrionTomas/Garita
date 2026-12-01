@@ -2,7 +2,7 @@ import { useId } from 'react';
 import { cn } from '@/lib/utils';
 import { Label } from '@/components/ui/label';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
-import { lastPage, PAGE_SIZES, pageItems } from '@/lib/page-items';
+import { lastPage, PAGE_SIZES, pageItems, parsePageSize, type PageSize } from '@/lib/page-items';
 
 /** Pie de una lista paginada: cuántos se ven, las páginas (centradas) y cuántos por página. */
 export function Pagination({
@@ -15,14 +15,14 @@ export function Pagination({
   onPageSize,
 }: {
   page: number;
-  pageSize: number;
+  pageSize: PageSize;
   total: number;
   /** Cuántos trae la página actual. */
   shown: number;
   /** Qué se pagina, para lectores de pantalla (ej. "alertas"). */
   label: string;
   onPage: (page: number) => void;
-  onPageSize: (size: number) => void;
+  onPageSize: (size: PageSize) => void;
 }) {
   const id = useId();
   const pages = lastPage(total, pageSize);
@@ -78,7 +78,7 @@ export function Pagination({
           size="sm"
           value={pageSize}
           onChange={(event) => {
-            onPageSize(Number(event.target.value));
+            onPageSize(parsePageSize(event.target.value));
           }}
         >
           {PAGE_SIZES.map((size) => (

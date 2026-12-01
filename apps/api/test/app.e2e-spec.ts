@@ -1525,7 +1525,7 @@ describe('Aplicación (e2e)', () => {
       .send({ text: 'Volvieron a forzar el cerco' })
       .expect(201);
     const followUpFiltered = await client
-      .get(`/api/v1/incidentes?gravedad=medium&seguimiento=open&orden=gravedad:desc&porPagina=100`)
+      .get(`/api/v1/incidentes?gravedad=medium&seguimiento=open&orden=gravedad:desc&porPagina=50`)
       .set('Authorization', 'Bearer token-supervisor')
       .expect(200);
     expect(

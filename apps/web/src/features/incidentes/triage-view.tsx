@@ -63,7 +63,7 @@ function SelectedIncident({
   return (
     // La ficha scrollea; la decisión queda fija al pie, sin taparla.
     <article aria-labelledby={`triage-${id}`} className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-5">
+      <div className="relative min-h-0 flex-1 space-y-6 overflow-y-auto p-5">
         <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
           <div className="space-y-1">
             <h2 id={`triage-${id}`} className="t-headline">
@@ -209,7 +209,10 @@ export function TriageView() {
                 </>
               )}
             </p>
-            <ul aria-label="Incidentes por clasificar" className="min-h-0 flex-1 overflow-y-auto">
+            <ul
+              aria-label="Incidentes por clasificar"
+              className="relative min-h-0 flex-1 overflow-y-auto"
+            >
               {items.map((item) => {
                 const selected = item.id === selectedId;
                 return (
