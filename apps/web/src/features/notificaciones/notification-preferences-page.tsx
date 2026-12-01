@@ -110,7 +110,14 @@ function DeviceSection({ notify }: { notify: Notify }) {
         >
           {summary}
         </StatusBadge>
-        <p className="min-w-0 flex-1 basis-80 text-base">{help}</p>
+        <p className="min-w-0 flex-1 basis-80 text-base">
+          {status !== 'active' && (
+            <strong className="block font-semibold">
+              Acá no te llega ninguna, ni siquiera las obligatorias.
+            </strong>
+          )}
+          {help}
+        </p>
         {canActivate && (
           <Button disabled={busy} onClick={() => void activate()}>
             {busy ? 'Activando…' : 'Activar notificaciones'}
@@ -202,7 +209,7 @@ function KindsSection({ notify }: { notify: Notify }) {
                     </span>
                   </span>
                 ) : (
-                  'Siempre activa'
+                  <span className="text-muted-foreground">Obligatoria</span>
                 ),
             },
           ]}
@@ -340,9 +347,11 @@ export function NotificationPreferencesPage() {
       {notice && (
         <FloatingNotice key={notice.id} text={notice.text} tone={notice.tone} onClose={close} />
       )}
-      <DeviceSection notify={notify} />
+      <div className="grid gap-4 xl:grid-cols-2">
+        <DeviceSection notify={notify} />
+        <DevicesSection notify={notify} />
+      </div>
       <KindsSection notify={notify} />
-      <DevicesSection notify={notify} />
     </section>
   );
 }

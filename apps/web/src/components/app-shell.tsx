@@ -267,7 +267,7 @@ function UserMenu({
           <ChevronDownIcon className="size-4 shrink-0 text-bar-muted" aria-hidden="true" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-60">
+      <DropdownMenuContent align="end" className="w-72">
         {notificationsPath && (
           <>
             <DropdownMenuItem asChild className={MENU_ITEM}>

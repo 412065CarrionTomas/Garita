@@ -160,7 +160,7 @@ it('lista los dispositivos, marca el actual y lo quita', async () => {
   );
   expect(await screen.findByText('Este dispositivo', { selector: 'span' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Quitar Android' })).toBeInTheDocument();
-  expect(screen.getAllByText('Siempre activa')).toHaveLength(7);
+  expect(screen.getAllByText('Obligatoria')).toHaveLength(7);
   await userEvent.setup().click(screen.getByRole('button', { name: 'Quitar Chrome en Windows' }));
   expect(await screen.findByText(/Dispositivo quitado/)).toBeInTheDocument();
   expect(apiDelete).toHaveBeenCalledWith('/dispositivos/d1', expect.anything());

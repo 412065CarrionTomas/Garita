@@ -10,6 +10,7 @@ import { describeStatus } from './notifications';
 import { useActivateNotifications } from './use-activate-notifications';
 import { useNotificationStatus } from './use-notification-status';
 
+const NOTIFICATIONS_PATH = '/preferencias';
 const BUTTON =
   'flex shrink-0 items-center gap-2 rounded-md border-[1.5px] border-bar-muted px-2.5 text-sm font-semibold text-bar-foreground outline-none hover:bg-bar-foreground/10 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-bar-foreground disabled:opacity-60';
 
@@ -33,6 +34,8 @@ export function NotificationControl({ variant = 'bar' }: { variant?: 'bar' | 'sh
   const feedback = notice && (
     <FloatingNotice key={notice.id} text={notice.text} tone={notice.tone} onClose={close} />
   );
+  // En su propia pantalla, la campana repetiría lo que ya se está leyendo.
+  if (pathname === NOTIFICATIONS_PATH) return feedback ?? null;
   const shape = variant === 'sheet' ? 'h-11' : 'size-9 justify-center px-0';
   if (status === 'blocked' || status === 'needs-install') {
     const { summary, help } = describeStatus(status);

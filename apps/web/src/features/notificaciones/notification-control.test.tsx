@@ -98,3 +98,11 @@ it.each([
 ])('reconoce el equipo para la lista de dispositivos (%s)', (userAgent, label) => {
   expect(deviceLabel(userAgent)).toBe(label);
 });
+
+it('en su propia pantalla no repite la campana', () => {
+  setPermission('denied');
+  window.history.pushState({}, '', '/preferencias');
+  render(<NotificationControl />);
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  window.history.pushState({}, '', '/');
+});
