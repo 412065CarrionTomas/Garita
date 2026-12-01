@@ -8,13 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.location.Location
-import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
-import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.telephony.SmsManager
@@ -28,9 +23,16 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
-import java.util.concurrent.atomic.AtomicBoolean
 
 class GaritaNativeModule : Module() {
+  @Volatile
+  private var locationSource: LocationSource? = null
+
+  @Synchronized
+  private fun locationSource(context: Context): LocationSource =
+    locationSource ?: LocationSource(context.getSystemService(Context.LOCATION_SERVICE) as LocationManager)
+      .also { locationSource = it }
+
   private val smsReceivers = ConcurrentHashMap.newKeySet<BroadcastReceiver>()
   private val smsContext: Context
     get() = appContext.reactContext ?: error("Contexto no disponible")
@@ -48,6 +50,7 @@ class GaritaNativeModule : Module() {
     Name("GaritaNative")
     Events("onSmsStatus")
     OnDestroy {
+      locationSource?.stop()
       smsReceivers.toList().forEach { removeSmsReceiver(it) }
     }
     AsyncFunction("getSmsCapability") { mapOf("canSendInBackground" to canSendSms()) }
@@ -98,7 +101,7 @@ class GaritaNativeModule : Module() {
       }
     }
     AsyncFunction("getCapabilities") {
-      mapOf("moduleVersion" to "1.1.0", "simulationDetectionAvailable" to true)
+      mapOf("moduleVersion" to "1.2.0", "simulationDetectionAvailable" to true)
     }
     AsyncFunction("getMonotonicClock") {
       val bootId = try {
@@ -122,72 +125,33 @@ class GaritaNativeModule : Module() {
         return@AsyncFunction
       }
 
-      val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-      val provider = when {
-        manager.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
-        manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
-        else -> {
-          promise.reject("LOCATION_UNAVAILABLE", "Servicios de ubicación apagados", null)
-          return@AsyncFunction
-        }
-      }
-
-      val handler = Handler(Looper.getMainLooper())
-      val settled = AtomicBoolean(false)
-      lateinit var listener: LocationListener
-      lateinit var timeout: Runnable
-      fun settle(action: () -> Unit) {
-        if (!settled.compareAndSet(false, true)) return
-        handler.removeCallbacks(timeout)
-        try {
-          manager.removeUpdates(listener)
-        } catch (_: SecurityException) {
-          // A permission can be revoked after the request starts.
-        }
-        action()
-      }
-
-      listener = object : LocationListener {
-        override fun onLocationChanged(location: Location) {
-          settle {
-            val simulation = if (Build.VERSION.SDK_INT >= 31) location.isMock else isLegacyMockLocation(location)
-            val formatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
-              timeZone = TimeZone.getTimeZone("UTC")
-            }
-            promise.resolve(
-              mapOf(
-                "latitude" to location.latitude,
-                "longitude" to location.longitude,
-                "accuracyMeters" to location.accuracy.toDouble(),
-                "timestamp" to formatter.format(Date(location.time)),
-                "simulation" to if (simulation) "simulated" else "not_simulated",
-              ),
-            )
+      locationSource(context).current(
+        timeoutMs,
+        onFix = { location ->
+          val formatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
           }
-        }
-
-        @Deprecated("Required by LocationListener")
-        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
-
-        override fun onProviderEnabled(provider: String) = Unit
-        override fun onProviderDisabled(provider: String) = Unit
-      }
-      timeout = Runnable {
-        settle { promise.reject("LOCATION_TIMEOUT", "Tiempo de espera agotado", null) }
-      }
-
-      handler.postDelayed(timeout, timeoutMs)
-      try {
-        manager.requestLocationUpdates(provider, 0L, 0f, listener, Looper.getMainLooper())
-      } catch (error: SecurityException) {
-        settle { promise.reject("PERMISSION_DENIED", error.message ?: "Se requiere permiso de ubicación precisa", error) }
-      }
+          promise.resolve(
+            mapOf(
+              "latitude" to location.latitude,
+              "longitude" to location.longitude,
+              "accuracyMeters" to location.accuracy.toDouble(),
+              "timestamp" to formatter.format(Date(location.time)),
+              "simulation" to if (LocationSource.isMock(location)) "simulated" else "not_simulated",
+            ),
+          )
+        },
+        onFail = { code, message -> promise.reject(code, message, null) },
+      )
     }
+    AsyncFunction("startLocationUpdates") {
+      appContext.reactContext
+        ?.takeIf { ContextCompat.checkSelfPermission(it, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED }
+        ?.let { locationSource(it).start() }
+    }
+    AsyncFunction("stopLocationUpdates") { locationSource?.stop() }
   }
 
   @Suppress("DEPRECATION")
   private fun legacySmsManager(): SmsManager = SmsManager.getDefault()
-
-  @Suppress("DEPRECATION")
-  private fun isLegacyMockLocation(location: Location): Boolean = location.isFromMockProvider
 }

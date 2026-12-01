@@ -104,6 +104,19 @@ export function SchedulePreviewTable({
       {preview.invitationPending && (
         <Alert variant="neutral">El vigilador tiene una invitación pendiente.</Alert>
       )}
+      {preview.skippedDates.length > 0 && (
+        <Alert variant="neutral">
+          El turno de hoy no se genera: su hora de inicio ya pasó.
+          {preview.shifts.length === 0 && ' No queda ningún otro día para generar.'}
+        </Alert>
+      )}
+      {preview.roundsWithoutWindows.length > 0 && (
+        <Alert variant="neutral">
+          Sin ventanas en este horario:{' '}
+          {preview.roundsWithoutWindows.map((id) => roundNames.get(id) ?? 'Ronda').join(', ')}. No
+          se va a pedir en estos turnos. Podés confirmar igualmente.
+        </Alert>
+      )}
       {conflicts.length > 0 && (
         <Alert variant="destructive" className="space-y-1">
           <p className="font-semibold">
@@ -560,7 +573,10 @@ function ScheduleForm({
         <Button type="button" variant="outline" onClick={onClose}>
           Cerrar
         </Button>
-        <Button type="submit" disabled={!current || pending}>
+        <Button
+          type="submit"
+          disabled={!current || pending || (!editing && !current.shifts.length)}
+        >
           {save.isPending
             ? 'Confirmando…'
             : editing

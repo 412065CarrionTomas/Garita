@@ -6,12 +6,14 @@ import {
   roundRoutePreviewInputSchema,
   roundRoutePreviewResponseSchema,
   routeFailuresErrorSchema,
+  shiftsWithoutWindowsErrorSchema,
   staleLegs,
   type LngLat,
   type RoundRoutePreviewInput,
   type RouteFailure,
   type RouteInput,
   type RouteMode,
+  type ShiftsWithoutWindows,
   type SpeedProfile,
 } from '@garita/shared';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
@@ -25,6 +27,7 @@ import { Label } from '@/components/ui/label';
 import { ApiError, apiPatch, apiPost } from '@/lib/api-client';
 import { useBusy } from '@/lib/use-busy';
 import { useFloatingNotice } from '@/lib/use-floating-notice';
+import { dateTime } from '../turnos/programaciones/schedule-format';
 import { EditorHelp } from './editor-help';
 import { LegsList } from './legs-list';
 import { OrderList } from './order-list';
@@ -196,6 +199,9 @@ export function RoundEditor({
       : undefined,
   );
   const [routeFailures, setRouteFailures] = useState<RouteFailure[]>();
+  const [withoutWindows, setWithoutWindows] = useState<ShiftsWithoutWindows>();
+  // Franja con la que se aceptó dejar turnos sin ventanas: si cambia, se vuelve a avisar.
+  const acceptedWindows = useRef('');
   const { busy, run } = useBusy();
   const sectionRef = useRef<HTMLElement>(null);
 
@@ -405,6 +411,7 @@ export function RoundEditor({
     onClose();
   };
   const save = (allowStraight = false) => run(() => saveNow(allowStraight));
+  const windowsKey = `${start}|${end}|${String(frequency)}`;
   const saveNow = async (allowStraight: boolean) => {
     const parsed = roundInputSchema.safeParse({
       name,
@@ -418,6 +425,7 @@ export function RoundEditor({
       // Vacío: falta el dato (no «mínimo 5 km/h», que es lo que daría convertirlo a 0).
       ...(speed === 'custom' ? { maxSpeedKmh: customKmh.trim() || undefined } : {}),
       ...(allowStraight ? { allowStraight } : {}),
+      ...(acceptedWindows.current === windowsKey ? { allowShiftsWithoutWindows: true } : {}),
     });
     if (!parsed.success) {
       const errors = parsed.error.issues.reduce<Record<string, string[]>>((all, issue) => {
@@ -438,6 +446,7 @@ export function RoundEditor({
     }
     setFieldErrors({});
     setRouteFailures(undefined);
+    setWithoutWindows(undefined);
     try {
       if (editing) await apiPatch(`/rondas/${editing.id}`, parsed.data, roundInputSchema, idSchema);
       else await apiPost(`/predios/${siteId}/rondas`, parsed.data, roundInputSchema, idSchema);
@@ -454,6 +463,15 @@ export function RoundEditor({
         const { failures } = routeError.data;
         setMemo((known) => rememberFailures(known, route, coords, failures));
         setRouteFailures(failures);
+        setMessage('');
+        return;
+      }
+      const lost =
+        error instanceof ApiError && error.status === 422
+          ? shiftsWithoutWindowsErrorSchema.safeParse(error.body)
+          : undefined;
+      if (lost?.success) {
+        setWithoutWindows(lost.data);
         setMessage('');
         return;
       }
@@ -577,6 +595,49 @@ export function RoundEditor({
           {(errorCount > 1 ? Object.values(fieldErrors).flat() : looseErrors).map((error, i) => (
             <p key={`${String(i)}-${error}`}>{error}</p>
           ))}
+        </Alert>
+      )}
+      {withoutWindows && (
+        <Alert role="alertdialog" aria-label="Turnos sin ventanas" className="m-3 mb-0 space-y-3">
+          <p className="font-medium">
+            {withoutWindows.total === 1
+              ? 'Con este horario, 1 turno programado queda sin ventanas de esta ronda.'
+              : `Con este horario, ${String(withoutWindows.total)} turnos programados quedan sin ventanas de esta ronda.`}{' '}
+            No se guardó nada.
+          </p>
+          <ul className="list-disc pl-5">
+            {withoutWindows.shifts.map((shift, i) => (
+              <li key={`${shift.startsAt}-${String(i)}`}>
+                {dateTime(shift.startsAt, withoutWindows.timezone)} a{' '}
+                {dateTime(shift.endsAt, withoutWindows.timezone)}
+              </li>
+            ))}
+          </ul>
+          {withoutWindows.total > withoutWindows.shifts.length && (
+            <p>y {withoutWindows.total - withoutWindows.shifts.length} más.</p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                acceptedWindows.current = windowsKey;
+                void save();
+              }}
+            >
+              Guardar igual
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                setWithoutWindows(undefined);
+              }}
+            >
+              Cerrar
+            </Button>
+          </div>
         </Alert>
       )}
       {routeFailures && (

@@ -8,7 +8,7 @@
 
 ## Ventanas esperadas y cobertura
 
-`computeRoundWindows` recibe una fecha local explícita, la franja, la frecuencia y la zona IANA, y produce ventanas UTC con etiquetas locales. El cálculo incluye las ventanas de la fecha local anterior para turnos que empiezan después de medianoche. `windowsForShift` incluye ventanas que terminan dentro del turno, aun si empezaron antes. Debe terminar al menos una ventana para cada turno válido.
+`computeRoundWindows` recibe una fecha local explícita, la franja, la frecuencia y la zona IANA, y produce ventanas UTC con etiquetas locales. El cálculo (`roundWindowsAroundShift`) incluye las ventanas desde la fecha local anterior al inicio, para turnos que empiezan después de medianoche, hasta la fecha local de fin, para rondas que empiezan después de medianoche en un turno nocturno. `windowsForShift` incluye ventanas que terminan dentro del turno, aun si empezaron antes. Debe terminar al menos una ventana para cada turno válido.
 
 `assignWindowsToShifts(windows, shifts)` asigna cada ventana al turno que está activo cuando termina. El fin del turno se incluye: si la ventana termina exactamente con el turno, corresponde a ese turno. Por ejemplo, ante turnos 21:00–01:00 y 01:00–09:00, la ventana 00:00–02:00 corresponde al segundo turno. Una ventana sin turno responsable o de un turno cancelado queda como `notEvaluable`.
 

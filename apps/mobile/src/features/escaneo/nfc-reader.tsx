@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import type { ShiftOfflineData } from '@garita/shared';
@@ -10,17 +10,24 @@ import {
   readNfcTag,
   type NfcRead,
 } from '@/lib/nfc';
-import { processScan } from './scan-action';
+import { useLocationUpdates } from '@/lib/use-location-updates';
+import { processScan, type ScanActionResult } from './scan-action';
+
+export type NfcScanResult = Pick<ScanActionResult, 'status' | 'message'>;
 
 export function NfcReader({
   shiftData,
   onQr,
   onSaved,
+  onResult,
 }: {
   shiftData: ShiftOfflineData;
   onQr?: () => void;
   onSaved?: () => void;
+  /** Si se pasa, el resultado lo muestra quien llama en lugar de esta tarjeta. */
+  onResult?: (result: NfcScanResult) => void;
 }) {
+  useLocationUpdates();
   const [availability, setAvailability] =
     useState<Awaited<ReturnType<typeof nfcAvailability>>>('unsupported');
   const [message, setMessage] = useState('');
@@ -29,6 +36,15 @@ export function NfcReader({
   const processing = useRef(false);
   const reading = useRef(false);
   const latestScan = useRef(0);
+  // Por ref: la pantalla relee el turno cada pocos segundos y eso no debe reiniciar el lector.
+  const latest = useRef({ shiftData, onSaved, onResult });
+  useEffect(() => {
+    latest.current = { shiftData, onSaved, onResult };
+  }, [shiftData, onSaved, onResult]);
+  const report = useCallback((result: NfcScanResult) => {
+    if (latest.current.onResult) latest.current.onResult(result);
+    else setMessage(result.message);
+  }, []);
   const scan = useCallback(
     async (tag: NfcRead) => {
       if (!active.current || processing.current) return;
@@ -38,23 +54,26 @@ export function NfcReader({
       try {
         const result = await processScan(
           tag.uid,
-          shiftData,
+          latest.current.shiftData,
           'nfc',
           (saved) => {
-            onSaved?.();
+            latest.current.onSaved?.();
             processing.current = false;
             if (active.current) {
-              setMessage(saved.message);
+              report(saved);
               setBusy(false);
             }
           },
           tag.sdmMessage,
         );
-        onSaved?.();
-        if (active.current && scanId === latestScan.current) setMessage(result.message);
+        latest.current.onSaved?.();
+        if (active.current && scanId === latestScan.current) report(result);
       } catch {
         if (active.current && scanId === latestScan.current)
-          setMessage('No pudimos guardar la lectura. Volvé a acercar la etiqueta.');
+          report({
+            status: 'error',
+            message: 'No pudimos guardar la lectura. Volvé a acercar la etiqueta.',
+          });
       } finally {
         if (scanId === latestScan.current) {
           processing.current = false;
@@ -62,7 +81,7 @@ export function NfcReader({
         }
       }
     },
-    [shiftData, onSaved],
+    [report],
   );
 
   useFocusEffect(
@@ -125,6 +144,13 @@ export function NfcReader({
     />
   );
   if (availability === 'unsupported') return qrButton || null;
+  // Dentro de otra pantalla alcanza con una línea: no hay nada para tocar.
+  if (onResult && availability === 'ready' && Platform.OS === 'android')
+    return (
+      <Text variant="caption" color="mutedForeground">
+        Lectura de etiquetas activa: acercá el celular al punto o usá el código QR.
+      </Text>
+    );
   return (
     <>
       <Card>

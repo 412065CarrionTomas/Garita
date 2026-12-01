@@ -48,6 +48,7 @@ describe('HU-32 programaciones semanales por HTTP', () => {
       .overrideProvider(FIREBASE_IDENTITY_PROVIDER)
       .useValue({
         verifyIdToken: (uid: string) => Promise.resolve({ uid }),
+        setEmail: () => Promise.resolve(),
         setDisabled: jest.fn(),
         revokeRefreshTokens: jest.fn(),
       })
@@ -72,7 +73,8 @@ describe('HU-32 programaciones semanales por HTTP', () => {
         data: {
           companyId,
           name: prefix,
-          contactName: 'Prueba',
+          firstName: 'Prueba',
+          lastName: 'Prueba',
           email: `${prefix}@example.invalid`,
           phone: '+541112345678',
         },

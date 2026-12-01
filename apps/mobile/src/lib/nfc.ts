@@ -75,7 +75,14 @@ export async function readNfcTag(onTag?: (tag: NfcRead) => void): Promise<NfcRea
       }
     });
     try {
-      await nfc.default.registerTagEvent({ isReaderModeEnabled: true });
+      // Sin flags Android no activa el modo lector y reparte la etiqueta como enlace: saca de la pantalla.
+      await nfc.default.registerTagEvent({
+        isReaderModeEnabled: true,
+        readerModeFlags:
+          nfc.NfcAdapter.FLAG_READER_NFC_A |
+          nfc.NfcAdapter.FLAG_READER_NFC_B |
+          nfc.NfcAdapter.FLAG_READER_NFC_V,
+      });
     } catch (error) {
       await cancelNfcRead();
       throw error;

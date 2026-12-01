@@ -39,6 +39,11 @@ describe('shift credential storage', () => {
     expect(await getShiftCredentialToken()).toBe('jwt-shift-token-12345');
   });
 
+  it('uses a key that SecureStore accepts', async () => {
+    await saveShiftCredential({ token: 't', expiresAt: '2026-10-21T18:00:00.000Z' });
+    expect([...store.keys()]).toEqual([expect.stringMatching(/^[\w.-]+$/)]);
+  });
+
   it('returns null if no credential is saved', async () => {
     expect(await getShiftCredential()).toBeNull();
     expect(await getShiftCredentialToken()).toBeNull();

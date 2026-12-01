@@ -33,6 +33,7 @@ describe('HU-27 usuarios del portal (e2e)', () => {
     verifyIdToken: jest.fn((token: string) => Promise.resolve({ uid: token.replace('user:', '') })),
     createDisabledUser: jest.fn((email: string) => Promise.resolve({ uid: `${prefix}-${email}` })),
     deleteUser: jest.fn(() => Promise.resolve()),
+    setEmail: () => Promise.resolve(),
     setDisabled: jest.fn(() => Promise.resolve()),
     revokeRefreshTokens: jest.fn(() => Promise.resolve()),
     generatePasswordResetLink: jest.fn(() => Promise.resolve('https://reset.invalid/password')),
@@ -81,7 +82,8 @@ describe('HU-27 usuarios del portal (e2e)', () => {
         data: {
           companyId,
           name: `${prefix}-${tag}`,
-          contactName: 'Ana',
+          firstName: 'Ana',
+          lastName: 'Prueba',
           phone: '+541112345678',
           email: `${prefix}-${tag}@example.invalid`,
         },
@@ -361,5 +363,57 @@ describe('HU-27 usuarios del portal (e2e)', () => {
         .send(payload('permissions'))
         .expect(404);
     }
+  });
+  it('el alta de cliente invita al contacto; CUIT único; correo único; baja y reactivación', async () => {
+    const body = {
+      name: `${prefix}-alta`,
+      firstName: 'Ana',
+      lastName: 'Paz',
+      phone: '+541112345678',
+      email: `${prefix}-alta@example.invalid`,
+      taxId: '30-71428910-8',
+    };
+    const post = (path: string, data: object) =>
+      request(app.getHttpServer()).post(`/api/v1/clientes${path}`).set(admin).send(data);
+    const before = mailer.sendInvitation.mock.calls.length;
+    const created = await post('', body).expect(201);
+    expect(created.body).toMatchObject({ taxId: '30714289108', invitationStatus: 'sent' });
+    expect(mailer.sendInvitation.mock.calls[before]?.[0].email).toBe(body.email);
+    const id = z.object({ id: z.string() }).parse(created.body).id;
+
+    const other = { ...body, name: `${prefix}-otro`, email: `${prefix}-otro@example.invalid` };
+    const deleted = identity.deleteUser.mock.calls.length;
+    const cuit = await post('', { ...other, taxId: '30714289108' }).expect(409);
+    expect(cuit.body).toMatchObject({ message: 'Ya existe un cliente con ese CUIT' });
+    expect(identity.deleteUser).toHaveBeenCalledTimes(deleted + 1);
+    const name = await post('', { ...other, name: body.name, taxId: '' }).expect(409);
+    expect(name.body).toMatchObject({ message: 'Ya existe un cliente con ese nombre' });
+    const mail = await post('', { ...other, email: body.email, taxId: '' }).expect(409);
+    expect(mail.body).toMatchObject({ message: 'Ese correo ya está en uso' });
+    expect(await prisma.client.count({ where: { name: other.name } })).toBe(0);
+    await post('', { ...other, taxId: '30-71428910-4' }).expect(400);
+
+    const email = `${prefix}-corregido@example.invalid`;
+    const edited = await request(app.getHttpServer())
+      .patch(`/api/v1/clientes/${id}`)
+      .set(admin)
+      .send({ ...body, email })
+      .expect(200);
+    expect(edited.body).toMatchObject({ email, invitationStatus: 'sent' });
+    const user = await prisma.user.findFirstOrThrow({ where: { clientId: id } });
+    expect(user.email).toBe(email);
+    expect(
+      await prisma.invitation.count({ where: { userId: user.id, replacedAt: null, usedAt: null } }),
+    ).toBe(1);
+
+    await post(`/${id}/reactivar`, {}).expect(409);
+    await post(`/${id}/baja`, { confirm: true }).expect(201);
+    const restored = await post(`/${id}/reactivar`, {}).expect(201);
+    expect(restored.body).toMatchObject({ status: 'active', access: 'invited' });
+    await request(app.getHttpServer())
+      .post(`/api/v1/clientes/${id}/reactivar`)
+      .set(auth('seed-norte-supervisor'))
+      .expect(403);
+    await post(`/${southClientId}/reactivar`, {}).expect(404);
   });
 });

@@ -108,6 +108,8 @@ export interface ClientSitesMapProps {
   /** Mantener apretado un marcador 300 ms. */
   onHold?: (id: string) => void;
   onMove?: (id: string, latitude: number, longitude: number) => void;
+  /** Al soltar un marcador arrastrado. */
+  onDrop?: (latitude: number, longitude: number) => void;
 }
 
 const HOLD_MS = 300;
@@ -120,6 +122,7 @@ function Pin({
   draggable,
   onHold,
   onMove,
+  onDrop,
 }: {
   id: string;
   latitude: number;
@@ -127,6 +130,7 @@ function Pin({
   draggable?: boolean;
   onHold?: (id: string) => void;
   onMove?: (id: string, latitude: number, longitude: number) => void;
+  onDrop?: (latitude: number, longitude: number) => void;
 }) {
   const ref = useRef<MarkerInstance>(null);
   useEffect(() => {
@@ -170,12 +174,17 @@ function Pin({
       longitude={longitude}
       draggable={draggable}
       onDrag={(event) => onMove?.(id, event.lngLat.lat, event.lngLat.lng)}
+      onDragEnd={(event) => {
+        const { lat, lng } = event.lngLat;
+        onMove?.(id, lat, lng);
+        onDrop?.(lat, lng);
+      }}
     />
   );
 }
 
 /** Uno o varios lugares con un marcador cada uno; con varios, encuadra todos al abrir. */
-export function ClientSitesMap({ sites, height, onHold, onMove }: ClientSitesMapProps) {
+export function ClientSitesMap({ sites, height, onHold, onMove, onDrop }: ClientSitesMapProps) {
   const points = sites.map((site) => ({
     id: site.id,
     lat: Number(site.latitude),
@@ -217,6 +226,7 @@ export function ClientSitesMap({ sites, height, onHold, onMove }: ClientSitesMap
             draggable={point.draggable}
             onHold={onHold}
             onMove={onMove}
+            onDrop={onDrop}
           />
         ))}
         {/* El número va en un marcador aparte, colgado justo debajo de la punta del pin. */}

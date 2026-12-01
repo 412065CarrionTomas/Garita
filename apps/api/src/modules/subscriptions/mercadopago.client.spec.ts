@@ -57,6 +57,7 @@ describe('MercadoPagoClient (HTTP simulado)', () => {
       { id: '2', transaction_amount: '123.45' },
     ]);
     expect(fetch.mock.calls[1]?.[0]).toEqual(expect.stringContaining('offset=1'));
+    expect(fetch.mock.calls[0]?.[0]).not.toEqual(expect.stringContaining('limit='));
   });
   it('propagates a 429 with Retry-After to the queue backoff', async () => {
     jest

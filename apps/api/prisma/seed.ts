@@ -76,9 +76,10 @@ async function main(): Promise<void> {
       create: {
         companyId,
         name: `Cliente ${prefix}`,
-        contactName: 'Contacto Seed',
+        firstName: 'client',
+        lastName: 'Seed',
         phone: '+541100000000',
-        email: `${prefix}-contacto@seed.garita.invalid`,
+        email: `${prefix}-client@seed.garita.invalid`,
       },
       update: {},
     });

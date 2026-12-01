@@ -82,6 +82,7 @@ describe('Sincronización sin señal HU-13 (e2e)', () => {
           if (token === 'token-guard') return Promise.resolve({ uid: 'sync-e2e-guard' });
           return Promise.reject(new Error('Token inválido'));
         },
+        setEmail: () => Promise.resolve(),
         setDisabled: jest.fn(() => Promise.resolve()),
         revokeRefreshTokens: jest.fn(() => Promise.resolve()),
         createDisabledUser: jest.fn((email: string) => Promise.resolve({ uid: email })),

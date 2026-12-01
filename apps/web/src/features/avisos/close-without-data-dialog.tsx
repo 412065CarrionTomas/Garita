@@ -10,20 +10,37 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 
-const responseSchema = z.object({
-  shiftId: z.string(),
-  closedWithoutDataAt: z.iso.datetime(),
-  closedWithoutDataById: z.string(),
-  reason: z.string(),
-});
+const responseSchema = z.looseObject({ shiftId: z.string() });
 
-export function CloseWithoutDataDialog({
+const MODES = {
+  'sin-datos': {
+    path: 'cerrar-sin-datos',
+    title: 'Cerrar sin datos',
+    description:
+      'Las ventanas pendientes pasarán a no realizadas. La decisión queda registrada con tu usuario, la hora y el motivo. Si los datos llegan después, se evaluarán con los registros reales.',
+    confirm: 'Confirmo el cierre sin datos de este turno',
+    unconfirmed: 'Confirmá que querés cerrar el turno sin datos.',
+  },
+  administrativo: {
+    path: 'cerrar-administrativo',
+    title: 'Cerrar turno',
+    description:
+      'Usalo si el vigilador no puede cerrarlo, por ejemplo si perdió el celular. El turno termina ahora y lo que registre después no cuenta para el cumplimiento. Queda guardado con tu usuario, la hora y el motivo. Si todavía no llegó la hora de fin, vas a poder asignar a otra persona para cubrir el resto.',
+    confirm: 'Confirmo el cierre de este turno',
+    unconfirmed: 'Confirmá que querés cerrar el turno.',
+  },
+};
+
+export function CloseShiftDialog({
   shiftId,
+  mode,
   onClose,
 }: {
   shiftId: string;
+  mode: keyof typeof MODES;
   onClose: () => void;
 }) {
+  const texts = MODES[mode];
   const [reason, setReason] = useState('');
   const [confirmed, setConfirmed] = useState(false);
   const [error, setError] = useState('');
@@ -31,7 +48,7 @@ export function CloseWithoutDataDialog({
   const mutation = useMutation({
     mutationFn: (body: z.infer<typeof closeWithoutDataRequestSchema>) =>
       apiPost(
-        `/turnos/${encodeURIComponent(shiftId)}/cerrar-sin-datos`,
+        `/turnos/${encodeURIComponent(shiftId)}/${texts.path}`,
         body,
         closeWithoutDataRequestSchema,
         responseSchema,
@@ -57,12 +74,8 @@ export function CloseWithoutDataDialog({
       }}
     >
       <DialogContent>
-        <DialogTitle>Cerrar sin datos</DialogTitle>
-        <DialogDescription>
-          Las ventanas pendientes pasarán a no realizadas. La decisión queda registrada con tu
-          usuario, la hora y el motivo. Si los datos llegan después, se evaluarán con los registros
-          reales.
-        </DialogDescription>
+        <DialogTitle>{texts.title}</DialogTitle>
+        <DialogDescription>{texts.description}</DialogDescription>
         <form
           className="space-y-4"
           noValidate
@@ -74,7 +87,7 @@ export function CloseWithoutDataDialog({
               return;
             }
             if (!confirmed) {
-              setError('Confirmá que querés cerrar el turno sin datos.');
+              setError(texts.unconfirmed);
               return;
             }
             setError('');
@@ -105,7 +118,7 @@ export function CloseWithoutDataDialog({
                 setConfirmed(checked === true);
               }}
             />
-            Confirmo el cierre sin datos de este turno
+            {texts.confirm}
           </Label>
           {error && (
             <Alert id="close-without-data-error" variant="destructive">
@@ -117,7 +130,7 @@ export function CloseWithoutDataDialog({
               Cancelar
             </Button>
             <Button type="submit" variant="destructive" disabled={mutation.isPending}>
-              {mutation.isPending ? 'Cerrando…' : 'Cerrar sin datos'}
+              {mutation.isPending ? 'Cerrando…' : texts.title}
             </Button>
           </div>
         </form>

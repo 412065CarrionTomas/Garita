@@ -57,15 +57,15 @@ export const RECORD_FLAG_LABELS: Record<RecordFlagType, { label: string; meaning
   },
   location_disabled: {
     label: 'Ubicación desactivada',
-    meaning: 'El vigilador tenía la ubicación apagada al leer el punto.',
+    meaning: 'La ubicación del celular estaba apagada, sin permiso o en modo aproximado.',
   },
   qr_on_tagged_point: {
     label: 'QR en punto con NFC',
     meaning: 'Leyó el QR en un punto que tiene etiqueta NFC: el QR puede ser una foto.',
   },
   location_unverifiable: {
-    label: 'Ubicación imprecisa',
-    meaning: 'No hubo GPS o la precisión superó los 100 m.',
+    label: 'Ubicación sin verificar',
+    meaning: 'No se pudo comprobar con el GPS si estaba en el punto.',
   },
   tag_not_authentic: {
     label: 'Etiqueta NFC no auténtica',

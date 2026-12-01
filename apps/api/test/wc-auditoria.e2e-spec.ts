@@ -75,7 +75,8 @@ describe('WC incident regressions (PostgreSQL, external storage mocked)', () => 
       data: {
         companyId,
         name: 'WC',
-        contactName: 'WC',
+        firstName: 'WC',
+        lastName: 'Prueba',
         phone: '123',
         email: `${companyId}@example.invalid`,
       },

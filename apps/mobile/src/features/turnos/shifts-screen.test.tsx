@@ -13,7 +13,6 @@ jest.mock('@/lib/api-client', () => {
 });
 
 const today = isoDay(new Date());
-const yesterday = isoDay(new Date(Date.now() - 86_400_000));
 const base: GuardShift = {
   id: 'next',
   status: 'scheduled',
@@ -30,11 +29,11 @@ const done: GuardShift = {
   ...base,
   id: 'done',
   status: 'closed',
-  serviceDate: yesterday,
-  startsAt: `${yesterday}T10:00:00.000Z`,
-  endsAt: `${yesterday}T18:00:00.000Z`,
-  startedAt: `${yesterday}T10:00:00.000Z`,
-  closedAt: `${yesterday}T18:00:00.000Z`,
+  serviceDate: today,
+  startsAt: `${today}T10:00:00.000Z`,
+  endsAt: `${today}T18:00:00.000Z`,
+  startedAt: `${today}T10:00:00.000Z`,
+  closedAt: `${today}T18:00:00.000Z`,
   site: { id: 'b', name: 'Depósito Sur', timezone: 'UTC' },
   summary: { windows: 4, windowsDone: 3, recorded: 14, expected: 16, incidents: 1 },
 };

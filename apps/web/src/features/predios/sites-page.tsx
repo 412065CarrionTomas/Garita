@@ -14,10 +14,11 @@ import {
 import { apiGet, apiPost, apiPut, apiPatch } from '@/lib/api-client';
 import { errorMessage } from '@/lib/error-message';
 import { useAuth } from '../auth/auth-context';
-import { useEffect, useId, useState } from 'react';
-import type { CSSProperties, SyntheticEvent } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import type { CSSProperties, Dispatch, ReactNode, SetStateAction, SyntheticEvent } from 'react';
 import { SiteLocation } from '../mapa/site-location';
 import { AddressSearch } from '../mapa/address-search';
+import { fetchSiteAddress } from '../mapa/photon';
 import { z } from 'zod';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
@@ -173,6 +174,125 @@ function SiteSpeedConfig({
   );
 }
 
+const EMPTY_FORM = {
+  clientId: '',
+  name: '',
+  address: '',
+  latitude: 0,
+  longitude: 0,
+  accessInstructions: '',
+  observations: '',
+};
+type SiteForm = typeof EMPTY_FORM;
+
+/** Campos y mapa del alta y de la edición; `children` va arriba de los campos. */
+function SiteFields({
+  idPrefix,
+  form,
+  onChange,
+  error,
+  children,
+}: {
+  idPrefix: string;
+  form: SiteForm;
+  onChange: Dispatch<SetStateAction<SiteForm>>;
+  error: string;
+  children?: ReactNode;
+}) {
+  const lookup = useRef<AbortController>(null);
+  useEffect(
+    () => () => {
+      lookup.current?.abort();
+    },
+    [],
+  );
+  /** Como en Google Maps: mover el marcador completa la dirección; gana el último cambio. */
+  const locate = (latitude: number, longitude: number) => {
+    lookup.current?.abort();
+    const controller = new AbortController();
+    lookup.current = controller;
+    onChange((current) => ({ ...current, latitude, longitude }));
+    void fetchSiteAddress(latitude, longitude, controller.signal).then((found) => {
+      if (!found || controller.signal.aborted) return;
+      onChange((current) => {
+        // Sin altura en el mapa no se pierde la que ya estaba cargada en esa calle.
+        const sameStreet =
+          current.address.toLowerCase().startsWith(found.street.toLowerCase()) &&
+          /^([\s,]|$)/.test(current.address.slice(found.street.length));
+        return sameStreet && !found.hasNumber ? current : { ...current, address: found.label };
+      });
+    });
+  };
+  return (
+    <>
+      {/* Las indicaciones se estiran hasta el alto del mapa: sin huecos en la columna. */}
+      <div className="flex min-w-0 flex-col gap-4">
+        {children}
+        <div className="grid gap-2">
+          <Label htmlFor={`${idPrefix}-name`}>Nombre</Label>
+          <Input
+            id={`${idPrefix}-name`}
+            required
+            value={form.name}
+            onChange={(event) => {
+              const name = event.target.value;
+              onChange((current) => ({ ...current, name }));
+            }}
+            className="w-full"
+          />
+        </div>
+        <AddressSearch
+          label="Dirección"
+          required
+          value={form.address}
+          near={form}
+          onTextChange={(address) => {
+            lookup.current?.abort();
+            onChange((current) => ({ ...current, address }));
+          }}
+          onSelect={(latitude, longitude, address) => {
+            onChange((current) => ({ ...current, latitude, longitude, address }));
+          }}
+        />
+        <div className="flex min-h-32 flex-1 flex-col gap-2">
+          <Label htmlFor={`${idPrefix}-accessInstructions`}>Instrucciones de acceso</Label>
+          <Textarea
+            id={`${idPrefix}-accessInstructions`}
+            value={form.accessInstructions}
+            onChange={(event) => {
+              const accessInstructions = event.target.value;
+              onChange((current) => ({ ...current, accessInstructions }));
+            }}
+            className="w-full flex-1 resize-none"
+          />
+        </div>
+        <div className="flex min-h-32 flex-1 flex-col gap-2">
+          <Label htmlFor={`${idPrefix}-observations`}>Observaciones</Label>
+          <Textarea
+            id={`${idPrefix}-observations`}
+            value={form.observations}
+            onChange={(event) => {
+              const observations = event.target.value;
+              onChange((current) => ({ ...current, observations }));
+            }}
+            className="w-full flex-1 resize-none"
+          />
+        </div>
+        {error && <Alert variant="destructive">{error}</Alert>}
+      </div>
+      <div className="min-w-0">
+        <SiteLocation
+          search={false}
+          mapClassName="h-[calc(90vh-14rem)] min-h-80"
+          latitude={form.latitude}
+          longitude={form.longitude}
+          onChange={locate}
+        />
+      </div>
+    </>
+  );
+}
+
 export function SitesPage() {
   const { user } = useAuth();
   const [creating, setCreating] = useState(false);
@@ -215,26 +335,10 @@ export function SitesPage() {
       }
     },
   });
-  const [form, setForm] = useState({
-    clientId: '',
-    name: '',
-    address: '',
-    latitude: 0,
-    longitude: 0,
-    accessInstructions: '',
-    observations: '',
-  });
+  const [form, setForm] = useState(EMPTY_FORM);
   const [supervisorIds, setSupervisorIds] = useState<Record<string, string[]>>({});
   const [editing, setEditing] = useState<z.infer<typeof sitesResponseSchema>[number] | null>(null);
-  const [editForm, setEditForm] = useState({
-    clientId: '',
-    name: '',
-    address: '',
-    latitude: 0,
-    longitude: 0,
-    accessInstructions: '',
-    observations: '',
-  });
+  const [editForm, setEditForm] = useState(EMPTY_FORM);
   const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
   const impact = useQuery({
     queryKey: ['predio-impacto-baja', deleting?.id],
@@ -289,15 +393,7 @@ export function SitesPage() {
       await apiPost('/predios', parsed.data, siteInputSchema, response);
       setCreateError('');
       setCreating(false);
-      setForm({
-        clientId: '',
-        name: '',
-        address: '',
-        latitude: 0,
-        longitude: 0,
-        accessInstructions: '',
-        observations: '',
-      });
+      setForm(EMPTY_FORM);
       await sites.refetch();
     } catch (caught) {
       setCreateError(errorMessage(caught, 'Ya existe un predio con ese nombre en el cliente'));
@@ -323,92 +419,40 @@ export function SitesPage() {
           className="sr-only"
         />
         {user?.role === 'admin' && (
-          <DialogContent className="space-y-4">
+          <DialogContent className="w-[calc(100%-2rem)] max-w-none">
             <DialogTitle className="text-lg font-semibold">Alta de predio</DialogTitle>
-            <DialogDescription>Ingresá los datos y la ubicación del predio.</DialogDescription>
-            <form className="grid gap-4 sm:grid-cols-2" onSubmit={(event) => void save(event)}>
-              <div className="grid gap-2">
-                <Label htmlFor="site-create-clientId">Cliente</Label>
-                <NativeSelect
-                  id="site-create-clientId"
-                  required
-                  value={form.clientId}
-                  onChange={(event) => {
-                    setForm({ ...form, clientId: event.target.value });
-                  }}
-                  className="w-full"
-                >
-                  <NativeSelectOption value="" disabled>
-                    Seleccioná un cliente
-                  </NativeSelectOption>
-                  {clients.data?.map((client) => (
-                    <NativeSelectOption key={client.id} value={client.id}>
-                      {client.name}
+            <DialogDescription>
+              Elegí el cliente y buscá la dirección o mové el marcador: la dirección se completa
+              sola.
+            </DialogDescription>
+            <form
+              className="mt-4 grid gap-6 lg:grid-cols-[22rem_minmax(0,1fr)]"
+              onSubmit={(event) => void save(event)}
+            >
+              <SiteFields idPrefix="site-create" form={form} onChange={setForm} error={createError}>
+                <div className="grid gap-2">
+                  <Label htmlFor="site-create-clientId">Cliente</Label>
+                  <NativeSelect
+                    id="site-create-clientId"
+                    required
+                    value={form.clientId}
+                    onChange={(event) => {
+                      setForm({ ...form, clientId: event.target.value });
+                    }}
+                    className="w-full"
+                  >
+                    <NativeSelectOption value="" disabled>
+                      Seleccioná un cliente
                     </NativeSelectOption>
-                  ))}
-                </NativeSelect>
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="site-create-name">Nombre</Label>
-                <Input
-                  id="site-create-name"
-                  required
-                  value={form.name}
-                  onChange={(event) => {
-                    setForm({ ...form, name: event.target.value });
-                  }}
-                  className="w-full"
-                />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="site-create-address">Dirección</Label>
-                <Input
-                  id="site-create-address"
-                  required
-                  value={form.address}
-                  onChange={(event) => {
-                    setForm({ ...form, address: event.target.value });
-                  }}
-                  className="w-full"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <SiteLocation
-                  latitude={form.latitude}
-                  longitude={form.longitude}
-                  onChange={(latitude, longitude) => {
-                    setForm({ ...form, latitude, longitude });
-                  }}
-                />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="site-create-accessInstructions">Instrucciones de acceso</Label>
-                <Textarea
-                  id="site-create-accessInstructions"
-                  value={form.accessInstructions}
-                  onChange={(event) => {
-                    setForm({ ...form, accessInstructions: event.target.value });
-                  }}
-                  className="w-full"
-                />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="site-create-observations">Observaciones</Label>
-                <Textarea
-                  id="site-create-observations"
-                  value={form.observations}
-                  onChange={(event) => {
-                    setForm({ ...form, observations: event.target.value });
-                  }}
-                  className="w-full"
-                />
-              </div>
-              {createError && (
-                <Alert variant="destructive" className="sm:col-span-2">
-                  {createError}
-                </Alert>
-              )}
-              <div className="flex flex-wrap justify-end gap-2 sm:col-span-2">
+                    {clients.data?.map((client) => (
+                      <NativeSelectOption key={client.id} value={client.id}>
+                        {client.name}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                </div>
+              </SiteFields>
+              <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4 lg:col-span-2">
                 <DialogClose asChild>
                   <Button type="button" variant="outline">
                     Cancelar
@@ -792,7 +836,7 @@ export function SitesPage() {
         >
           <DialogTitle className="text-lg font-semibold">Editar predio</DialogTitle>
           <DialogDescription id="site-edit-description">
-            Buscá la dirección o ubicá el predio en el mapa arrastrando el marcador.
+            Buscá la dirección o mové el marcador: la dirección se completa sola.
           </DialogDescription>
           <form
             className="mt-4 grid gap-6 lg:grid-cols-[22rem_minmax(0,1fr)]"
@@ -817,67 +861,12 @@ export function SitesPage() {
                 });
             }}
           >
-            {/* Las indicaciones se estiran hasta el alto del mapa: sin huecos en la columna. */}
-            <div className="flex min-w-0 flex-col gap-4">
-              <div className="grid gap-2">
-                <Label htmlFor="site-edit-name">Nombre</Label>
-                <Input
-                  id="site-edit-name"
-                  required
-                  value={editForm.name}
-                  onChange={(event) => {
-                    setEditForm({ ...editForm, name: event.target.value });
-                  }}
-                  className="w-full"
-                />
-              </div>
-              <AddressSearch
-                label="Dirección"
-                required
-                value={editForm.address}
-                near={editForm}
-                onTextChange={(address) => {
-                  setEditForm((current) => ({ ...current, address }));
-                }}
-                onSelect={(latitude, longitude, address) => {
-                  setEditForm((current) => ({ ...current, latitude, longitude, address }));
-                }}
-              />
-              <div className="flex min-h-32 flex-1 flex-col gap-2">
-                <Label htmlFor="site-edit-accessInstructions">Instrucciones de acceso</Label>
-                <Textarea
-                  id="site-edit-accessInstructions"
-                  value={editForm.accessInstructions}
-                  onChange={(event) => {
-                    setEditForm({ ...editForm, accessInstructions: event.target.value });
-                  }}
-                  className="w-full flex-1 resize-none"
-                />
-              </div>
-              <div className="flex min-h-32 flex-1 flex-col gap-2">
-                <Label htmlFor="site-edit-observations">Observaciones</Label>
-                <Textarea
-                  id="site-edit-observations"
-                  value={editForm.observations}
-                  onChange={(event) => {
-                    setEditForm({ ...editForm, observations: event.target.value });
-                  }}
-                  className="w-full flex-1 resize-none"
-                />
-              </div>
-              {editError && <Alert variant="destructive">{editError}</Alert>}
-            </div>
-            <div className="min-w-0">
-              <SiteLocation
-                search={false}
-                mapClassName="h-[calc(90vh-14rem)] min-h-80"
-                latitude={editForm.latitude}
-                longitude={editForm.longitude}
-                onChange={(latitude, longitude) => {
-                  setEditForm({ ...editForm, latitude, longitude });
-                }}
-              />
-            </div>
+            <SiteFields
+              idPrefix="site-edit"
+              form={editForm}
+              onChange={setEditForm}
+              error={editError}
+            />
             <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4 lg:col-span-2">
               <Button
                 type="button"

@@ -8,7 +8,7 @@ import {
   Input,
   ListItem,
   Loading,
-  PointWindowList,
+  PointRoute,
   Text,
   ThemeProvider,
   ThemeSwitch,
@@ -72,18 +72,26 @@ it('WindowBar se anuncia como una imagen con el conteo por estado', async () => 
   ).toBeTruthy();
 });
 
-it('PointWindowList nombra cada punto con su estado y marca el actual', async () => {
-  const view = await render(
-    <PointWindowList
-      currentIndex={1}
-      points={[
-        { id: 'a', number: 1, name: 'Portón', status: 'done', time: '21:03' },
-        { id: 'b', number: 2, name: 'Galpón', status: 'current', window: '21:00–22:00' },
-        { id: 'c', number: 3, name: 'Tanque', status: 'pending', time: '21:20' },
-      ]}
-    />,
-  );
+it('PointRoute nombra cada punto con su estado y resume las rondas largas', async () => {
+  const points = [
+    { id: 'a', number: 1, name: 'Portón', status: 'done' as const, time: '21:03' },
+    { id: 'b', number: 2, name: 'Galpón', status: 'current' as const },
+    { id: 'c', number: 3, name: 'Tanque', status: 'pending' as const },
+  ];
+  const view = await render(<PointRoute points={points} />);
   expect(view.getByLabelText('Punto 1, Portón, 21:03')).toBeTruthy();
   expect(view.getByLabelText('Punto 2, Galpón, Ahora')).toBeTruthy();
-  expect(view.getByText('Ventana 21:00–22:00')).toBeTruthy();
+  expect(view.queryByRole('button')).toBeNull();
+
+  const many = Array.from({ length: 12 }, (_, index) => ({
+    id: String(index),
+    number: index + 1,
+    name: `P${index + 1}`,
+    status: index < 11 ? ('done' as const) : ('current' as const),
+  }));
+  await view.rerender(<PointRoute points={many} />);
+  expect(view.getAllByLabelText(/^Punto /)).toHaveLength(6);
+  expect(view.getByLabelText('Punto 12, P12, Ahora')).toBeTruthy();
+  await fireEvent.press(view.getByRole('button', { name: 'Ver los 12 puntos' }));
+  expect(view.getAllByLabelText(/^Punto /)).toHaveLength(12);
 });

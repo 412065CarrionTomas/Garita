@@ -125,3 +125,21 @@ it('refreshes the parent after local persistence and after server reconciliation
   });
   expect(onSaved).toHaveBeenCalledTimes(2);
 });
+
+it('no reinicia el lector cuando la pantalla relee el turno y usa los últimos datos', async () => {
+  const onResult = jest.fn();
+  const view = await render(<NfcReader shiftData={data} onSaved={jest.fn()} onResult={onResult} />);
+  await waitFor(() => expect(readNfcTag).toHaveBeenCalledTimes(1));
+  const fresh = { checkpoints: [{ nfcUid: '04DDEEFF' }] } as ShiftOfflineData;
+  await view.rerender(<NfcReader shiftData={fresh} onSaved={jest.fn()} onResult={onResult} />);
+  await act(() => Promise.resolve());
+  expect(readNfcTag).toHaveBeenCalledTimes(1);
+  expect(cancelNfcRead).toHaveBeenCalledTimes(1);
+  const [callback] = jest.mocked(readNfcTag).mock.calls[0] as unknown as [
+    (tag: { uid: string }) => void,
+  ];
+  await act(async () => callback({ uid: '04DDEEFF' }));
+  expect(jest.mocked(processScan).mock.calls[0]?.[1]).toBe(fresh);
+  expect(onResult).toHaveBeenCalledWith(expect.objectContaining({ status: 'invalid_attempt' }));
+  expect(screen.queryByRole('alert')).toBeNull();
+});

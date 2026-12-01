@@ -47,6 +47,8 @@ const preview = {
       ],
     },
   ],
+  skippedDates: ['2030-10-04'],
+  roundsWithoutWindows: ['round'],
   uncoveredWindows: [
     {
       roundId: 'round',
@@ -125,7 +127,9 @@ it('resume la vista previa: conflictos primero y ventanas con el nombre de la ro
   );
   expect(screen.getByText(/Conflicto: no se generará 1 turno/)).toBeInTheDocument();
   expect(screen.getByText(/el vigilador ya tiene un turno de/)).toBeInTheDocument();
-  expect(screen.getByText(/Podés confirmar igualmente/)).toBeInTheDocument();
+  expect(screen.getByText(/ventanas que ningún turno cubre/)).toBeInTheDocument();
+  expect(screen.getByText(/El turno de hoy no se genera/)).toBeInTheDocument();
+  expect(screen.getByText(/Sin ventanas en este horario/)).toHaveTextContent('Perimetral');
   expect(screen.getByText(/04:00–07:00 · Perimetral/)).toBeInTheDocument();
 });
 

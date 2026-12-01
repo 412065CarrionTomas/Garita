@@ -2,9 +2,10 @@ import { BadRequestException, ConflictException, Inject, Injectable, Logger } fr
 import { randomUUID } from 'node:crypto';
 import {
   buildShiftNotification,
-  computeRoundWindows,
+  roundWindowsAroundShift,
   findUncoveredWindows,
   generateScheduledShifts,
+  hasWindowInShift,
   scheduleDateOffset,
   shiftInputSchema,
   shiftScheduleInputSchema,
@@ -142,7 +143,6 @@ export class ShiftSchedulesService {
     db: Prisma.TransactionClient = this.prisma.tenantPrisma as unknown as Prisma.TransactionClient,
     excludedIds: string[] = [],
     conservedDates: string[] = [],
-    skipStarted = false,
   ) {
     const context = await this.shifts.loadValidation(input, user, db);
     const timezone = context.site.company.timezone;
@@ -155,15 +155,26 @@ export class ShiftSchedulesService {
       if (error instanceof RangeError) throw new BadRequestException(error.message);
       throw error;
     }
-    generated = generated.filter(
-      (shift) =>
-        !conservedDates.includes(shift.serviceDate) &&
-        // Al recortar a hoy una programación en curso, los días cuyo inicio ya pasó no se regeneran.
-        (!skipStarted || Date.parse(shift.startsAt) > this.clock.now().getTime()),
-    );
+    const pending = generated.filter((shift) => !conservedDates.includes(shift.serviceDate));
+    // Un turno cuyo inicio ya pasó (el de hoy) no se puede crear: se omite y se avisa.
+    const now = this.clock.now().getTime();
+    generated = pending.filter((shift) => Date.parse(shift.startsAt) > now);
+    const skippedDates = pending
+      .filter((shift) => Date.parse(shift.startsAt) <= now)
+      .map((shift) => shift.serviceDate);
+    // Todos los turnos de la programación tienen el mismo horario: alcanza con mirar uno.
+    const sample = generated[0];
+    const roundsWithoutWindows = sample
+      ? context.rounds
+          .filter(
+            ({ currentVersion }) =>
+              currentVersion && !hasWindowInShift({ ...currentVersion, timezone }, sample),
+          )
+          .map((round) => round.id)
+      : [];
     const windows = new Map<
       string,
-      ReturnType<typeof computeRoundWindows>[number] & { roundId: string }
+      ReturnType<typeof roundWindowsAroundShift>[number] & { roundId: string }
     >();
     for (const shift of generated) {
       const parsed = shiftInputSchema.safeParse({ ...input, ...shift });
@@ -172,10 +183,8 @@ export class ShiftSchedulesService {
       for (const round of context.rounds) {
         const version = round.currentVersion;
         if (!version) continue;
-        for (const date of [scheduleDateOffset(shift.serviceDate, -1), shift.serviceDate]) {
-          for (const window of computeRoundWindows(date, { ...version, timezone }))
-            windows.set(`${round.id}:${window.startUtc}`, { ...window, roundId: round.id });
-        }
+        for (const window of roundWindowsAroundShift({ ...version, timezone }, shift))
+          windows.set(`${round.id}:${window.startUtc}`, { ...window, roundId: round.id });
       }
     }
     // Read through the tenant-owned guard: conflicts also include assignments at other sites.
@@ -244,6 +253,8 @@ export class ShiftSchedulesService {
       timezone,
       invitationPending: context.guard?.status === 'invitation_pending',
       shifts: candidates,
+      skippedDates,
+      roundsWithoutWindows,
       uncoveredWindows: findUncoveredWindows(ownWindows, coverage),
     } satisfies SchedulePreview;
   }
@@ -251,6 +262,10 @@ export class ShiftSchedulesService {
   async create(input: ShiftScheduleInput, user: AuthenticatedUser) {
     const result = await this.transaction(async (tx) => {
       const preview = await this.preview(input, user, tx);
+      if (!preview.shifts.length && preview.skippedDates.length)
+        throw new BadRequestException(
+          'El turno de hoy ya empezó y la programación no tiene otros días. Elegí otra fecha.',
+        );
       const schedule = await tx.shiftSchedule.create({
         data: {
           ...input,
@@ -310,7 +325,6 @@ export class ShiftSchedulesService {
         tx,
         replace.map((shift) => shift.id),
         this.conservedDates(conserved),
-        input.startDate === today,
       );
       for (const shift of replace) await this.shifts.cancelInTransaction(tx, shift.id, user);
       await tx.shift.updateMany({
@@ -380,7 +394,6 @@ export class ShiftSchedulesService {
       this.prisma.tenantPrisma as unknown as Prisma.TransactionClient,
       replace.map((shift) => shift.id),
       this.conservedDates(existing.filter((shift) => !replace.includes(shift))),
-      regeneration.startDate === today,
     );
   }
 

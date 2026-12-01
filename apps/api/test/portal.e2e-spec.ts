@@ -91,7 +91,8 @@ describe('HU-28 portal del cliente por HTTP', () => {
         data: {
           companyId,
           name: `${prefix}-${index}`,
-          contactName: 'Contacto',
+          firstName: 'Contacto',
+          lastName: 'Prueba',
           phone: '+541112345678',
           email: `${prefix}-${index}@example.invalid`,
         },

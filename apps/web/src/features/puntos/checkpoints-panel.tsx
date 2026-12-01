@@ -175,6 +175,7 @@ export function CheckpointsPanel({ site, actions }: SiteProps) {
     longitude: Number(site.longitude),
     toleranceRadiusMeters: 30,
     stickerLocation: '',
+    address: '',
     isIndoor: false,
   };
   const [form, setForm] = useState(emptyForm);
@@ -225,6 +226,26 @@ export function CheckpointsPanel({ site, actions }: SiteProps) {
       if (address === null) addresses.current.delete(key);
     });
     return found;
+  };
+  // Solo la última ubicación elegida completa la dirección; escribirla a mano también la descarta.
+  const lookup = useRef(0);
+  const locate = (latitude: number, longitude: number) => {
+    const current = ++lookup.current;
+    setForm((previous) => ({ ...previous, latitude, longitude, address: '' }));
+    void addressAt(latitude, longitude).then((address) => {
+      if (address && current === lookup.current) setForm((previous) => ({ ...previous, address }));
+    });
+  };
+  // Direcciones de los pines soltados en el modo edición, para verlas antes de guardar.
+  const [movedAddresses, setMovedAddresses] = useState<Record<string, string>>({});
+  const locateMoved = (latitude: number, longitude: number) => {
+    void addressAt(latitude, longitude).then((address) => {
+      if (address)
+        setMovedAddresses((previous) => ({
+          ...previous,
+          [`${String(latitude)},${String(longitude)}`]: address,
+        }));
+    });
   };
   const saveArrangement = () => run(() => sendArrangement(false));
   const sendArrangement = async (confirmFarLocation: boolean): Promise<void> => {
@@ -280,22 +301,17 @@ export function CheckpointsPanel({ site, actions }: SiteProps) {
       setMessage('Revisá el nombre, la ubicación y el radio de tolerancia (entre 10 y 200 m).');
       return;
     }
-    // La dirección se busca al crear el punto o al moverlo (o si todavía no tenía).
-    const saved = points.data?.find(({ id }) => id === editingId);
-    const relocated =
-      !saved?.address ||
-      saved.latitude !== parsed.data.latitude ||
-      saved.longitude !== parsed.data.longitude;
-    const body = relocated
-      ? {
-          ...parsed.data,
-          address: await addressAt(parsed.data.latitude, parsed.data.longitude),
-        }
-      : parsed.data;
+    // Vacía: se busca al guardar (punto nuevo sin mover, o una búsqueda que no llegó a tiempo).
+    const body = {
+      ...parsed.data,
+      address:
+        parsed.data.address ?? (await addressAt(parsed.data.latitude, parsed.data.longitude)),
+    };
     try {
       if (editingId)
         await apiPatch(`/puntos/${editingId}`, body, checkpointInputSchema, idResponse);
       else await apiPost(`/predios/${site.id}/puntos`, body, checkpointInputSchema, idResponse);
+      lookup.current++;
       setConfirmFar(false);
       setEditingId(undefined);
       setForm(emptyForm);
@@ -335,9 +351,11 @@ export function CheckpointsPanel({ site, actions }: SiteProps) {
     longitude: number | string;
     toleranceRadiusMeters: number;
     stickerLocation: string | null;
+    address?: string | null;
     isIndoor: boolean;
   }) => {
     setMessage('');
+    lookup.current++;
     setFormOpen(true);
     setEditingId(point.id);
     setForm({
@@ -346,6 +364,7 @@ export function CheckpointsPanel({ site, actions }: SiteProps) {
       longitude: Number(point.longitude),
       toleranceRadiusMeters: point.toleranceRadiusMeters,
       stickerLocation: point.stickerLocation ?? '',
+      address: point.address ?? '',
       isIndoor: point.isIndoor,
     });
   };
@@ -356,13 +375,15 @@ export function CheckpointsPanel({ site, actions }: SiteProps) {
         const point = points.data?.find(({ id }) => id === moved.id);
         if (!point) return [];
         const relocated = point.latitude !== moved.latitude || point.longitude !== moved.longitude;
-        // Movido en el borrador: la dirección guardada ya no corresponde hasta guardar.
+        // Movido en el borrador: la dirección guardada ya no corresponde.
         return [
           {
             ...point,
             latitude: moved.latitude,
             longitude: moved.longitude,
-            address: relocated ? null : point.address,
+            address: relocated
+              ? (movedAddresses[`${String(moved.latitude)},${String(moved.longitude)}`] ?? null)
+              : point.address,
           },
         ];
       })
@@ -599,6 +620,7 @@ export function CheckpointsPanel({ site, actions }: SiteProps) {
             onOpenChange={(open) => {
               setFormOpen(open);
               if (open) return;
+              lookup.current++;
               setEditingId(undefined);
               setForm(emptyForm);
               setConfirmFar(false);
@@ -610,8 +632,8 @@ export function CheckpointsPanel({ site, actions }: SiteProps) {
                 {editingId ? 'Editar punto' : 'Nuevo punto'}
               </DialogTitle>
               <DialogDescription>
-                Buscá la dirección o ubicá el punto en el mapa arrastrando el marcador. Los números
-                son los demás puntos del predio.
+                Buscá la dirección o mové el marcador: si hay un domicilio cerca, la dirección se
+                completa sola. Los números son los demás puntos del predio.
               </DialogDescription>
               <form
                 id={`point-form-${site.id}`}
@@ -628,15 +650,22 @@ export function CheckpointsPanel({ site, actions }: SiteProps) {
                       maxLength={200}
                       value={form.name}
                       onChange={(event) => {
-                        setForm({ ...form, name: event.target.value });
+                        const name = event.target.value;
+                        setForm((previous) => ({ ...previous, name }));
                       }}
                       className="w-full"
                     />
                   </Label>
                   <AddressSearch
+                    label="Dirección (opcional)"
+                    value={form.address}
                     near={form}
-                    onSelect={(latitude, longitude) => {
-                      setForm({ ...form, latitude, longitude });
+                    onTextChange={(address) => {
+                      lookup.current++;
+                      setForm((previous) => ({ ...previous, address }));
+                    }}
+                    onSelect={(latitude, longitude, address) => {
+                      setForm((previous) => ({ ...previous, latitude, longitude, address }));
                     }}
                   />
                   <Label className="grid min-w-0 gap-2">
@@ -650,7 +679,8 @@ export function CheckpointsPanel({ site, actions }: SiteProps) {
                       required
                       value={form.toleranceRadiusMeters}
                       onChange={(event) => {
-                        setForm({ ...form, toleranceRadiusMeters: Number(event.target.value) });
+                        const toleranceRadiusMeters = Number(event.target.value);
+                        setForm((previous) => ({ ...previous, toleranceRadiusMeters }));
                       }}
                       className="w-full"
                     />
@@ -660,7 +690,8 @@ export function CheckpointsPanel({ site, actions }: SiteProps) {
                     <Textarea
                       value={form.stickerLocation}
                       onChange={(event) => {
-                        setForm({ ...form, stickerLocation: event.target.value });
+                        const stickerLocation = event.target.value;
+                        setForm((previous) => ({ ...previous, stickerLocation }));
                       }}
                       className="w-full flex-1 resize-none"
                     />
@@ -670,7 +701,8 @@ export function CheckpointsPanel({ site, actions }: SiteProps) {
                       type="checkbox"
                       checked={form.isIndoor}
                       onChange={(event) => {
-                        setForm({ ...form, isIndoor: event.target.checked });
+                        const isIndoor = event.target.checked;
+                        setForm((previous) => ({ ...previous, isIndoor }));
                       }}
                     />
                     Punto interior
@@ -733,9 +765,7 @@ export function CheckpointsPanel({ site, actions }: SiteProps) {
                   mapClassName="h-[calc(90vh-14rem)] min-h-80"
                   latitude={form.latitude}
                   longitude={form.longitude}
-                  onChange={(latitude, longitude) => {
-                    setForm({ ...form, latitude, longitude });
-                  }}
+                  onChange={locate}
                 />
                 <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4 lg:col-span-2">
                   <DialogClose asChild>
@@ -787,6 +817,7 @@ export function CheckpointsPanel({ site, actions }: SiteProps) {
                     }))}
                     height={fillHeight}
                     onHold={canArrange ? startArranging : undefined}
+                    onDrop={locateMoved}
                     onMove={(id, latitude, longitude) => {
                       setDraft(
                         (current) =>

@@ -11,6 +11,7 @@ import { Prisma } from '../../generated/prisma/client';
 import {
   DEFAULT_SPEEDS_KMH,
   defaultRouteInput,
+  hasWindowInShift,
   roundRouteSchema,
   type GuardRoundVersion,
   previewWindows,
@@ -21,6 +22,7 @@ import {
   type RoundRoutePreviewInput,
   type RoundInput,
   type RoundRoutePreviewResponse,
+  type ShiftsWithoutWindows,
   type SpeedProfile,
 } from '@garita/shared';
 import type { AuthenticatedUser } from '../auth/auth.types';
@@ -117,14 +119,7 @@ export class RoundsService {
         _count: {
           select: {
             shifts: {
-              where: {
-                roundVersionId: null,
-                // Un turno sin asignar que ya pasó queda así para siempre: no lo alcanza la edición.
-                shift: {
-                  status: { in: ['scheduled', 'unassigned'] },
-                  endsAt: { gte: this.clock.now() },
-                },
-              },
+              where: this.upcomingShifts(),
             },
           },
         },
@@ -196,6 +191,7 @@ export class RoundsService {
     const siteId = String(round.siteId);
     const speed = roundSpeed(input);
     const points = await this.assertCheckpoints(siteId, input.checkpointIds);
+    if (!input.allowShiftsWithoutWindows) await this.assertShiftsKeepWindows(id, input);
     const route = await this.buildRoute(siteId, input, points);
     try {
       return await this.prisma.tenantPrisma.$transaction(async (tx) => {
@@ -239,6 +235,76 @@ export class RoundsService {
     } catch (error) {
       this.handleUnique(error);
     }
+  }
+
+  /** Turnos que toman la versión vigente al iniciar: los alcanza la edición. */
+  private upcomingShifts() {
+    return {
+      roundVersionId: null,
+      // Un turno sin asignar que ya pasó queda así para siempre: no lo alcanza la edición.
+      shift: {
+        status: { in: ['scheduled', 'unassigned'] },
+        endsAt: { gte: this.clock.now() },
+      },
+    } satisfies Prisma.ShiftRoundWhereInput;
+  }
+
+  /** Avisa qué turnos tienen hoy ventanas de la ronda y las perderían con la franja nueva. */
+  private async assertShiftsKeepWindows(id: string, input: RoundInput) {
+    const items = await this.prisma.tenantPrisma.shiftRound.findMany({
+      where: { roundId: id, ...this.upcomingShifts() },
+      select: {
+        round: { select: { currentVersion: true } },
+        shift: {
+          select: {
+            startsAt: true,
+            endsAt: true,
+            site: { select: { company: { select: { timezone: true } } } },
+          },
+        },
+      },
+      orderBy: { shift: { startsAt: 'asc' } },
+    });
+    const first = items[0];
+    const current = first?.round.currentVersion;
+    if (!first || !current) return;
+    const { timezone } = first.shift.site.company;
+    const config = ({
+      windowStartLocal,
+      windowEndLocal,
+      frequencyMinutes,
+    }: typeof current | RoundInput) => ({
+      windowStartLocal,
+      windowEndLocal,
+      frequencyMinutes,
+      timezone,
+    });
+    const before = config(current);
+    const after = config(input);
+    if (JSON.stringify(before) === JSON.stringify(after)) return;
+    // shortcut: mismo horario local y duración dan el mismo resultado; si la zona tuviera cambio de hora, calcular por día.
+    const known = new Map<string, boolean>();
+    const lost = items
+      .map(({ shift }) => ({
+        startsAt: shift.startsAt.toISOString(),
+        endsAt: shift.endsAt.toISOString(),
+        key: `${shift.startsAt.toLocaleTimeString('en-GB', { timeZone: timezone })}|${String(shift.endsAt.getTime() - shift.startsAt.getTime())}`,
+      }))
+      .filter((shift) => {
+        const result =
+          known.get(shift.key) ??
+          (hasWindowInShift(before, shift) && !hasWindowInShift(after, shift));
+        known.set(shift.key, result);
+        return result;
+      });
+    if (!lost.length) return;
+    throw new UnprocessableEntityException({
+      code: 'SHIFTS_WITHOUT_WINDOWS',
+      message: 'Hay turnos programados que quedarían sin ventanas de esta ronda',
+      timezone,
+      total: lost.length,
+      shifts: lost.slice(0, 5).map(({ startsAt, endsAt }) => ({ startsAt, endsAt })),
+    } satisfies ShiftsWithoutWindows);
   }
 
   async deactivate(id: string, user: AuthenticatedUser) {

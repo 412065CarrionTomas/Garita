@@ -17,6 +17,7 @@ jest.mock('react-native-nfc-manager', () => ({
     unregisterTagEvent: jest.fn(async () => undefined),
     setEventListener: jest.fn(),
   },
+  NfcAdapter: { FLAG_READER_NFC_A: 1, FLAG_READER_NFC_B: 2, FLAG_READER_NFC_V: 8 },
   NfcEvents: { DiscoverTag: 'discover' },
   NfcTech: {
     Ndef: 'ndef',
@@ -109,7 +110,10 @@ describe('lectura del UID NFC', () => {
     Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
     const onTag = jest.fn();
     await readFactoryUid(onTag);
-    expect(NfcManager.registerTagEvent).toHaveBeenCalledWith({ isReaderModeEnabled: true });
+    expect(NfcManager.registerTagEvent).toHaveBeenCalledWith({
+      isReaderModeEnabled: true,
+      readerModeFlags: 1 | 2 | 8,
+    });
     const listener = jest.mocked(NfcManager.setEventListener).mock.calls[0]?.[1];
     (listener as (tag: unknown) => void)({ id: '04:aa:bb:cc' });
     (listener as (tag: unknown) => void)({ id: 'invalid' });

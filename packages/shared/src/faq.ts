@@ -195,6 +195,17 @@ export const faqEntries: readonly FaqEntry[] = [
     link: { path: '/supervision', label: 'En vivo' },
   },
   {
+    id: 'live-close-in-progress',
+    topic: 'En vivo',
+    question: '¿Qué hago si un vigilador no puede cerrar su turno en curso?',
+    answer: [
+      'Si tiene su celular, pedile que abra el turno y toque **Recuperar turno**.',
+      'Si no, abrí el turno en **En vivo**, tocá **Cerrar turno**, escribí un **Motivo del cierre** (5 a 500 caracteres) y confirmá. Lo que registre después no cuenta para el cumplimiento.',
+    ],
+    audiences: ['admin', 'supervisor'],
+    link: { path: '/supervision', label: 'En vivo' },
+  },
+  {
     id: 'notices-open-and-resolve',
     topic: 'Avisos',
     question: '¿Abrir un aviso lo resuelve?',
@@ -505,7 +516,7 @@ export const faqEntries: readonly FaqEntry[] = [
     topic: 'Clientes',
     question: '¿Cómo registro un cliente?',
     answer: [
-      'En **Gestión** > **Clientes**, tocá **Nuevo cliente**, completá sus datos de contacto y tocá **Registrar cliente**. Solo el administrador gestiona clientes.',
+      'En **Gestión** > **Clientes**, tocá **Nuevo cliente**, completá sus datos y tocá **Registrar y enviar invitación**. La invitación llega al correo que cargaste y con ese mismo correo se inicia sesión. Solo el administrador gestiona clientes.',
     ],
     audiences: ['admin'],
     link: { path: '/clientes', label: 'Clientes' },
@@ -515,7 +526,7 @@ export const faqEntries: readonly FaqEntry[] = [
     topic: 'Clientes',
     question: '¿Cómo le doy acceso al portal a una persona del cliente?',
     answer: [
-      'Abrí la ficha del cliente y, en **Usuarios del portal**, tocá **Dar acceso**, completá sus datos y tocá **Enviar invitación** (vale 72 horas).',
+      'El contacto recibe la invitación al registrar el cliente (vale 72 horas). Para sumar a alguien más, abrí la ficha del cliente y, en **Usuarios del portal**, tocá **Agregar otra persona**.',
       'Desde esa tabla podés reenviar, desactivar o reactivar accesos. Solo funciona con clientes activos.',
     ],
     audiences: ['admin'],
@@ -528,6 +539,7 @@ export const faqEntries: readonly FaqEntry[] = [
     answer: [
       'Se dan de baja sus predios, se cancelan los turnos futuros, terminan sus programaciones, se cierran los turnos en curso y se desactivan sus usuarios del portal.',
       'El panel muestra ese impacto antes de **Confirmar baja**.',
+      'Con **Reactivar** vuelven el cliente, todos sus predios y el acceso de su contacto; los turnos, las programaciones, los supervisores y las etiquetas NFC no se recuperan.',
     ],
     audiences: ['admin'],
     link: { path: '/clientes', label: 'Clientes' },
@@ -795,7 +807,7 @@ export const faqEntries: readonly FaqEntry[] = [
     topic: 'Turnos',
     question: '¿Cómo sé qué puntos me faltan en la ronda?',
     answer: [
-      'En **Ronda** ves cada ronda con su ventana activa y los puntos pendientes en orden. El bloque **Cierre de turno** muestra el estado de cada ventana (**A tiempo**, **Tarde**, **No realizada** y otros).',
+      'En **Ronda** ves cada ronda con su ventana activa y los puntos pendientes en orden. Al tocar **Cerrar turno** ves el estado de cada ventana (**A tiempo**, **Tarde**, **No realizada** y otros).',
       'Se actualiza sola cada minuto y después de cada escaneo, aun sin señal.',
     ],
     audiences: ['guard'],
@@ -805,7 +817,7 @@ export const faqEntries: readonly FaqEntry[] = [
     topic: 'Turnos',
     question: '¿Cómo cierro mi turno?',
     answer: [
-      'En **Ronda**, bajá hasta **Cierre de turno** y tocá **Cerrar turno**. Si todavía no es la hora de fin, escribí un **Motivo del cierre anticipado**.',
+      'En **Ronda**, bajá hasta el final y tocá **Cerrar turno**. Si todavía no es la hora de fin, escribí un **Motivo del cierre anticipado**. Después tocá **Confirmar cierre**.',
       'Podés cerrarlo sin señal: queda **Cerrado, pendiente de envío** hasta que vuelva la conexión.',
     ],
     audiences: ['guard'],

@@ -6,7 +6,7 @@ import { GRACE_DAYS, TRIAL_DAYS } from './account';
  * Términos y Condiciones y Política de Privacidad. Una sola versión cubre ambos documentos:
  * cambiar cualquier texto exige subir `LEGAL_VERSION`, y cada usuario vuelve a aceptarla al ingresar.
  */
-export const LEGAL_VERSION = '2026-11-22';
+export const LEGAL_VERSION = '2026-12-01';
 
 /** Titular del servicio. Único lugar donde viven sus datos. */
 export const LEGAL_OWNER = {
@@ -186,7 +186,7 @@ export const privacyPolicy: LegalDocument = {
       heading: '2. Datos que tratamos',
       paragraphs: [
         'Datos de identificación y contacto: nombre, apellido, correo, teléfono, número de legajo y cargo.',
-        'Ubicación precisa del teléfono (GPS) del Vigilador: solo al iniciar y cerrar un turno, al registrar un punto de control y al activar una alerta de pánico. La aplicación no rastrea la ubicación de forma continua ni fuera del turno.',
+        'Ubicación precisa del teléfono (GPS) del Vigilador: se registra solo al iniciar y cerrar un turno, al registrar un punto de control y al activar una alerta de pánico. En Android, mientras la pantalla de escaneo de un turno en curso está abierta, la aplicación también lee la ubicación para tenerla lista: queda unos segundos en la memoria del teléfono y no se guarda ni se envía. La aplicación no registra recorridos continuos ni lee la ubicación en segundo plano o fuera del turno.',
         'Imágenes: la cámara se usa para leer códigos QR y para las fotografías que el Usuario adjunta a un incidente.',
         'Datos de actividad: turnos, rondas, registros de puntos de control, incidentes, alertas, hora del dispositivo y del servidor, e identificadores técnicos del dispositivo para notificaciones.',
         'SMS de emergencia: si el Vigilador lo autoriza, la aplicación envía un SMS al número que configuró la Empresa, con un código de turno, la hora y la última ubicación. Garita no lee mensajes ni llamadas.',

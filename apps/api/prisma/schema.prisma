@@ -235,7 +235,9 @@ model Client {
   id          String       @id @default(cuid())
   companyId   String
   name        String
-  contactName String
+  firstName   String
+  lastName    String
+  position    String?
   phone       String
   email       String
   taxId       String?
@@ -247,6 +249,7 @@ model Client {
   users       User[]
 
   @@unique([companyId, name])
+  @@unique([companyId, taxId])
   @@index([companyId, status])
 }
 

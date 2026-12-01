@@ -88,9 +88,14 @@ export class SubscriptionsService {
     const plan = await db.plan.findFirst({ where: { id: input.planId, active: true } });
     if (!plan) throw new NotFoundException('El plan no existe');
 
-    const open = await db.subscription.findFirst({
-      where: { companyId, status: { in: OPEN_STATUSES } },
-    });
+    const findOpen = () =>
+      db.subscription.findFirst({ where: { companyId, status: { in: OPEN_STATUSES } } });
+    let open = await findOpen();
+    if (open?.status === 'pending' && open.mpPreapprovalId) {
+      // It may have been paid without us knowing: never cancel it without checking first.
+      await this.syncPreapproval(open.mpPreapprovalId);
+      open = await findOpen();
+    }
     if (open && open.status !== 'pending') {
       throw new ConflictException('La empresa ya tiene una suscripción activa');
     }
@@ -171,20 +176,28 @@ export class SubscriptionsService {
         this.logger.warn(`No se pudo sincronizar ${latest.mpPreapprovalId}: ${String(error)}`);
       });
     }
-    const subscription = latest
-      ? await db.subscription.findUniqueOrThrow({
-          where: { id: latest.id },
-          include: {
-            plan: true,
-            _count: { select: { charges: { where: { status: 'approved' } } } },
-            charges: {
-              orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-              skip: (chargePage - 1) * 24,
-              take: 25,
-            },
-          },
-        })
-      : null;
+    const subscription = await db.subscription.findFirst({
+      where: {
+        companyId,
+        // Leaving the checkout without paying is not a subscription: show what there was before.
+        NOT: {
+          status: { in: ['pending', 'cancelled'] },
+          lastFailureReason: null,
+          cancelRequestedAt: null,
+          charges: { none: {} },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        plan: true,
+        _count: { select: { charges: { where: { status: 'approved' } } } },
+        charges: {
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          skip: (chargePage - 1) * 24,
+          take: 25,
+        },
+      },
+    });
     return {
       trialEndsAt: company.trialEndsAt?.toISOString() ?? null,
       subscription: subscription && {
@@ -395,6 +408,12 @@ export class SubscriptionsService {
         nextChargeAt,
         lastFailureReason:
           status === 'authorized' ? null : (lastRejected?.payment?.status_detail ?? null),
+        // Cancelled on Mercado Pago's side after being active: not an abandoned checkout, get() shows it.
+        ...(status === 'cancelled' &&
+        (subscription.status === 'authorized' || subscription.status === 'paused') &&
+        !subscription.cancelRequestedAt
+          ? { cancelRequestedAt: this.clock.now() }
+          : {}),
       },
     });
     if (

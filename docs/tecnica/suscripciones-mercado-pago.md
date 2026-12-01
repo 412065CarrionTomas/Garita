@@ -28,7 +28,9 @@ El administrador contrata un plan con débito automático mensual. Garita usa **
    - **Rechazado:** Mercado Pago **cancela la `preapproval`** al instante (observado en el entorno de prueba) y guarda el motivo en el `status_detail` del pago. El botón "Reintentar" de su página ya no sirve: el reintento se hace desde Garita con una suscripción nueva.
 7. Al volver a la pestaña de Garita, la consulta de la suscripción se vuelve a pedir (`staleTime: 0`) y la API sincroniza. El panel muestra "Activa" con el próximo cobro, o "No se activó" con el motivo traducido.
 
-Si había una suscripción `pending` abandonada, el alta nueva la cancela en los dos lados. Si una pestaña vieja completa luego ese checkout, la sincronización la cancela en Mercado Pago para no cobrar dos veces. Con una `authorized` vigente, el alta responde 409 (el cambio de plan es HU-42).
+Salir del checkout sin pagar no deja una suscripción a la vista: `GET /suscripcion` omite las que nunca tuvieron cobros, rechazo ni cancelación pedida, y muestra lo que había antes.
+
+Si había una suscripción `pending` abandonada, el alta nueva primero la sincroniza (si resultó pagada responde 409; si no se puede consultar, falla sin tocar nada) y después la cancela en los dos lados. Si una pestaña vieja completa luego ese checkout, la sincronización la cancela en Mercado Pago para no cobrar dos veces. Con una `authorized` vigente, el alta responde 409 (el cambio de plan es HU-42).
 
 ## Sincronización
 

@@ -28,6 +28,7 @@ describe('Flujos de gestión de personal (e2e)', () => {
       Promise.resolve({ uid: `${uidPrefix}${email}` }),
     ),
     deleteUser: jest.fn(() => Promise.resolve()),
+    setEmail: () => Promise.resolve(),
     setDisabled: jest.fn(() => Promise.resolve()),
     revokeRefreshTokens: jest.fn(() => Promise.resolve()),
     generatePasswordResetLink: jest.fn((email: string) =>

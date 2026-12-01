@@ -1,8 +1,9 @@
 import {
   addDays,
-  computeRoundWindows,
   findUncoveredWindows,
+  hasWindowInShift,
   localDateTimeToUtc,
+  roundWindowsAroundShift,
   shiftInputSchema,
   windowsForShift,
 } from '@garita/shared';
@@ -190,7 +191,7 @@ function ShiftForm({
 
   const preview = useMemo(() => {
     if (!form.startDate || !form.startTime || !form.endDate || !form.endTime)
-      return { expected: [], uncovered: [] };
+      return { expected: [], uncovered: [], without: [] };
     const startsAt = localDateTimeToUtc(
       form.startDate,
       timeToMinutes(form.startTime),
@@ -204,15 +205,15 @@ function ShiftForm({
     const configs = (rounds.data ?? [])
       .filter((round) => form.roundIds.includes(round.id))
       .flatMap((round) =>
-        round.currentVersion ? [{ roundId: round.id, version: round.currentVersion }] : [],
+        round.currentVersion
+          ? [{ roundId: round.id, name: round.name, version: round.currentVersion }]
+          : [],
       );
     const windows = configs.flatMap(({ roundId, version }) =>
-      [addDays(form.startDate, -1), form.startDate].flatMap((date) =>
-        computeRoundWindows(date, { ...version, timezone }).map((window) => ({
-          ...window,
-          roundId,
-        })),
-      ),
+      roundWindowsAroundShift({ ...version, timezone }, { startsAt, endsAt }).map((window) => ({
+        ...window,
+        roundId,
+      })),
     );
     const expected = configs.flatMap(({ roundId }) =>
       windowsForShift(
@@ -234,7 +235,10 @@ function ShiftForm({
       windows.filter((window) => form.roundIds.includes(window.roundId)),
       [{ id: editing?.id ?? 'new', startsAt, endsAt, roundIds: form.roundIds }, ...others],
     );
-    return { expected, uncovered: [...new Set(uncovered.map((window) => window.label))] };
+    const without = configs
+      .filter(({ version }) => !hasWindowInShift({ ...version, timezone }, { startsAt, endsAt }))
+      .map(({ name }) => name);
+    return { expected, without, uncovered: [...new Set(uncovered.map((window) => window.label))] };
   }, [form, rounds.data, timezone, neighbours.data, editing?.id]);
 
   const saveNow = async () => {
@@ -465,6 +469,14 @@ function ShiftForm({
           </p>
         )}
       </fieldset>
+      {preview.without.length > 0 && (
+        <Alert role="status" className="border-warning bg-warning-soft text-warning">
+          Sin ventanas en este horario: {preview.without.join(', ')}.{' '}
+          {preview.expected.length > 0
+            ? 'No se va a pedir en este turno. Podés guardar igual.'
+            : 'Elegí otro horario o sumá otra ronda.'}
+        </Alert>
+      )}
       {preview.uncovered.length > 0 && (
         <Alert role="status" className="border-warning bg-warning-soft text-warning">
           Estas ventanas no quedan cubiertas por ningún turno: {preview.uncovered.join(', ')}. Podés

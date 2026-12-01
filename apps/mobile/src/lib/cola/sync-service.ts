@@ -22,6 +22,7 @@ import { prepareEventClocks, saveTimeReference } from '@/lib/clock/clock';
 import { sendConnectionNotice, sendSyncBatch } from './api';
 import { computeSyncBackoff } from './backoff';
 import { deleteShiftCredential, getShiftCredentialToken } from './credential';
+import { sendableEvents } from './held-events';
 import { processIncidentPhotos } from '@/lib/fotos/photo-queue';
 import { dispatchPanicAlert } from '@/features/panico/transport';
 import { blockPanicAfterClose, isPanicAfterLocalClose } from '@/features/panico/running-shift';
@@ -82,6 +83,7 @@ export function setSyncServiceForTesting(next: Partial<SyncServiceDependencies>)
 export function resetSyncServiceForTesting(): void {
   overrides = {};
   isSyncing = false;
+  syncAgain = false;
   isOffline = false;
   consecutiveFailures = 0;
   retryTimerId = null;
@@ -95,6 +97,8 @@ function deps(): SyncServiceDependencies {
 
 // In-memory state
 let isSyncing = false;
+/** Pidieron sincronizar durante un envío: lo nuevo puede no haber entrado en ese lote. */
+let syncAgain = false;
 let isOffline = false;
 let consecutiveFailures = 0;
 let retryTimerId: unknown = null;
@@ -164,6 +168,7 @@ export async function processSyncQueue(): Promise<{
   success: boolean;
 }> {
   if (isSyncing) {
+    syncAgain = true;
     return { processed: 0, batchesSent: 0, success: false };
   }
 
@@ -207,7 +212,9 @@ export async function processSyncQueue(): Promise<{
       }
 
       // Read pending events in order (occurredAtDevice / createdAt)
-      const allPending = await repo.listPendingEvents({ limit: SYNC_BATCH_MAX_EVENTS });
+      const allPending = sendableEvents(
+        await repo.listPendingEvents({ limit: SYNC_BATCH_MAX_EVENTS }),
+      );
       // Photo bytes use their own queue; incident metadata travels through batch sync.
       const syncableEvents = allPending.filter(
         (e) => e.type === 'checkpoint_record' || e.type === 'shift_close' || e.type === 'incident',
@@ -383,11 +390,19 @@ export async function processSyncQueue(): Promise<{
   } finally {
     isSyncing = false;
     notifySyncState();
+    // Si falló el envío, ya quedó programado el reintento con su espera.
+    if (syncAgain && overallSuccess) scheduleRetry(0);
+    syncAgain = false;
   }
 
   void processIncidentPhotos();
 
   return { processed: totalProcessed, batchesSent, success: overallSuccess };
+}
+
+/** Sin nadie que espere el resultado: un error inesperado se reintenta con espera creciente. */
+function syncInBackground(): void {
+  processSyncQueue().catch(() => scheduleRetry(computeSyncBackoff(consecutiveFailures++)));
 }
 
 export function scheduleSyncRetry(): void {
@@ -402,7 +417,7 @@ function scheduleRetry(seconds: number): void {
   }
   retryTimerId = d.setTimeout(() => {
     retryTimerId = null;
-    void processSyncQueue();
+    syncInBackground();
   }, seconds * 1000);
 }
 
@@ -468,7 +483,7 @@ export function initSyncService(): () => void {
       if (state.isConnected && state.isInternetReachable !== false) {
         isOffline = false;
         notifySyncState();
-        void processSyncQueue();
+        syncInBackground();
       } else {
         isOffline = true;
         notifySyncState();
@@ -480,7 +495,7 @@ export function initSyncService(): () => void {
     appStateSubscribed = true;
     AppState.addEventListener('change', (state) => {
       if (state === 'active') {
-        void processSyncQueue();
+        syncInBackground();
         void sendConnectionNoticeIfNeeded();
       }
     });

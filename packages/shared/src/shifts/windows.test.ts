@@ -1,5 +1,5 @@
 import { computeRoundWindows } from '../rounds/windows';
-import { assignWindowsToShifts, findUncoveredWindows } from './windows';
+import { assignWindowsToShifts, findUncoveredWindows, hasWindowInShift } from './windows';
 
 const round = {
   windowStartLocal: '22:00',
@@ -100,3 +100,21 @@ function at<T>(values: readonly T[], index: number): T {
   if (value === undefined) throw new Error(`No existe el elemento ${index}.`);
   return value;
 }
+
+it('dice si alguna ventana de la ronda termina dentro del turno, aunque empiece el día anterior', () => {
+  const shift = (from: string, to: string) => ({
+    startsAt: `2026-10-13T${from}:00.000Z`,
+    endsAt: `2026-10-13T${to}:00.000Z`,
+  });
+  // Hora local = UTC-3: de 05:00 a 13:00 y de 10:00 a 18:00.
+  expect(hasWindowInShift(round, shift('08:00', '16:00'))).toBe(true);
+  expect(hasWindowInShift(round, shift('13:00', '21:00'))).toBe(false);
+});
+
+it('cuenta en un turno nocturno la ronda que empieza después de medianoche', () => {
+  const late = { ...round, windowStartLocal: '01:00', windowEndLocal: '05:00' };
+  // De 22:00 a 06:00 locales.
+  const shift = { startsAt: '2026-10-13T01:00:00.000Z', endsAt: '2026-10-13T09:00:00.000Z' };
+  expect(hasWindowInShift(late, shift)).toBe(true);
+  expect(hasWindowInShift(late, { ...shift, endsAt: '2026-10-13T05:00:00.000Z' })).toBe(false);
+});

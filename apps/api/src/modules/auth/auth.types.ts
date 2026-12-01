@@ -19,6 +19,7 @@ export interface FirebaseIdentityProvider {
   verifyIdToken(token: string): Promise<{ uid: string }>;
   createDisabledUser(email: string): Promise<{ uid: string }>;
   deleteUser(uid: string): Promise<void>;
+  setEmail(uid: string, email: string): Promise<void>;
   setDisabled(uid: string, disabled: boolean): Promise<void>;
   revokeRefreshTokens(uid: string): Promise<void>;
   generatePasswordResetLink(email: string): Promise<string>;

@@ -3,7 +3,7 @@ import type { z } from 'zod';
 import type { noticeSchema } from '@garita/shared';
 import { Button } from '@/components/ui/button';
 import { ReassignDialog } from '../supervision/reassign-dialog';
-import { CloseWithoutDataDialog } from './close-without-data-dialog';
+import { CloseShiftDialog } from './close-without-data-dialog';
 
 /** Acciones disponibles para cada aviso abierto. */
 export function NoticeActions({ notice }: { notice: z.infer<typeof noticeSchema> }) {
@@ -52,7 +52,8 @@ export function NoticeActions({ notice }: { notice: z.infer<typeof noticeSchema>
         Cerrar sin datos
       </Button>
       {closing && (
-        <CloseWithoutDataDialog
+        <CloseShiftDialog
+          mode="sin-datos"
           shiftId={notice.shiftId}
           onClose={() => {
             setClosing(false);

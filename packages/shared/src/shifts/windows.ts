@@ -1,4 +1,10 @@
-import type { RoundWindow } from '../rounds/windows';
+import {
+  computeRoundWindows,
+  windowsForShift,
+  type RoundWindow,
+  type RoundWindowConfig,
+} from '../rounds/windows';
+import { scheduleDateOffset } from './schedules';
 
 export interface ShiftWindowSource {
   id: string;
@@ -12,6 +18,39 @@ export interface AssignedRoundWindow {
   window: RoundWindow;
   shiftId: string | null;
   notEvaluable: boolean;
+}
+
+/** Ventanas de la ronda que pueden tocar el turno, en orden. */
+export function roundWindowsAroundShift(
+  config: RoundWindowConfig,
+  shift: { startsAt: string; endsAt: string },
+): RoundWindow[] {
+  const day = (instant: string) =>
+    new Date(instant).toLocaleDateString('en-CA', { timeZone: config.timezone });
+  const windows: RoundWindow[] = [];
+  // Desde el día anterior (una ronda nocturna puede terminar en un turno de mañana) hasta el de
+  // fin (en un turno nocturno, la ronda puede empezar después de medianoche).
+  const last = day(shift.endsAt);
+  for (
+    let date = scheduleDateOffset(day(shift.startsAt), -1);
+    date <= last;
+    date = scheduleDateOffset(date, 1)
+  )
+    windows.push(...computeRoundWindows(date, config));
+  return windows;
+}
+
+/** Si alguna ventana de la ronda termina dentro del turno. */
+export function hasWindowInShift(
+  config: RoundWindowConfig,
+  shift: { startsAt: string; endsAt: string },
+): boolean {
+  return (
+    windowsForShift(roundWindowsAroundShift(config, shift), {
+      shiftStartUtc: shift.startsAt,
+      shiftEndUtc: shift.endsAt,
+    }).endingInShift.length > 0
+  );
 }
 
 /** Assigns a window to the shift active at its end; an exact shift end is included. */

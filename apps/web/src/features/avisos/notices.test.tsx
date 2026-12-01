@@ -9,7 +9,7 @@ import type { noticeSchema } from '@garita/shared';
 import type { z } from 'zod';
 import { NoticeDetailPage } from './notice-detail-page';
 import { NoticesPage } from './notices-page';
-import { CloseWithoutDataDialog } from './close-without-data-dialog';
+import { CloseShiftDialog } from './close-without-data-dialog';
 
 let mockDetail = false;
 jest.mock('react-router', () => ({
@@ -294,7 +294,7 @@ it('rechaza 4 caracteres y falta de confirmación, envía el motivo válido y co
       new ApiError('conflicto', 409, { message: 'Los datos acaban de llegar' }),
     );
   const onClose = jest.fn();
-  renderWithQueryClient(<CloseWithoutDataDialog shiftId="s1" onClose={onClose} />);
+  renderWithQueryClient(<CloseShiftDialog mode="sin-datos" shiftId="s1" onClose={onClose} />);
   const dialog = screen.getByRole('dialog');
   const submit = within(dialog).getByRole('button', { name: 'Cerrar sin datos' });
   const reason = screen.getByLabelText('Motivo del cierre');
@@ -331,7 +331,7 @@ it('rechaza 4 caracteres y falta de confirmación, envía el motivo válido y co
 });
 
 it('no envía un motivo de 501 caracteres ni espacios', async () => {
-  renderWithQueryClient(<CloseWithoutDataDialog shiftId="s1" onClose={jest.fn()} />);
+  renderWithQueryClient(<CloseShiftDialog mode="sin-datos" shiftId="s1" onClose={jest.fn()} />);
   const reason = screen.getByLabelText('Motivo del cierre');
   for (const value of [' '.repeat(5), 'a'.repeat(501)]) {
     fireEvent.change(reason, { target: { value } });

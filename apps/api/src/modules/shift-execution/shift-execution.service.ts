@@ -16,7 +16,7 @@ import { ConfigService } from '@nestjs/config';
 import type { Env } from '../../config/env';
 import { Prisma } from '../../generated/prisma/client';
 import {
-  computeRoundWindows,
+  roundWindowsAroundShift,
   windowsForShift,
   currentRoundProgress,
   lateStartMinutes,
@@ -114,8 +114,13 @@ export class ShiftExecutionService {
         throw new ConflictException({ code: SHIFT_EXECUTION_ERROR_CODES.reassigned });
       throw new ForbiddenException('No podés iniciar un turno ajeno');
     }
-    if (shift.status === 'in_progress')
-      throw new ConflictException({ code: SHIFT_EXECUTION_ERROR_CODES.notStartable });
+    if (shift.status === 'in_progress') {
+      // El servidor lo inició, pero el celular no llegó a guardarlo: se reenvían datos y credencial.
+      if (this.clock.now() > assignment.endsAt)
+        throw new ConflictException({ code: SHIFT_EXECUTION_ERROR_CODES.notStartable });
+      this.logger.log({ event: 'shift.start_recovered', shiftId: id, guardId: user.userId });
+      return this.startResponse(id);
+    }
     const guard = await this.prisma.tenantPrisma.user.findUniqueOrThrow({
       where: { id: user.userId },
     });
@@ -264,13 +269,7 @@ export class ShiftExecutionService {
   async data(id: string, user: AuthenticatedUser) {
     const shift = await this.ownedShift(id);
     if (user.role === 'guard') await this.assertCurrentGuard(shift.id, user);
-    if (
-      user.role === 'supervisor' &&
-      !(await this.prisma.tenantPrisma.siteSupervisor.findFirst({
-        where: { siteId: shift.siteId, userId: user.userId },
-      }))
-    )
-      throw new NotFoundException('Turno no encontrado');
+    await this.assertSupervises(shift.siteId, user);
     if (shift.status !== 'in_progress')
       throw new ConflictException({ code: SHIFT_EXECUTION_ERROR_CODES.notStartable });
     return this.buildData(id);
@@ -278,13 +277,7 @@ export class ShiftExecutionService {
 
   async closeWithoutData(id: string, reason: string, user: AuthenticatedUser) {
     const shift = await this.ownedShift(id);
-    if (
-      user.role === 'supervisor' &&
-      !(await this.prisma.tenantPrisma.siteSupervisor.findFirst({
-        where: { siteId: shift.siteId, userId: user.userId },
-      }))
-    )
-      throw new NotFoundException('Turno no encontrado');
+    await this.assertSupervises(shift.siteId, user);
     const now = this.clock.now();
     const notice = await this.prisma.tenantPrisma.notice.findFirst({
       where: { shiftId: id, kind: 'shift_unsynced', status: 'open' },
@@ -558,7 +551,6 @@ export class ShiftExecutionService {
 
   async closeForSites(transaction: unknown, siteIds: string[], adminId: string) {
     const tx = transaction as Prisma.TransactionClient;
-    const now = this.clock.now();
     const shifts = await tx.shift.findMany({
       where: { siteId: { in: siteIds }, status: 'in_progress' },
       include: { assignments: { where: { isCurrent: true }, take: 1 } },
@@ -566,39 +558,10 @@ export class ShiftExecutionService {
     for (const shift of shifts) {
       const assignment = shift.assignments[0];
       if (!assignment) continue;
-      const changed = await tx.shift.updateMany({
-        where: { id: shift.id, status: 'in_progress' },
-        data: {
-          status: 'closed',
-          closedAt: now,
-          closedEarly: isEarlyClose(shift.endsAt.toISOString(), now.toISOString()),
-          closeReason: 'baja del predio',
-          closedBy: 'admin',
-          closedByUserId: adminId,
-        },
-      });
-      // The guard or the auto-close may have closed it after the read above.
-      if (changed.count !== 1) continue;
-      await tx.shiftAssignment.update({
-        where: { id: assignment.id },
-        data: {
-          result: isEarlyClose(shift.endsAt.toISOString(), now.toISOString())
-            ? 'closed_early'
-            : 'started',
-        },
-      });
-      await tx.shiftEvent.create({
-        data: {
-          companyId: shift.companyId,
-          shiftId: shift.id,
-          assignmentId: assignment.id,
-          type: 'admin_close',
-          occurredAt: now,
-          receivedAt: now,
-          reason: 'baja del predio',
-          actorUserId: adminId,
-        },
-      });
+      if (
+        !(await this.adminCloseInTransaction(tx, shift, assignment.id, adminId, 'baja del predio'))
+      )
+        continue;
       this.logger.log({
         event: 'shift.admin_closed',
         shiftId: shift.id,
@@ -625,52 +588,61 @@ export class ShiftExecutionService {
     if (!shift) return null;
     const assignment = shift.assignments[0];
     if (!assignment) return null;
-    const now = this.clock.now();
-    const closed = await this.prisma.tenantPrisma.$transaction(async (tx) => {
-      const changed = await tx.shift.updateMany({
-        where: { id: shift.id, status: 'in_progress' },
-        data: {
-          status: 'closed',
-          closedAt: now,
-          closedEarly: isEarlyClose(shift.endsAt.toISOString(), now.toISOString()),
-          closeReason: reason,
-          closedBy: 'admin',
-          closedByUserId: adminId,
-        },
+    const closed = await this.closeAsAdmin(
+      shift,
+      { id: assignment.id, guardId: id },
+      adminId,
+      reason,
+    );
+    return closed ? shift.id : null;
+  }
+
+  /** Cierra desde el panel un turno en curso que el vigilador no puede cerrar; el motivo queda en el turno. */
+  async closeFromPanel(id: string, reason: string, user: AuthenticatedUser) {
+    const shift = await this.ownedShift(id);
+    await this.assertSupervises(shift.siteId, user);
+    const assignment = await this.currentAssignment(id);
+    const closed =
+      shift.status === 'in_progress' &&
+      assignment?.guardId &&
+      (await this.closeAsAdmin(
+        shift,
+        { id: assignment.id, guardId: assignment.guardId },
+        user.userId,
+        reason,
+      ));
+    if (!closed)
+      throw new ConflictException({
+        code: SHIFT_EXECUTION_ERROR_CODES.notInProgress,
+        message: 'El turno ya no está en curso',
       });
-      // The guard or the auto-close may have closed it after the read above.
-      if (changed.count !== 1) return false;
-      await tx.shiftAssignment.update({
-        where: { id: assignment.id },
-        data: {
-          result: isEarlyClose(shift.endsAt.toISOString(), now.toISOString())
-            ? 'closed_early'
-            : 'started',
-        },
-      });
-      await tx.shiftEvent.create({
-        data: {
-          companyId: shift.companyId,
-          shiftId: shift.id,
-          assignmentId: assignment.id,
-          type: 'admin_close',
-          occurredAt: now,
-          receivedAt: now,
-          reason,
-          actorUserId: adminId,
-        },
-      });
-      return true;
-    });
-    if (!closed) return null;
-    if (isEarlyClose(shift.endsAt.toISOString(), now.toISOString())) {
-      await this.effects.notifyEarlyClose(shift.id, id, reason);
-      await this.effects.offerCoverage(shift.id, id);
+    return { shiftId: id };
+  }
+
+  private async closeAsAdmin(
+    shift: { id: string; companyId: string; siteId: string; endsAt: Date },
+    assignment: { id: string; guardId: string },
+    adminId: string,
+    reason: string,
+  ): Promise<boolean> {
+    const result = await this.prisma.tenantPrisma.$transaction((tx) =>
+      this.adminCloseInTransaction(
+        tx as unknown as Prisma.TransactionClient,
+        shift,
+        assignment.id,
+        adminId,
+        reason,
+      ),
+    );
+    if (!result) return false;
+    if (result.early) {
+      await this.effects.notifyEarlyClose(shift.id, assignment.guardId, reason);
+      await this.effects.offerCoverage(shift.id, assignment.guardId);
     }
     this.logger.log({
       event: 'shift.admin_closed',
       shiftId: shift.id,
-      guardId: id,
+      guardId: assignment.guardId,
       adminId,
       reason,
       result: 'closed',
@@ -679,7 +651,48 @@ export class ShiftExecutionService {
       shiftId: shift.id,
       siteId: shift.siteId,
     });
-    return shift.id;
+    return true;
+  }
+
+  private async adminCloseInTransaction(
+    tx: Prisma.TransactionClient,
+    shift: { id: string; companyId: string; endsAt: Date },
+    assignmentId: string,
+    adminId: string,
+    reason: string,
+  ): Promise<{ early: boolean } | null> {
+    const now = this.clock.now();
+    const early = isEarlyClose(shift.endsAt.toISOString(), now.toISOString());
+    const changed = await tx.shift.updateMany({
+      where: { id: shift.id, status: 'in_progress' },
+      data: {
+        status: 'closed',
+        closedAt: now,
+        closedEarly: early,
+        closeReason: reason,
+        closedBy: 'admin',
+        closedByUserId: adminId,
+      },
+    });
+    // The guard or the auto-close may have closed it after the caller read it.
+    if (changed.count !== 1) return null;
+    await tx.shiftAssignment.update({
+      where: { id: assignmentId },
+      data: { result: early ? 'closed_early' : 'started' },
+    });
+    await tx.shiftEvent.create({
+      data: {
+        companyId: shift.companyId,
+        shiftId: shift.id,
+        assignmentId,
+        type: 'admin_close',
+        occurredAt: now,
+        receivedAt: now,
+        reason,
+        actorUserId: adminId,
+      },
+    });
+    return { early };
   }
 
   async findInProgressForGuard(id: string): Promise<string | null> {
@@ -924,6 +937,15 @@ export class ShiftExecutionService {
     )
       throw new ForbiddenException('Turno no encontrado');
   }
+  private async assertSupervises(siteId: string, user: AuthenticatedUser) {
+    if (
+      user.role === 'supervisor' &&
+      !(await this.prisma.tenantPrisma.siteSupervisor.findFirst({
+        where: { siteId, userId: user.userId },
+      }))
+    )
+      throw new NotFoundException('Turno no encontrado');
+  }
   private async buildData(id: string): Promise<ShiftOfflineData> {
     const shift = await this.prisma.tenantPrisma.shift.findFirstOrThrow({
       where: { id },
@@ -975,19 +997,16 @@ export class ShiftExecutionService {
     ).then((values) =>
       values.filter((value): value is NonNullable<typeof value> => value !== null),
     );
-    const startDate = shift.serviceDate.toISOString().slice(0, 10);
-    const previous = new Date(`${startDate}T00:00:00.000Z`);
-    previous.setUTCDate(previous.getUTCDate() - 1);
-    const previousDate = previous.toISOString().slice(0, 10);
     const windows = rounds.flatMap(({ roundId, version }) =>
-      [previousDate, startDate].flatMap((date) =>
-        computeRoundWindows(date, {
+      roundWindowsAroundShift(
+        {
           windowStartLocal: version.windowStartLocal,
           windowEndLocal: version.windowEndLocal,
           frequencyMinutes: version.frequencyMinutes,
           timezone: shift.site.company.timezone,
-        }).map((window) => ({ ...window, roundId })),
-      ),
+        },
+        { startsAt: shift.startsAt.toISOString(), endsAt: shift.endsAt.toISOString() },
+      ).map((window) => ({ ...window, roundId })),
     );
     const selected = rounds.flatMap(({ roundId }) =>
       windowsForShift(

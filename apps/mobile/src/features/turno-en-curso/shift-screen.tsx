@@ -1,19 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AppState, StyleSheet, View } from 'react-native';
-import { radius, space } from '@garita/tokens';
-import {
-  Badge,
-  Banner,
-  Button,
-  Card,
-  Input,
-  PointWindowList,
-  Screen,
-  Text,
-  WindowBar,
-  useTheme,
-} from '@/ui';
-import type { PointItem, PointStatus, WindowStatus } from '@/ui';
+import { space } from '@garita/tokens';
+import { Badge, Banner, Button, Card, Screen, Text } from '@/ui';
+import type { PointItem, PointStatus } from '@/ui';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { currentRoundProgress, lateStartMinutes, type ShiftOfflineData } from '@garita/shared';
 import { z } from 'zod';
@@ -21,7 +10,11 @@ import { apiGet } from '@/lib/api-client';
 import { getSyncSnapshot, subscribeSyncState } from '@/lib/cola';
 import { createDefaultFieldRepository, type LocalCheckpointRecord } from '@/lib/db/database';
 import { beginShift, finishShift } from './actions';
-import { NfcReader } from '@/features/escaneo/nfc-reader';
+import { NfcReader, type NfcScanResult } from '@/features/escaneo/nfc-reader';
+import { resultTone } from '@/features/escaneo/result-tone';
+import { CloseShiftSheet, type ClosureRow } from './close-shift-sheet';
+import { formatTime } from './format';
+import { RoundSection, type RoundWindowStatus } from './round-section';
 import { readClock } from '@/lib/clock/clock';
 import { LockedPanicPermissionNotice } from '@/features/panico/bloqueado/permission-notice';
 
@@ -44,21 +37,13 @@ const shiftsSchema = z.array(
 );
 type ScheduledShift = z.infer<typeof shiftsSchema>[number];
 
-const WINDOW_STAMPS = {
-  ontime: { tone: 'neutral', label: 'A tiempo', variant: 'solid' },
-  late: { tone: 'warning', label: 'Tarde', variant: 'solid' },
-  overdue: { tone: 'warning', label: 'Atrasada', variant: 'solid' },
-  missed: { tone: 'danger', label: 'No realizada', variant: 'solid' },
-  current: { tone: 'neutral', label: 'En curso', variant: 'now' },
-  pending: { tone: 'neutral', label: 'Pendiente', variant: 'dashed' },
-} as const satisfies Record<
-  WindowStatus | 'overdue',
-  { tone: 'neutral' | 'warning' | 'danger'; label: string; variant: 'solid' | 'dashed' | 'now' }
->;
+/** Cada cuánto se recalcula la ventana activa. */
+const CLOCK_MS = 15_000;
+/** Cuánto queda a la vista el resultado de una lectura. */
+const SCAN_RESULT_MS = 8_000;
 
 export function ShiftScreen({ shiftId }: { shiftId: string }) {
   const router = useRouter();
-  const { colors } = useTheme();
   const [scheduled, setScheduled] = useState<ScheduledShift | null>(null);
   const [data, setData] = useState<ShiftOfflineData | null>(null);
   const [checkpointRecords, setCheckpointRecords] = useState<LocalCheckpointRecord[]>([]);
@@ -67,7 +52,8 @@ export function ShiftScreen({ shiftId }: { shiftId: string }) {
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
   const [isOffline, setIsOffline] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
-  const [reason, setReason] = useState('');
+  const [closing, setClosing] = useState(false);
+  const [scan, setScan] = useState<NfcScanResult | null>(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(new Date());
@@ -134,7 +120,7 @@ export function ShiftScreen({ shiftId }: { shiftId: string }) {
         .catch(() => setNow(new Date()));
     };
     updateNow();
-    const timer = setInterval(updateNow, 60_000);
+    const timer = setInterval(updateNow, CLOCK_MS);
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
         updateNow();
@@ -153,6 +139,12 @@ export function ShiftScreen({ shiftId }: { shiftId: string }) {
     return unsubscribe;
   }, [refreshLocal]);
 
+  useEffect(() => {
+    if (!scan) return;
+    const timer = setTimeout(() => setScan(null), SCAN_RESULT_MS);
+    return () => clearTimeout(timer);
+  }, [scan]);
+
   const start = async () => {
     if (!scheduled) return;
     setBusy(true);
@@ -163,18 +155,24 @@ export function ShiftScreen({ shiftId }: { shiftId: string }) {
       else if (result.status === 'started') {
         setData(result.data);
         setMessage(result.late ? 'Turno iniciado con demora.' : 'Turno iniciado.');
-      } else if (result.status === 'error') setMessage(result.message);
+      } else if (result.status === 'error') {
+        // Ya está en curso en el servidor: se actualiza para ofrecer recuperarlo.
+        if (result.started) await load();
+        setMessage(result.message);
+      }
     } catch {
-      setMessage('No pudimos guardar el turno en el celular. Volvé a intentar.');
+      setMessage('No pudimos iniciar el turno. Volvé a intentar.');
     } finally {
       setBusy(false);
     }
   };
-  const close = async () => {
-    if (!data) return;
-    setBusy(true);
+  /** Devuelve el error para mostrarlo en la hoja, o null si el turno se cerró. */
+  const close = async (reason: string): Promise<string | null> => {
+    if (!data) return null;
     try {
       const result = await finishShift(data, reason);
+      if (result.status === 'error') return result.message;
+      setClosing(false);
       if (result.status === 'closed') {
         setData(null);
         setMessage('Turno cerrado.');
@@ -182,11 +180,10 @@ export function ShiftScreen({ shiftId }: { shiftId: string }) {
       } else if (result.status === 'closed_pending') {
         setPendingClose(true);
         setMessage('Turno cerrado, pendiente de envío. Sincronizá cuando tengas conexión.');
-      } else if (result.status === 'error') setMessage(result.message);
+      }
+      return null;
     } catch {
-      setMessage('No pudimos guardar el cierre. Volvé a intentar.');
-    } finally {
-      setBusy(false);
+      return 'No pudimos guardar el cierre. Volvé a intentar.';
     }
   };
 
@@ -225,7 +222,7 @@ export function ShiftScreen({ shiftId }: { shiftId: string }) {
   const windowStatusOf = (
     window: ShiftOfflineData['windows'][number],
     required: number,
-  ): WindowStatus | 'overdue' => {
+  ): RoundWindowStatus => {
     const at = now.getTime();
     if (at < Date.parse(window.startUtc)) return 'pending';
     if (at < Date.parse(window.endUtc)) return 'current';
@@ -248,28 +245,34 @@ export function ShiftScreen({ shiftId }: { shiftId: string }) {
   const roundComplete =
     activeRounds.length > 0 &&
     activeRounds.every((round) => round.pendingCheckpointIds.length === 0);
-  const closureRows = (data?.windows ?? [])
+  const closureRows: ClosureRow[] = [...(data?.windows ?? [])]
+    .sort((a, b) => Date.parse(a.startUtc) - Date.parse(b.startUtc))
     .map((window) => {
-      const definition = data?.rounds.find((item) => item.roundId === window.roundId);
+      const round = data?.rounds.find((item) => item.roundId === window.roundId);
+      const prefix = data && data.rounds.length > 1 && round ? `${round.name} · ` : '';
       return {
-        window,
-        round: definition,
-        status: windowStatusOf(window, definition?.checkpointIds.length ?? 0),
+        key: `${window.roundId}:${window.index}`,
+        time: formatTime(window.startUtc, timezone),
+        name: `${prefix}Ventana ${window.index + 1}`,
+        status: windowStatusOf(window, round?.checkpointIds.length ?? 0),
       };
-    })
-    .sort((a, b) => Date.parse(a.window.startUtc) - Date.parse(b.window.startUtc));
-  const completedWindows = closureRows.filter(
-    (row) => row.status === 'ontime' || row.status === 'late',
-  ).length;
+    });
   // Solo las rondas con versión vigente se pueden ver en el mapa.
   const scheduledVersionIds = (scheduled?.rounds ?? []).flatMap(
     ({ round }) => round.currentVersionId ?? [],
   );
   return (
-    <Screen scroll>
-      <Text variant="heading" accessibilityRole="header">
-        Turno
-      </Text>
+    <Screen
+      scroll
+      top={
+        scan && (
+          <Banner tone={resultTone(scan.status)} accessibilityLiveRegion="assertive">
+            {scan.message}
+          </Banner>
+        )
+      }
+    >
+      {!data && <Text variant="heading">Turno</Text>}
       {startsAt && endsAt && (
         <Card>
           <Text variant="title">{shift?.siteName ?? scheduled?.site.name}</Text>
@@ -278,32 +281,26 @@ export function ShiftScreen({ shiftId }: { shiftId: string }) {
           </Text>
           {data && (
             <>
-              <Badge
-                tone={pendingClose ? 'warning' : 'neutral'}
-                variant={pendingClose ? 'solid' : 'now'}
-                label={pendingClose ? 'Cerrado, pendiente de envío' : 'En curso'}
-              />
-              {isOffline && (
-                <View accessible accessibilityRole="text">
-                  <Badge tone="warning" label="Sin conexión" />
-                </View>
-              )}
-              {isSyncing && (
-                <View accessible accessibilityRole="text">
-                  <Badge tone="info" label="Enviando…" />
-                </View>
-              )}
-              <View accessible accessibilityRole="text">
+              <View style={styles.badges}>
                 <Badge
-                  tone="warning"
-                  label={
-                    pendingCount === 1
-                      ? '1 registro pendiente de envío'
-                      : `${pendingCount} registros pendientes de envío`
-                  }
+                  tone={pendingClose ? 'warning' : 'neutral'}
+                  variant={pendingClose ? 'solid' : 'now'}
+                  label={pendingClose ? 'Cerrado, pendiente de envío' : 'En curso'}
                 />
+                {isOffline && <Badge tone="warning" label="Sin conexión" />}
+                {isSyncing && <Badge tone="info" label="Enviando…" />}
+                {pendingCount > 0 && (
+                  <Badge
+                    tone="warning"
+                    label={
+                      pendingCount === 1
+                        ? '1 registro pendiente de envío'
+                        : `${pendingCount} registros pendientes de envío`
+                    }
+                  />
+                )}
               </View>
-              <Text accessibilityRole="text" color="mutedForeground">
+              <Text variant="caption" accessibilityRole="text" color="mutedForeground">
                 {lastSyncAt
                   ? `Último envío: ${formatTime(lastSyncAt, data.shift.timezone)}`
                   : 'Todavía no se envió nada'}
@@ -312,9 +309,16 @@ export function ShiftScreen({ shiftId }: { shiftId: string }) {
           )}
         </Card>
       )}
-      {!data && scheduled && scheduled.status !== 'in_progress' && (
+      {!data && scheduled?.status === 'in_progress' && (
+        <Banner tone="warning" role="text">
+          {startAllowed
+            ? 'Tu turno está en curso, pero faltan sus datos en este celular. Recuperalo para seguir. Si lo iniciaste en otro celular, seguí en ese.'
+            : 'Tu turno está en curso, pero faltan sus datos en este celular. Contactá a tu supervisor para cerrarlo.'}
+        </Banner>
+      )}
+      {!data && scheduled && (startAllowed || scheduled.status !== 'in_progress') && (
         <Button
-          label="Iniciar turno"
+          label={scheduled.status === 'in_progress' ? 'Recuperar turno' : 'Iniciar turno'}
           size="lg"
           disabled={busy || !startAllowed}
           onPress={() => void start()}
@@ -360,16 +364,13 @@ export function ShiftScreen({ shiftId }: { shiftId: string }) {
           {!pendingClose && (
             <>
               <LockedPanicPermissionNotice shiftId={shiftId} />
-              <NfcReader shiftData={data} onSaved={refreshLocal} />
+              <NfcReader shiftData={data} onSaved={refreshLocal} onResult={setScan} />
               {progress.map((round) => {
                 const definition = data.rounds.find((item) => item.roundId === round.roundId);
                 const ids = definition?.checkpointIds ?? [];
                 const pending = new Set(round.pendingCheckpointIds);
                 const windowKey = round.currentWindow
                   ? `${round.roundId}:${round.currentWindow.index}`
-                  : null;
-                const windowRange = round.currentWindow
-                  ? `${formatTime(round.currentWindow.startUtc, timezone)}–${formatTime(round.currentWindow.endUtc, timezone)}`
                   : null;
                 let currentIndex = -1;
                 const points: PointItem[] = ids.map((id, index) => {
@@ -388,65 +389,34 @@ export function ShiftScreen({ shiftId }: { shiftId: string }) {
                     name: checkpointNames.get(id) ?? id,
                     status,
                     time: record ? formatTime(record.at, timezone) : undefined,
-                    window: status === 'current' ? (windowRange ?? undefined) : undefined,
                   };
                 });
-                const done = round.currentWindow ? ids.length - pending.size : 0;
                 return (
-                  <View key={round.roundId} style={styles.round}>
-                    <View style={styles.roundHead}>
-                      <View style={[styles.initial, { borderColor: colors.foreground }]}>
-                        <Text variant="title" accessibilityRole="none">
-                          {(definition?.name ?? 'R').charAt(0)}
-                        </Text>
-                      </View>
-                      <View style={styles.roundTitle}>
-                        <Text variant="heading" accessibilityRole="header">
-                          {definition?.name ?? 'Ronda'}
-                        </Text>
-                        <Text color="mutedForeground">
-                          {data.shift.siteName} · {formatTime(data.shift.startsAt, timezone)}–
-                          {formatTime(data.shift.endsAt, timezone)}
-                        </Text>
-                      </View>
-                    </View>
-                    <Text>
-                      {round.currentWindow
-                        ? `${done} de ${ids.length} puntos · Ventana ${windowRange}`
-                        : 'Sin ventana activa'}
-                    </Text>
-                    <WindowBar
-                      windows={roundWindows(round.roundId, ids.length).map((item) =>
-                        item.status === 'overdue' ? 'current' : item.status,
-                      )}
-                    />
-                    {/* TODO(foja): la lista anidada en el scroll de la pantalla puede pelear con el gesto en Android. */}
-                    <PointWindowList
-                      points={points}
-                      currentIndex={currentIndex === -1 ? Math.max(0, done - 1) : currentIndex}
-                    />
-                    {definition && (
-                      <Button
-                        variant="outline"
-                        label="Ver recorrido en el mapa"
-                        onPress={() =>
-                          router.push({
-                            pathname: '/recorridos',
-                            params: {
-                              enCurso: '1',
-                              ids: definition.roundVersionId,
-                              hechos: points
-                                .filter((p) => p.status === 'done' || p.status === 'late')
-                                .map((p) => p.id)
-                                .join(','),
-                              siguiente:
-                                currentIndex === -1 ? '' : (points[currentIndex]?.id ?? ''),
-                            },
-                          })
-                        }
-                      />
-                    )}
-                  </View>
+                  <RoundSection
+                    key={round.roundId}
+                    name={definition?.name ?? 'Ronda'}
+                    windows={roundWindows(round.roundId, ids.length)}
+                    current={round.currentWindow}
+                    points={points}
+                    now={now}
+                    timezone={timezone}
+                    onOpenMap={
+                      definition &&
+                      (() =>
+                        router.push({
+                          pathname: '/recorridos',
+                          params: {
+                            enCurso: '1',
+                            ids: definition.roundVersionId,
+                            hechos: points
+                              .filter((p) => p.status === 'done' || p.status === 'late')
+                              .map((p) => p.id)
+                              .join(','),
+                            siguiente: points.find((p) => p.status === 'current')?.id ?? '',
+                          },
+                        }))
+                    }
+                  />
                 );
               })}
               {roundComplete ? (
@@ -480,58 +450,18 @@ export function ShiftScreen({ shiftId }: { shiftId: string }) {
                   ))}
                 </Banner>
               )}
-              <Text variant="heading" accessibilityRole="header">
-                Cierre de turno
-              </Text>
-              <Text color="mutedForeground">
-                {completedWindows} de {closureRows.length} ventanas completas
-              </Text>
-              {closureRows.map(({ window, round, status }) => {
-                const stamp = WINDOW_STAMPS[status];
-                const name = `${data.rounds.length > 1 && round ? `${round.name} · ` : ''}Ventana ${window.index + 1}`;
-                return (
-                  <View
-                    key={`${window.roundId}:${window.index}`}
-                    accessible
-                    accessibilityLabel={`${formatTime(window.startUtc, timezone)}, ${name}, ${stamp.label}`}
-                    style={[styles.closureRow, { borderColor: colors.border }]}
-                  >
-                    <Text variant="numeral">{formatTime(window.startUtc, timezone)}</Text>
-                    <Text style={styles.closureName}>{name}</Text>
-                    <Badge {...stamp} />
-                  </View>
-                );
-              })}
-              {early && (
-                <Input
-                  label="Motivo del cierre anticipado"
-                  accessibilityLabel="Motivo del cierre anticipado"
-                  placeholder="Motivo del cierre anticipado"
-                  value={reason}
-                  onChangeText={setReason}
-                  multiline
+              <Button label="Cerrar turno" variant="danger" onPress={() => setClosing(true)} />
+              {closing && (
+                <CloseShiftSheet
+                  rows={closureRows}
+                  early={early}
+                  onConfirm={close}
+                  onClose={() => setClosing(false)}
                 />
               )}
-              {early && reason.trim().length < 3 && (
-                <Text color="mutedForeground">
-                  Para cerrar antes de hora, indicá un motivo de al menos 3 caracteres.
-                </Text>
-              )}
-              <Button
-                label="Cerrar turno"
-                variant="danger"
-                disabled={busy || (early && reason.trim().length < 3)}
-                onPress={() => void close()}
-              />
             </>
           )}
         </>
-      )}
-      {!data && scheduled?.status === 'in_progress' && (
-        <Banner tone="warning" role="text">
-          Tu turno está en curso, pero faltan sus datos en este celular. Contactá a tu supervisor
-          para continuar.
-        </Banner>
       )}
       {!!message && (
         <Text accessibilityLiveRegion="polite" accessibilityRole="alert">
@@ -540,22 +470,6 @@ export function ShiftScreen({ shiftId }: { shiftId: string }) {
       )}
     </Screen>
   );
-}
-function formatTime(value: string, timezone?: string): string {
-  try {
-    return new Intl.DateTimeFormat('es-AR', {
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-      ...(timezone ? { timeZone: timezone } : {}),
-    }).format(new Date(value));
-  } catch {
-    return new Intl.DateTimeFormat('es-AR', {
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    }).format(new Date(value));
-  }
 }
 function formatServerReason(reason?: string | null): string {
   switch (reason) {
@@ -576,23 +490,5 @@ function formatServerReason(reason?: string | null): string {
   }
 }
 const styles = StyleSheet.create({
-  round: { gap: space[3] },
-  roundHead: { flexDirection: 'row', alignItems: 'center', gap: space[3] },
-  roundTitle: { flex: 1 },
-  initial: {
-    width: space[12],
-    height: space[12],
-    borderWidth: 2,
-    borderRadius: radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  closureRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space[3],
-    borderBottomWidth: 1,
-    paddingVertical: space[2],
-  },
-  closureName: { flex: 1 },
+  badges: { flexDirection: 'row', flexWrap: 'wrap', gap: space[2] },
 });

@@ -26,7 +26,8 @@ export type ShiftActionResult =
   | { status: 'closed' }
   | { status: 'closed_pending' }
   | { status: 'permissions'; permission: FieldPermissionState }
-  | { status: 'error'; message: string };
+  /** `started`: el servidor ya lo tiene en curso, pero este celular no pudo guardarlo. */
+  | { status: 'error'; message: string; started?: boolean };
 
 interface ShiftActionsDependencies {
   now(): Date;
@@ -114,10 +115,71 @@ export function resetShiftActionsForTesting(): void {
   overrides = {};
 }
 
+type StartStage =
+  | 'datos_locales'
+  | 'reloj'
+  | 'ubicacion'
+  | 'servidor'
+  | 'referencia_horaria'
+  | 'credencial'
+  | 'base_local';
+
+const STAGE_LABELS: Partial<Record<StartStage, string>> = {
+  reloj: 'leer el reloj',
+  ubicacion: 'leer la ubicación',
+  referencia_horaria: 'la hora del servidor',
+  credencial: 'la credencial',
+  base_local: 'los datos del turno',
+};
+
+/** Para diagnosticar: etapa y error, sin token ni datos personales. */
+function reportStartFailure(stage: StartStage, error: unknown): void {
+  // eslint-disable-next-line no-console -- la app no tiene otro registro y SQLite puede ser lo que falló
+  console.warn('shift.start_failed', {
+    stage,
+    error: error instanceof Error ? error.name : typeof error,
+    ...(error instanceof ApiError ? { status: error.status } : {}),
+    ...(error instanceof Error && stage !== 'servidor' && stage !== 'credencial'
+      ? { message: error.message.slice(0, 200) }
+      : {}),
+  });
+}
+
+/** Inicia el turno o, si ya está en curso, vuelve a bajar sus datos y su credencial. */
 export async function beginShift(
+  id: string,
+  scheduledStart: string,
+  scheduledEnd: string,
+): Promise<ShiftActionResult> {
+  const progress: { stage: StartStage } = { stage: 'datos_locales' };
+  try {
+    return await runStart(id, scheduledStart, scheduledEnd, (next) => {
+      progress.stage = next;
+    });
+  } catch (error) {
+    const { stage } = progress;
+    reportStartFailure(stage, error);
+    const label = STAGE_LABELS[stage];
+    if (stage === 'referencia_horaria' || stage === 'credencial' || stage === 'base_local')
+      return {
+        status: 'error',
+        started: true,
+        message: `El turno se inició, pero no pudimos guardar ${label} en este celular. Tocá Recuperar turno.`,
+      };
+    return {
+      status: 'error',
+      message: label
+        ? `No pudimos ${label}. Volvé a intentar.`
+        : 'No pudimos leer los datos guardados en este celular. Volvé a intentar.',
+    };
+  }
+}
+
+async function runStart(
   id: string,
   _scheduledStart: string,
   scheduledEnd: string,
+  enter: (stage: StartStage) => void,
 ): Promise<ShiftActionResult> {
   const d = deps();
   if (!(await d.online()))
@@ -149,13 +211,13 @@ export async function beginShift(
       status: 'error',
       message: 'Todavía no podés iniciar este turno o el turno ya terminó',
     };
+  enter('reloj');
+  const clock = await readClock(repository, now.toISOString());
+  enter('ubicacion');
+  const location = await d.location();
+  enter('servidor');
   const result = await d
-    .start(id, {
-      clock: await readClock(await d.repository(), now.toISOString()),
-      eventId: d.uuid(),
-      occurredAtDevice: now.toISOString(),
-      location: await d.location(),
-    })
+    .start(id, { clock, eventId: d.uuid(), occurredAtDevice: now.toISOString(), location })
     .catch((error: unknown) => {
       if (error instanceof ShiftExecutionApiError) {
         const messages: Record<string, string> = {
@@ -171,6 +233,7 @@ export async function beginShift(
         };
         return { status: 'error' as const, message: messages[error.code ?? ''] ?? error.message };
       }
+      reportStartFailure('servidor', error);
       if (!(error instanceof ApiError) || error.status === undefined)
         return { status: 'error' as const, message: 'Necesitás conexión para iniciar el turno' };
       return {
@@ -179,11 +242,14 @@ export async function beginShift(
       };
     });
   if (result.status === 'error') return result;
-  if (result.serverTime) await saveTimeReference(await d.repository(), result.serverTime);
+  enter('referencia_horaria');
+  if (result.serverTime) await saveTimeReference(repository, result.serverTime);
+  enter('credencial');
   if ('credential' in result && result.credential) {
     await d.saveCredential(result.credential);
   }
-  await d.repository().then((repository) => repository.saveShiftData(result.data));
+  enter('base_local');
+  await repository.saveShiftData(result.data);
   await reconcilePanicNotification().catch(recordLockedPanicFailure);
   void d
     .repository()
@@ -216,7 +282,7 @@ export async function finishShift(
       eventId,
       occurredAtDevice,
       location,
-      ...(trimmedReason ? { reason: trimmedReason } : {}),
+      ...(early ? { reason: trimmedReason } : {}),
     },
     occurredAtDevice,
     createdAt: new Date().toISOString(),

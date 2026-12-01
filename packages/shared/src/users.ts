@@ -7,7 +7,7 @@ export const personnelStatusSchema = z.enum(['invitation_pending', 'active', 'de
 export const createUserRequestSchema = z.object({
   firstName: z.string().trim().min(2).max(60),
   lastName: z.string().trim().min(2).max(60),
-  email: z.email(),
+  email: z.email().toLowerCase(),
   phone: z
     .string()
     .refine(
