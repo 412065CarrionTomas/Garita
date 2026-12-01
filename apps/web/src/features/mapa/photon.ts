@@ -7,6 +7,7 @@ const photonSchema = z.object({
     z.object({
       geometry: z.object({ coordinates: z.tuple([z.number(), z.number()]) }), // [lng, lat]
       properties: z.object({
+        type: z.string().optional(),
         name: z.string().optional(),
         street: z.string().optional(),
         housenumber: z.string().optional(),
@@ -71,6 +72,42 @@ export function parseStreetAddress(
   return nearest && nearest.meters <= maxMeters ? nearest.label : null;
 }
 
+export interface SiteAddress {
+  street: string;
+  /** Calle, altura si la hay, ciudad y provincia. */
+  label: string;
+}
+
+/** Domicilio más cercano; si no hay ninguno con altura cerca, la calle más cercana sin altura. */
+export function parseSiteAddress(
+  body: unknown,
+  latitude: number,
+  longitude: number,
+): SiteAddress | null {
+  const result = photonSchema.safeParse(body);
+  if (!result.success) return null;
+  const places = result.data.features
+    .flatMap(({ geometry, properties: p }) => {
+      const street = p.street ?? (p.type === 'street' ? p.name : undefined);
+      if (!street) return [];
+      const [lng, lat] = geometry.coordinates;
+      return [{ ...p, street, meters: haversineMeters(latitude, longitude, lat, lng) }];
+    })
+    .sort((a, b) => a.meters - b.meters);
+  const nearest =
+    places.find((p) => p.housenumber && p.meters <= SITE_HOUSE_MAX_METERS) ?? places[0];
+  if (!nearest) return null;
+  const number = nearest.meters <= SITE_HOUSE_MAX_METERS ? nearest.housenumber : undefined;
+  const line = [nearest.street, number].filter(Boolean).join(' ');
+  return {
+    street: nearest.street,
+    label: [line, nearest.city, nearest.state].filter(Boolean).join(', '),
+  };
+}
+
+/** Un predio es más grande que un punto: se acepta un domicilio algo más lejos. */
+const SITE_HOUSE_MAX_METERS = 50;
+const SITE_SEARCH_METERS = 150;
 /** A esta distancia de un domicilio, el punto está "en" esa dirección. */
 const ADDRESS_MAX_METERS = 30;
 const ADDRESS_TIMEOUT_MS = 4000;
@@ -86,6 +123,32 @@ export async function fetchStreetAddress(
 ): Promise<string | null> {
   // El plazo compartido ya venció (ordenar varios puntos): ni se arma el pedido.
   if (signal.aborted) return null;
+  const body = await reverse(latitude, longitude, ADDRESS_MAX_METERS, signal);
+  return parseStreetAddress(body, latitude, longitude, ADDRESS_MAX_METERS);
+}
+
+/** Dirección del predio según su ubicación. Si Photon no responde o no hay calles cerca: null. */
+export async function fetchSiteAddress(
+  latitude: number,
+  longitude: number,
+  signal: AbortSignal,
+): Promise<SiteAddress | null> {
+  const body = await reverse(
+    latitude,
+    longitude,
+    SITE_SEARCH_METERS,
+    AbortSignal.any([signal, AbortSignal.timeout(ADDRESS_TIMEOUT_MS)]),
+  );
+  return signal.aborted ? null : parseSiteAddress(body, latitude, longitude);
+}
+
+/** Respuesta cruda de Photon a una búsqueda inversa, o null si no contesta. */
+async function reverse(
+  latitude: number,
+  longitude: number,
+  meters: number,
+  signal: AbortSignal,
+): Promise<unknown> {
   try {
     // Con barra final, "../reverse" queda junto a "api" aunque la URL tenga más tramos (proxy/photon/api).
     const url = new URL('../reverse', env.VITE_GEOCODER_URL.replace(/\/?$/, '/'));
@@ -93,12 +156,11 @@ export async function fetchStreetAddress(
       lat: String(latitude),
       lon: String(longitude),
       limit: '10',
-      radius: String(ADDRESS_MAX_METERS / 1000), // km
+      radius: String(meters / 1000), // km
     }).toString();
     // Es un dato secundario: no puede trabar el guardado del punto si Photon no contesta.
     const res = await fetch(url, { signal });
-    if (!res.ok) return null;
-    return parseStreetAddress(await res.json(), latitude, longitude, ADDRESS_MAX_METERS);
+    return res.ok ? await res.json() : null;
   } catch {
     return null;
   }
