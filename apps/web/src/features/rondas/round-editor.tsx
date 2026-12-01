@@ -606,8 +606,8 @@ export function RoundEditor({
             No se guardó nada.
           </p>
           <ul className="list-disc pl-5">
-            {withoutWindows.shifts.map((shift) => (
-              <li key={`${shift.startsAt}-${shift.endsAt}`}>
+            {withoutWindows.shifts.map((shift, i) => (
+              <li key={`${shift.startsAt}-${String(i)}`}>
                 {dateTime(shift.startsAt, withoutWindows.timezone)} a{' '}
                 {dateTime(shift.endsAt, withoutWindows.timezone)}
               </li>

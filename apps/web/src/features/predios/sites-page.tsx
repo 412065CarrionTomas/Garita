@@ -216,10 +216,10 @@ function SiteFields({
       if (!found || controller.signal.aborted) return;
       onChange((current) => {
         // Sin altura en el mapa no se pierde la que ya estaba cargada en esa calle.
-        const sameStreet = current.address.toLowerCase().startsWith(found.street.toLowerCase());
-        return sameStreet && !/\d/.test(found.label.slice(found.street.length))
-          ? current
-          : { ...current, address: found.label };
+        const sameStreet =
+          current.address.toLowerCase().startsWith(found.street.toLowerCase()) &&
+          /^([\s,]|$)/.test(current.address.slice(found.street.length));
+        return sameStreet && !found.hasNumber ? current : { ...current, address: found.label };
       });
     });
   };
@@ -235,7 +235,8 @@ function SiteFields({
             required
             value={form.name}
             onChange={(event) => {
-              onChange({ ...form, name: event.target.value });
+              const name = event.target.value;
+              onChange((current) => ({ ...current, name }));
             }}
             className="w-full"
           />
@@ -259,7 +260,8 @@ function SiteFields({
             id={`${idPrefix}-accessInstructions`}
             value={form.accessInstructions}
             onChange={(event) => {
-              onChange({ ...form, accessInstructions: event.target.value });
+              const accessInstructions = event.target.value;
+              onChange((current) => ({ ...current, accessInstructions }));
             }}
             className="w-full flex-1 resize-none"
           />
@@ -270,7 +272,8 @@ function SiteFields({
             id={`${idPrefix}-observations`}
             value={form.observations}
             onChange={(event) => {
-              onChange({ ...form, observations: event.target.value });
+              const observations = event.target.value;
+              onChange((current) => ({ ...current, observations }));
             }}
             className="w-full flex-1 resize-none"
           />

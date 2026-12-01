@@ -32,6 +32,7 @@ import {
   RouteSection,
   WindowsSection,
 } from './detail-sections';
+import { useAccountSuspension } from '../cuenta/suspendida/use-account-suspension';
 import { useOpenNotices } from '../avisos/queries';
 import { CloseShiftDialog } from '../avisos/close-without-data-dialog';
 import { LiveMap } from '../mapa/live-map';
@@ -72,6 +73,8 @@ function Foja({ detail, noticePending }: { detail: ShiftDetail; noticePending: b
   const [reassignOpen, setReassignOpen] = useState(false);
   const [closing, setClosing] = useState<'sin-datos' | 'administrativo' | null>(null);
   const coordinates = useSiteCoordinates();
+  // Con la cuenta suspendida la API rechaza cubrir y cerrar.
+  const suspended = useAccountSuspension();
   const { path, rows, done } = useMemo(() => foja(detail), [detail]);
   const windows = [...detail.windows].sort((a, b) => a.startsAt.localeCompare(b.startsAt));
   const completeWindows = windows.filter((w) => isCompleteWindow(w.status)).length;
@@ -122,7 +125,7 @@ function Foja({ detail, noticePending }: { detail: ShiftDetail; noticePending: b
           <Meta label="Vigilador">
             <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
               {guard ? `${guard.firstName} ${guard.lastName}` : 'Sin vigilador'}
-              {detail.canCover && (
+              {detail.canCover && !suspended && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -133,7 +136,7 @@ function Foja({ detail, noticePending }: { detail: ShiftDetail; noticePending: b
                   {detail.status === 'uncovered' ? 'Cubrir el resto' : 'Reasignar'}
                 </Button>
               )}
-              {detail.status === 'in_progress' && (
+              {detail.status === 'in_progress' && !suspended && (
                 <Button
                   size="sm"
                   variant="outline"

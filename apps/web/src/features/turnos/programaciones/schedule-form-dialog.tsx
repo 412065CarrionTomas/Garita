@@ -573,7 +573,10 @@ function ScheduleForm({
         <Button type="button" variant="outline" onClick={onClose}>
           Cerrar
         </Button>
-        <Button type="submit" disabled={!current || pending}>
+        <Button
+          type="submit"
+          disabled={!current || pending || (!editing && !current.shifts.length)}
+        >
           {save.isPending
             ? 'Confirmando…'
             : editing

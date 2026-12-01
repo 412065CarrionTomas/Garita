@@ -347,17 +347,32 @@ it('al mover la ubicación completa la dirección, conserva la altura y no pisa 
   const move = (value: string) => {
     fireEvent.change(latitude, { target: { value } });
   };
-  lookup.mockResolvedValueOnce({ street: 'Victorica', label: 'Victorica 2689, Córdoba' });
+  lookup.mockResolvedValueOnce({
+    street: 'Victorica',
+    hasNumber: true,
+    label: 'Victorica 2689, Córdoba',
+  });
   move('-31');
   await waitFor(() => {
     expect(address).toHaveValue('Victorica 2689, Córdoba');
   });
-  lookup.mockResolvedValueOnce({ street: 'Victorica', label: 'Victorica, Córdoba' });
+  lookup.mockResolvedValueOnce({
+    street: 'Victorica',
+    hasNumber: false,
+    label: 'Victorica, Córdoba',
+  });
   move('-32');
   await act(() => Promise.resolve());
   expect(address).toHaveValue('Victorica 2689, Córdoba');
+  // Que el nombre empiece igual no la hace la misma calle.
+  lookup.mockResolvedValueOnce({ street: 'Victor', hasNumber: false, label: 'Victor, Córdoba' });
+  move('-32.5');
+  await waitFor(() => {
+    expect(address).toHaveValue('Victor, Córdoba');
+  });
   // Se escribe mientras la búsqueda está en curso: gana lo escrito.
-  let resolve: (value: { street: string; label: string }) => void = () => undefined;
+  let resolve: (value: { street: string; hasNumber: boolean; label: string }) => void = () =>
+    undefined;
   lookup.mockReturnValueOnce(
     new Promise((done) => {
       resolve = done;
@@ -366,7 +381,7 @@ it('al mover la ubicación completa la dirección, conserva la altura y no pisa 
   move('-33');
   fireEvent.change(address, { target: { value: 'Ruta 9 km 4' } });
   await act(async () => {
-    resolve({ street: 'Otra', label: 'Otra 1' });
+    resolve({ street: 'Otra', hasNumber: true, label: 'Otra 1' });
     await Promise.resolve();
   });
   expect(address).toHaveValue('Ruta 9 km 4');

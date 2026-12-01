@@ -74,6 +74,7 @@ export function parseStreetAddress(
 
 export interface SiteAddress {
   street: string;
+  hasNumber: boolean;
   /** Calle, altura si la hay, ciudad y provincia. */
   label: string;
 }
@@ -101,6 +102,7 @@ export function parseSiteAddress(
   const line = [nearest.street, number].filter(Boolean).join(' ');
   return {
     street: nearest.street,
+    hasNumber: number !== undefined,
     label: [line, nearest.city, nearest.state].filter(Boolean).join(', '),
   };
 }

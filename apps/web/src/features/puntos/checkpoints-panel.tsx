@@ -650,7 +650,8 @@ export function CheckpointsPanel({ site, actions }: SiteProps) {
                       maxLength={200}
                       value={form.name}
                       onChange={(event) => {
-                        setForm({ ...form, name: event.target.value });
+                        const name = event.target.value;
+                        setForm((previous) => ({ ...previous, name }));
                       }}
                       className="w-full"
                     />
@@ -678,7 +679,8 @@ export function CheckpointsPanel({ site, actions }: SiteProps) {
                       required
                       value={form.toleranceRadiusMeters}
                       onChange={(event) => {
-                        setForm({ ...form, toleranceRadiusMeters: Number(event.target.value) });
+                        const toleranceRadiusMeters = Number(event.target.value);
+                        setForm((previous) => ({ ...previous, toleranceRadiusMeters }));
                       }}
                       className="w-full"
                     />
@@ -688,7 +690,8 @@ export function CheckpointsPanel({ site, actions }: SiteProps) {
                     <Textarea
                       value={form.stickerLocation}
                       onChange={(event) => {
-                        setForm({ ...form, stickerLocation: event.target.value });
+                        const stickerLocation = event.target.value;
+                        setForm((previous) => ({ ...previous, stickerLocation }));
                       }}
                       className="w-full flex-1 resize-none"
                     />
@@ -698,7 +701,8 @@ export function CheckpointsPanel({ site, actions }: SiteProps) {
                       type="checkbox"
                       checked={form.isIndoor}
                       onChange={(event) => {
-                        setForm({ ...form, isIndoor: event.target.checked });
+                        const isIndoor = event.target.checked;
+                        setForm((previous) => ({ ...previous, isIndoor }));
                       }}
                     />
                     Punto interior

@@ -33,6 +33,9 @@ jest.mock('@/lib/api-client', () => ({
     }
   },
 }));
+jest.mock('@/features/cuenta/suspendida/use-account-suspension', () => ({
+  useAccountSuspension: jest.fn(() => false),
+}));
 jest.mock('react-router', () => ({
   ...jest.requireActual<Record<string, unknown>>('@/test/react-router'),
   useParams: () => ({ id: 's1' }),
