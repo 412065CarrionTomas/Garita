@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { NoticeTone } from '@/lib/use-floating-notice';
-import { activateNotifications, notificationStatus } from './notifications';
+import { NotificationSetupError, activateNotifications, notificationStatus } from './notifications';
 
 /** Activa las notificaciones y cuenta cómo salió. Devuelve si quedaron activas. */
 export function useActivateNotifications(notify: (text: string, tone?: NoticeTone) => void) {
@@ -14,7 +14,10 @@ export function useActivateNotifications(notify: (text: string, tone?: NoticeTon
       return active;
     } catch (error) {
       notify(
-        error instanceof Error ? error.message : 'No pudimos activar las notificaciones.',
+        // Los errores del navegador y de Firebase vienen en inglés y con detalle técnico.
+        error instanceof NotificationSetupError
+          ? error.message
+          : 'No pudimos activar las notificaciones en este dispositivo. Volvé a intentar.',
         'danger',
       );
       return false;

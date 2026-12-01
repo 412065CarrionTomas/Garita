@@ -106,3 +106,14 @@ it('en su propia pantalla no repite la campana', () => {
   expect(screen.queryByRole('button')).not.toBeInTheDocument();
   window.history.pushState({}, '', '/');
 });
+
+it('si falla el registro no muestra el error técnico del navegador', async () => {
+  setPermission(
+    'default',
+    jest.fn(() => Promise.reject(new Error('Failed to register a ServiceWorker'))),
+  );
+  render(<NotificationControl />);
+  await userEvent.click(screen.getByRole('button', { name: 'Activar notificaciones' }));
+  expect(await screen.findByText(/No pudimos activar las notificaciones/)).toBeInTheDocument();
+  expect(screen.queryByText(/ServiceWorker/)).not.toBeInTheDocument();
+});

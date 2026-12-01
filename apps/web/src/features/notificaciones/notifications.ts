@@ -134,6 +134,9 @@ export function deviceLabel(userAgent = navigator.userAgent): string {
   return system ? `${browser} en ${system}` : browser;
 }
 
+/** Un problema que el usuario puede entender; cualquier otro no se muestra tal cual. */
+export class NotificationSetupError extends Error {}
+
 /** Pide permiso (si falta) y registra este navegador. Solo en `prompt` y `unregistered`. */
 export async function activateNotifications(): Promise<void> {
   // Se pide antes de cargar nada: el navegador exige que sea en el mismo gesto del usuario.
@@ -143,7 +146,8 @@ export async function activateNotifications(): Promise<void> {
     return;
   }
   const { getMessaging, getToken, isSupported } = await import('firebase/messaging');
-  if (!(await isSupported())) throw new Error('Este navegador no admite notificaciones web.');
+  if (!(await isSupported()))
+    throw new NotificationSetupError('Este navegador no admite notificaciones web.');
   const registration = await navigator.serviceWorker.register('/firebase-messaging-sw.js', {
     scope: '/firebase-messaging-scope/',
   });
