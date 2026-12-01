@@ -63,11 +63,24 @@ export const noticesQuerySchema = z.object({
   status: z.enum(NOTICE_STATUSES).optional(),
   kind: z.enum(NOTICE_KINDS).optional(),
   siteId: z.string().min(1).optional(),
-  /** Sin `pageSize` vienen todos (el contador del menú y el tiempo real los usan así). */
+  shiftId: z.string().min(1).max(100).optional(),
+  /** `no`: solo los que el usuario todavía no vio. */
+  seen: z.enum(['no']).optional(),
+  /** Sin `pageSize` vienen todos: solo para listas chicas (p. ej. los avisos de un turno). */
   page: z.coerce.number().int().min(1).max(100000).default(1),
   pageSize: pageSizeValueSchema.optional(),
 });
 export type NoticesQuery = z.infer<typeof noticesQuerySchema>;
+
+/** Body to mark as seen every open notice the user has not seen yet, within the chosen filters. */
+export const markNoticesSeenRequestSchema = z
+  .object({
+    kind: z.enum(NOTICE_KINDS).optional(),
+    siteId: z.string().min(1).max(100).optional(),
+  })
+  .strict();
+export type MarkNoticesSeenRequest = z.infer<typeof markNoticesSeenRequestSchema>;
+export const markNoticesSeenResponseSchema = z.object({ count: z.number().int().nonnegative() });
 
 /** Additive HTTP response contract. Times are serialized by the API as ISO strings. */
 export const noticeSchema = z.object({

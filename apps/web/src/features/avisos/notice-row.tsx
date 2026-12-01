@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { noticeSchema } from '@garita/shared';
@@ -8,14 +8,9 @@ import { StatusBadge } from '@/components/status-badge';
 import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/alert';
 import { NoticeActions } from './notice-actions';
+import { clockTime, fullDateTime, shortRange } from '@/lib/format-date';
 import { cn } from '@/lib/utils';
-import { noticeLabels, noticeTone, resolutionLabels } from './labels';
-
-const frame = {
-  danger: 'border-danger',
-  warning: 'border-warning',
-  neutral: 'border-dashed border-input',
-} as const;
+import { noticeLabels, noticeMark, noticeTone, resolutionLabels } from './labels';
 
 const detailsSchema = z.object({
   missingPoints: z.array(z.string()).optional(),
@@ -28,16 +23,8 @@ const detailsSchema = z.object({
   startsAt: z.iso.datetime().optional(),
   late: z.boolean().optional(),
 });
-const date = (value: string) => new Date(value).toLocaleString('es-AR');
-
-export function NoticeRow({
-  notice,
-  initiallyOpen = false,
-}: {
-  notice: z.infer<typeof noticeSchema>;
-  initiallyOpen?: boolean;
-}) {
-  const [expanded, setExpanded] = useState(initiallyOpen);
+/** El aviso completo: qué pasó, en qué turno y qué se puede hacer. Verlo lo marca como visto. */
+export function NoticeRow({ notice }: { notice: z.infer<typeof noticeSchema> }) {
   const client = useQueryClient();
   const seen = useMutation({
     mutationFn: () =>
@@ -51,103 +38,78 @@ export function NoticeRow({
   });
   const markSeen = seen.mutate;
   useEffect(() => {
-    if (initiallyOpen && !notice.seenAt) markSeen();
-  }, [initiallyOpen, notice.seenAt, markSeen]);
+    if (!notice.seenAt) markSeen();
+  }, [notice.seenAt, markSeen]);
   const parsed = detailsSchema.safeParse(notice.details);
   const details = parsed.success ? parsed.data : null;
   const occurredAt = details?.occurredAt ?? details?.closedAt ?? notice.createdAt;
+  const mark = noticeMark[noticeTone[notice.kind]];
+  const facts: [label: string, value: string][] = [
+    ['Turno', shortRange(notice.shift.startsAt, notice.shift.endsAt)],
+    ['Evento', fullDateTime(occurredAt)],
+  ];
+  if (Date.parse(occurredAt) !== Date.parse(notice.createdAt))
+    facts.push(['Recibido', fullDateTime(notice.createdAt)]);
+  if (notice.kind === 'shift_not_started')
+    facts.push(['Inicio programado', fullDateTime(details?.startsAt ?? notice.shift.startsAt)]);
+  if (details?.missingPoints)
+    facts.push(['Puntos faltantes', details.missingPoints.join(', ') || 'Ninguno']);
+  if (details?.severityLevel) facts.push(['Gravedad', details.severityLevel]);
+  if (details?.reason) facts.push(['Motivo', details.reason]);
+  if (details?.closedByName) facts.push(['Cerrado por', details.closedByName]);
+  if (details?.late && details.closedAt && details.receivedAt)
+    facts.push([
+      'Cierre',
+      `Cerrado a las ${clockTime(details.closedAt)}, recibido a las ${clockTime(details.receivedAt)}`,
+    ]);
+  if (notice.status === 'resolved')
+    facts.push([
+      'Resolución',
+      `${notice.resolution ? resolutionLabels[notice.resolution] : 'Sin motivo registrado'}${notice.resolvedAt ? ` · ${fullDateTime(notice.resolvedAt)}` : ''}`,
+    ]);
   return (
-    <article
-      className={cn(
-        'space-y-3 rounded-lg border-[1.5px] bg-card p-4',
-        notice.status === 'open' ? frame[noticeTone[notice.kind]] : 'border-input',
-      )}
-    >
-      <h2 className="text-lg font-semibold">
-        {noticeLabels[notice.kind]} en {notice.site.name}
-      </h2>
-      <div className="flex flex-wrap gap-2">
-        <StatusBadge tone={notice.status === 'open' ? noticeTone[notice.kind] : 'success'}>
-          {notice.status === 'open' ? 'Abierto' : 'Resuelto'}
-        </StatusBadge>
-        <StatusBadge tone={notice.seenAt ? 'neutral' : 'info'}>
-          {notice.seenAt ? 'Visto' : 'No visto'}
-        </StatusBadge>
-      </div>
-      <p className="text-sm tabular-nums">
-        Turno: {date(notice.shift.startsAt)} – {date(notice.shift.endsAt)}
-      </p>
-      {details?.missingPoints && (
-        <p className="text-sm">Puntos faltantes: {details.missingPoints.join(', ') || 'Ninguno'}</p>
-      )}
-      <p className="text-sm tabular-nums">
-        Evento: {date(occurredAt)}
-        {Date.parse(occurredAt) !== Date.parse(notice.createdAt) &&
-          ` · Recibido: ${date(notice.createdAt)}`}
-      </p>
-      {notice.status === 'resolved' && (
-        <p className="text-sm">
-          Resolución:{' '}
-          {notice.resolution ? resolutionLabels[notice.resolution] : 'Sin motivo registrado'}
-          {notice.resolvedAt && ` · ${date(notice.resolvedAt)}`}
-        </p>
-      )}
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-expanded={expanded}
-        aria-controls={`notice-${notice.id}`}
-        onClick={() => {
-          if (!expanded && !notice.seenAt) seen.mutate();
-          setExpanded(!expanded);
-        }}
-      >
-        {expanded ? 'Ocultar aviso' : 'Abrir aviso'}
-      </Button>
-      {seen.isError && (
-        <Alert variant="destructive">
-          No pudimos marcar el aviso como visto.{' '}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              seen.mutate();
-            }}
-          >
-            Reintentar
+    <article className="border-[1.5px] border-input bg-card">
+      <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b-[1.5px] border-input px-5 py-4">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
+          <h2 className="t-headline">
+            <span aria-hidden="true" className={cn('mr-2', mark.className)}>
+              {mark.shape}
+            </span>
+            {noticeLabels[notice.kind]} en {notice.site.name}
+          </h2>
+          <StatusBadge tone={notice.status === 'open' ? 'info' : 'success'}>
+            {notice.status === 'open' ? 'Abierto' : 'Resuelto'}
+          </StatusBadge>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button asChild variant="outline">
+            <Link to={`/supervision/turnos/${encodeURIComponent(notice.shiftId)}`}>Ver turno</Link>
           </Button>
-        </Alert>
-      )}
-      {expanded && (
-        <div id={`notice-${notice.id}`} className="space-y-3">
-          {details?.severityLevel && <p>Gravedad: {details.severityLevel}</p>}
-          {details?.reason && <p>Motivo: {details.reason}</p>}
-          {details?.closedByName && <p>Cerrado por: {details.closedByName}</p>}
-          {notice.kind === 'shift_not_started' && (
-            <p>Inicio programado: {date(details?.startsAt ?? notice.shift.startsAt)}</p>
-          )}
-          {details?.late && details.closedAt && details.receivedAt && (
-            <p className="tabular-nums">
-              Cerrado a las{' '}
-              {new Date(details.closedAt).toLocaleTimeString('es-AR', {
-                hour: '2-digit',
-                minute: '2-digit',
-              })}
-              , recibido a las{' '}
-              {new Date(details.receivedAt).toLocaleTimeString('es-AR', {
-                hour: '2-digit',
-                minute: '2-digit',
-              })}
-            </p>
-          )}
-          <div className="flex flex-wrap items-center gap-3">
-            <Button asChild variant="outline">
-              <Link to={`/supervision/turnos/${encodeURIComponent(notice.shiftId)}`}>
-                Ver turno
-              </Link>
-            </Button>
-            <NoticeActions notice={notice} />
+          <NoticeActions notice={notice} />
+        </div>
+      </header>
+      <dl className="grid gap-x-8 gap-y-4 px-5 py-4 text-base sm:grid-cols-2 xl:grid-cols-3">
+        {facts.map(([label, value]) => (
+          <div key={label}>
+            <dt className="t-label text-muted-foreground">{label}</dt>
+            <dd className="tabular-nums">{value}</dd>
           </div>
+        ))}
+      </dl>
+      {seen.isError && (
+        <div className="px-5 pb-4">
+          <Alert variant="destructive">
+            No pudimos marcar el aviso como visto.{' '}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                seen.mutate();
+              }}
+            >
+              Reintentar
+            </Button>
+          </Alert>
         </div>
       )}
     </article>

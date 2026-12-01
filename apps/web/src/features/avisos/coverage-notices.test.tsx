@@ -84,7 +84,6 @@ it('muestra motivo, actor y las dos horas reales del cierre recibido tarde', () 
   renderWithQueryClient(
     <MemoryRouter>
       <NoticeRow
-        initiallyOpen
         notice={{
           ...notice,
           kind: 'shift_closed_early',
@@ -100,12 +99,16 @@ it('muestra motivo, actor y las dos horas reales del cierre recibido tarde', () 
     </MemoryRouter>,
   );
   const time = (value: string) =>
-    new Date(value).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
+    new Date(value).toLocaleTimeString('es-AR', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
   expect(
     screen.getByText(`Cerrado a las ${time(closedAt)}, recibido a las ${time(receivedAt)}`),
   ).toBeInTheDocument();
-  expect(screen.getByText('Cerrado por: Pedro Díaz')).toBeInTheDocument();
-  expect(screen.getByText('Motivo: Me descompuse')).toBeInTheDocument();
+  expect(screen.getByText('Cerrado por').nextSibling).toHaveTextContent('Pedro Díaz');
+  expect(screen.getByText('Motivo').nextSibling).toHaveTextContent('Me descompuse');
 });
 it('conserva el estado del interruptor si guardar falla', async () => {
   jest.mocked(apiGet).mockResolvedValue({ shift_not_started: true });

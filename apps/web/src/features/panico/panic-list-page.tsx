@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { apiGet } from '@/lib/api-client';
 import { durationText, fullDateTime, shortDateTime } from '@/lib/format-date';
-import { DEFAULT_PAGE_SIZE, lastPage, type PageSize } from '@/lib/page-items';
+import { DEFAULT_PAGE_SIZE, lastPage } from '@/lib/page-items';
 import { loadAvailableGuards } from '../personal/available-guards';
 import { todayIn } from '../turnos/shift-utils';
 import { panicListSchema, panicOutcomes, panicStatuses } from './queries';

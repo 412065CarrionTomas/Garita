@@ -106,7 +106,8 @@ beforeEach(() => {
         (item) =>
           (!params.get('estado') || item.status === params.get('estado')) &&
           (!params.get('tipo') || item.kind === params.get('tipo')) &&
-          (!params.get('predio') || item.siteId === params.get('predio')),
+          (!params.get('predio') || item.siteId === params.get('predio')) &&
+          (params.get('visto') !== 'no' || !item.seenAt),
       );
       return Promise.resolve({
         items,
@@ -174,6 +175,42 @@ it('muestra tipo, predio, detalle y fechas; filtra e incluye historial', async (
     '/avisos?estado=resolved&tipo=shift_unsynced&pagina=1&porPagina=10',
     expect.anything(),
   );
+});
+
+it('cuenta los sin ver y los marca juntos, con los filtros elegidos', async () => {
+  current = [{ ...notice, seenAt: '2030-01-02T02:00:00Z' }, unsynced];
+  jest.mocked(apiPost).mockImplementation(() => {
+    current = current.map((item) => ({ ...item, seenAt: '2030-01-02T02:00:00Z' }));
+    return Promise.resolve({ count: 1 } as never);
+  });
+  renderWithQueryClient(
+    <MemoryRouter>
+      <NoticesPage />
+    </MemoryRouter>,
+  );
+  await userEvent.click(await screen.findByRole('button', { name: 'Sin ver (1)' }));
+  await waitFor(() => {
+    expect(screen.queryByRole('link', { name: /Ronda incumplida/ })).not.toBeInTheDocument();
+  });
+  expect(apiGet).toHaveBeenCalledWith(
+    '/avisos?estado=open&visto=no&pagina=1&porPagina=10',
+    expect.anything(),
+  );
+  await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Predio' }), 'p2');
+  await userEvent.click(screen.getByRole('button', { name: 'Marcar como vistos' }));
+  const dialog = screen.getByRole('alertdialog');
+  expect(dialog).toHaveTextContent('de Campo Los Álamos');
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Marcar como vistos' }));
+  await waitFor(() => {
+    expect(apiPost).toHaveBeenCalledWith(
+      '/avisos/marcar-vistos',
+      { siteId: 'p2' },
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+  expect(await screen.findByText('Marcamos 1 aviso como visto.')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Marcar como vistos' })).not.toBeInTheDocument();
 });
 
 it('llega filtrado desde otra pantalla', async () => {
