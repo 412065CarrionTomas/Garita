@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   computeRoundWindowStatus,
-  computeRoundWindows,
+  roundWindowsAroundShift,
   shouldNotifyMissedRound,
   windowCompletion,
   windowOwner,
@@ -307,19 +307,17 @@ export class RoundWindowStateService {
       },
     });
     for (const shift of unstarted) {
-      const date = shift.serviceDate.toISOString().slice(0, 10);
-      const previous = new Date(`${date}T00:00:00.000Z`);
-      previous.setUTCDate(previous.getUTCDate() - 1);
       const data = shift.rounds.flatMap((round) => {
         const version = round.roundVersion ?? round.round.currentVersion;
         if (!version) return [];
-        const candidates = [previous.toISOString().slice(0, 10), date].flatMap((day) =>
-          computeRoundWindows(day, {
+        const candidates = roundWindowsAroundShift(
+          {
             windowStartLocal: version.windowStartLocal,
             windowEndLocal: version.windowEndLocal,
             frequencyMinutes: version.frequencyMinutes,
             timezone: shift.company.timezone,
-          }),
+          },
+          { startsAt: shift.startsAt.toISOString(), endsAt: shift.endsAt.toISOString() },
         );
         return windowsForShift(candidates, {
           shiftStartUtc: shift.startsAt.toISOString(),

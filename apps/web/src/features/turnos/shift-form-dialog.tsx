@@ -1,9 +1,9 @@
 import {
   addDays,
-  computeRoundWindows,
   findUncoveredWindows,
   hasWindowInShift,
   localDateTimeToUtc,
+  roundWindowsAroundShift,
   shiftInputSchema,
   windowsForShift,
 } from '@garita/shared';
@@ -210,12 +210,10 @@ function ShiftForm({
           : [],
       );
     const windows = configs.flatMap(({ roundId, version }) =>
-      [addDays(form.startDate, -1), form.startDate].flatMap((date) =>
-        computeRoundWindows(date, { ...version, timezone }).map((window) => ({
-          ...window,
-          roundId,
-        })),
-      ),
+      roundWindowsAroundShift({ ...version, timezone }, { startsAt, endsAt }).map((window) => ({
+        ...window,
+        roundId,
+      })),
     );
     const expected = configs.flatMap(({ roundId }) =>
       windowsForShift(

@@ -210,6 +210,43 @@ describe('ShiftExecutionService assignment closure result', () => {
 });
 
 describe('ShiftExecutionService close race', () => {
+  it('avisa el cierre anticipado que guardó aunque el reloj cruce la hora de fin', async () => {
+    const shift = { id: 's', companyId: 'c', siteId: 'p', status: 'in_progress', endsAt: now };
+    const assignment = { id: 'a', guardId: 'g' };
+    const tx = {
+      shift: {
+        findFirst: jest.fn().mockResolvedValue(shift),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      shiftAssignment: { findFirst: jest.fn().mockResolvedValue(assignment), update: jest.fn() },
+      shiftEvent: { create: jest.fn() },
+    };
+    const effects = new NoopShiftExecutionEffects();
+    const notify = jest.spyOn(effects, 'notifyEarlyClose');
+    const service = new ShiftExecutionService(
+      {
+        tenantPrisma: {
+          ...tx,
+          $transaction: (callback: (value: typeof tx) => Promise<unknown>) => callback(tx),
+        },
+      } as unknown as PrismaService,
+      { now: jest.fn(() => now).mockReturnValueOnce(new Date(now.getTime() - 1)) },
+      {} as Queue,
+      {
+        deadlineForSite: () => Promise.resolve(null),
+        deadlineForShift: () => Promise.resolve(null),
+      },
+      effects,
+    );
+    await service.closeFromPanel('s', 'Perdió el celular', {
+      userId: 'admin',
+      companyId: 'c',
+      role: 'admin',
+      status: 'active',
+    });
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
   it('does not overwrite an admin or automatic close that won the race', async () => {
     const assignment = { id: 'assignment-1', guardId: 'guard-1', startsAt: now };
     const shift = {

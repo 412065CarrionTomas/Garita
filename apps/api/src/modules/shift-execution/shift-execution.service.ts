@@ -16,7 +16,7 @@ import { ConfigService } from '@nestjs/config';
 import type { Env } from '../../config/env';
 import { Prisma } from '../../generated/prisma/client';
 import {
-  computeRoundWindows,
+  roundWindowsAroundShift,
   windowsForShift,
   currentRoundProgress,
   lateStartMinutes,
@@ -625,7 +625,7 @@ export class ShiftExecutionService {
     adminId: string,
     reason: string,
   ): Promise<boolean> {
-    const closed = await this.prisma.tenantPrisma.$transaction((tx) =>
+    const result = await this.prisma.tenantPrisma.$transaction((tx) =>
       this.adminCloseInTransaction(
         tx as unknown as Prisma.TransactionClient,
         shift,
@@ -634,8 +634,8 @@ export class ShiftExecutionService {
         reason,
       ),
     );
-    if (!closed) return false;
-    if (isEarlyClose(shift.endsAt.toISOString(), this.clock.now().toISOString())) {
+    if (!result) return false;
+    if (result.early) {
       await this.effects.notifyEarlyClose(shift.id, assignment.guardId, reason);
       await this.effects.offerCoverage(shift.id, assignment.guardId);
     }
@@ -660,7 +660,7 @@ export class ShiftExecutionService {
     assignmentId: string,
     adminId: string,
     reason: string,
-  ): Promise<boolean> {
+  ): Promise<{ early: boolean } | null> {
     const now = this.clock.now();
     const early = isEarlyClose(shift.endsAt.toISOString(), now.toISOString());
     const changed = await tx.shift.updateMany({
@@ -675,7 +675,7 @@ export class ShiftExecutionService {
       },
     });
     // The guard or the auto-close may have closed it after the caller read it.
-    if (changed.count !== 1) return false;
+    if (changed.count !== 1) return null;
     await tx.shiftAssignment.update({
       where: { id: assignmentId },
       data: { result: early ? 'closed_early' : 'started' },
@@ -692,7 +692,7 @@ export class ShiftExecutionService {
         actorUserId: adminId,
       },
     });
-    return true;
+    return { early };
   }
 
   async findInProgressForGuard(id: string): Promise<string | null> {
@@ -997,19 +997,16 @@ export class ShiftExecutionService {
     ).then((values) =>
       values.filter((value): value is NonNullable<typeof value> => value !== null),
     );
-    const startDate = shift.serviceDate.toISOString().slice(0, 10);
-    const previous = new Date(`${startDate}T00:00:00.000Z`);
-    previous.setUTCDate(previous.getUTCDate() - 1);
-    const previousDate = previous.toISOString().slice(0, 10);
     const windows = rounds.flatMap(({ roundId, version }) =>
-      [previousDate, startDate].flatMap((date) =>
-        computeRoundWindows(date, {
+      roundWindowsAroundShift(
+        {
           windowStartLocal: version.windowStartLocal,
           windowEndLocal: version.windowEndLocal,
           frequencyMinutes: version.frequencyMinutes,
           timezone: shift.site.company.timezone,
-        }).map((window) => ({ ...window, roundId })),
-      ),
+        },
+        { startsAt: shift.startsAt.toISOString(), endsAt: shift.endsAt.toISOString() },
+      ).map((window) => ({ ...window, roundId })),
     );
     const selected = rounds.flatMap(({ roundId }) =>
       windowsForShift(

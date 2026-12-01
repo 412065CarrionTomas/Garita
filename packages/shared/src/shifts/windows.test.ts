@@ -110,3 +110,11 @@ it('dice si alguna ventana de la ronda termina dentro del turno, aunque empiece 
   expect(hasWindowInShift(round, shift('08:00', '16:00'))).toBe(true);
   expect(hasWindowInShift(round, shift('13:00', '21:00'))).toBe(false);
 });
+
+it('cuenta en un turno nocturno la ronda que empieza después de medianoche', () => {
+  const late = { ...round, windowStartLocal: '01:00', windowEndLocal: '05:00' };
+  // De 22:00 a 06:00 locales.
+  const shift = { startsAt: '2026-10-13T01:00:00.000Z', endsAt: '2026-10-13T09:00:00.000Z' };
+  expect(hasWindowInShift(late, shift)).toBe(true);
+  expect(hasWindowInShift(late, { ...shift, endsAt: '2026-10-13T05:00:00.000Z' })).toBe(false);
+});

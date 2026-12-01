@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, Inject, Injectable, Logger } fr
 import { randomUUID } from 'node:crypto';
 import {
   buildShiftNotification,
-  computeRoundWindows,
+  roundWindowsAroundShift,
   findUncoveredWindows,
   generateScheduledShifts,
   hasWindowInShift,
@@ -174,7 +174,7 @@ export class ShiftSchedulesService {
       : [];
     const windows = new Map<
       string,
-      ReturnType<typeof computeRoundWindows>[number] & { roundId: string }
+      ReturnType<typeof roundWindowsAroundShift>[number] & { roundId: string }
     >();
     for (const shift of generated) {
       const parsed = shiftInputSchema.safeParse({ ...input, ...shift });
@@ -183,10 +183,8 @@ export class ShiftSchedulesService {
       for (const round of context.rounds) {
         const version = round.currentVersion;
         if (!version) continue;
-        for (const date of [scheduleDateOffset(shift.serviceDate, -1), shift.serviceDate]) {
-          for (const window of computeRoundWindows(date, { ...version, timezone }))
-            windows.set(`${round.id}:${window.startUtc}`, { ...window, roundId: round.id });
-        }
+        for (const window of roundWindowsAroundShift({ ...version, timezone }, shift))
+          windows.set(`${round.id}:${window.startUtc}`, { ...window, roundId: round.id });
       }
     }
     // Read through the tenant-owned guard: conflicts also include assignments at other sites.

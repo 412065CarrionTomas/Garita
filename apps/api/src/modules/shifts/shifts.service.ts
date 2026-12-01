@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import {
   assignWindowsToShifts,
-  computeRoundWindows,
+  roundWindowsAroundShift,
   findUncoveredWindows,
   hasWindowInShift,
   buildShiftNotification,
@@ -940,18 +940,18 @@ export class ShiftsService {
     },
   >(shift: T, validation: { invitationPending: boolean }) {
     const site = await this.site(shift.siteId);
-    const startDate = localDate(shift.startsAt, site.company.timezone);
     const ownWindows = shift.rounds.flatMap(({ roundId, round }) => {
       const version = round.currentVersion;
       if (!version) return [];
-      return [previousDate(startDate), startDate].flatMap((date) =>
-        computeRoundWindows(date, {
+      return roundWindowsAroundShift(
+        {
           windowStartLocal: version.windowStartLocal,
           windowEndLocal: version.windowEndLocal,
           frequencyMinutes: version.frequencyMinutes,
           timezone: site.company.timezone,
-        }).map((window) => ({ ...window, roundId })),
-      );
+        },
+        { startsAt: shift.startsAt.toISOString(), endsAt: shift.endsAt.toISOString() },
+      ).map((window) => ({ ...window, roundId }));
     });
     // Only shifts touching this shift's windows can cover them; the site history is unbounded.
     const windowStarts = ownWindows.map((window) => Date.parse(window.startUtc));

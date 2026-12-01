@@ -20,19 +20,36 @@ export interface AssignedRoundWindow {
   notEvaluable: boolean;
 }
 
+/** Ventanas de la ronda que pueden tocar el turno, en orden. */
+export function roundWindowsAroundShift(
+  config: RoundWindowConfig,
+  shift: { startsAt: string; endsAt: string },
+): RoundWindow[] {
+  const day = (instant: string) =>
+    new Date(instant).toLocaleDateString('en-CA', { timeZone: config.timezone });
+  const windows: RoundWindow[] = [];
+  // Desde el día anterior (una ronda nocturna puede terminar en un turno de mañana) hasta el de
+  // fin (en un turno nocturno, la ronda puede empezar después de medianoche).
+  const last = day(shift.endsAt);
+  for (
+    let date = scheduleDateOffset(day(shift.startsAt), -1);
+    date <= last;
+    date = scheduleDateOffset(date, 1)
+  )
+    windows.push(...computeRoundWindows(date, config));
+  return windows;
+}
+
 /** Si alguna ventana de la ronda termina dentro del turno. */
 export function hasWindowInShift(
   config: RoundWindowConfig,
   shift: { startsAt: string; endsAt: string },
 ): boolean {
-  const date = new Date(shift.startsAt).toLocaleDateString('en-CA', { timeZone: config.timezone });
-  // Las del día anterior cuentan: una ronda nocturna puede terminar dentro de un turno de mañana.
-  const windows = [scheduleDateOffset(date, -1), date].flatMap((day) =>
-    computeRoundWindows(day, config),
-  );
   return (
-    windowsForShift(windows, { shiftStartUtc: shift.startsAt, shiftEndUtc: shift.endsAt })
-      .endingInShift.length > 0
+    windowsForShift(roundWindowsAroundShift(config, shift), {
+      shiftStartUtc: shift.startsAt,
+      shiftEndUtc: shift.endsAt,
+    }).endingInShift.length > 0
   );
 }
 
