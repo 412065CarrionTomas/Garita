@@ -15,8 +15,8 @@ export const queueSchema = z.object({
   count: z.number(),
   overdue: z.number(),
   resolvedLastDay: z.number(),
-  /** Hay más de las que vinieron: conviene acotar con fechas o predio. */
-  truncated: z.boolean(),
+  /** Cuántas hay con los filtros puestos. */
+  total: z.number(),
   items: z.array(
     z.object({
       id: z.string(),

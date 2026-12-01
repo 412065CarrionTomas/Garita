@@ -170,14 +170,7 @@ export function signalMinutes(site: {
     : null;
 }
 
-/**
- * Fecha de calendario YYYY-MM-DD que existe (para no confiar en lo que trae la URL). Se compara
- * ida y vuelta: `Date` acepta el 31 de febrero y lo corre al 3 de marzo.
- */
-export function isCalendarDate(value: string): boolean {
-  const parsed = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
-}
+export { isCalendarDate } from '@/lib/format-date';
 
 /** Hoy (YYYY-MM-DD) en la zona horaria dada. */
 export const todayIn = (timezone: string) =>

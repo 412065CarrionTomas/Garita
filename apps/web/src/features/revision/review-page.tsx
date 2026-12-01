@@ -1,20 +1,24 @@
 /* eslint react-refresh/only-export-components: off */
-import { useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, type CSSProperties } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
-import { Search } from 'lucide-react';
 import { apiGet } from '@/lib/api-client';
+import { DEFAULT_PAGE_SIZE, lastPage } from '@/lib/page-items';
 import { useFillHeight } from '@/lib/use-fill-height';
+import { useFloatingNotice } from '@/lib/use-floating-notice';
+import { useSearchDraft } from '@/lib/use-search-draft';
 import { cn } from '@/lib/utils';
+import { DateRangeFilter } from '@/components/date-range-filter';
 import { EmptyState } from '@/components/empty-state';
+import { FilterBar, FilterSelect, SearchField } from '@/components/filter-bar';
+import { FloatingNotice } from '@/components/floating-notice';
 import { PageHeader } from '@/components/page-header';
+import { Pagination } from '@/components/pagination';
 import { SegmentedFilter } from '@/components/segmented-filter';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { Skeleton } from '@/components/ui/skeleton';
-import { isCalendarDate } from '../turnos/shift-utils';
+import { isCalendarDate, todayIn } from '../turnos/shift-utils';
 import { FlagChip, ReviewDetail } from './review-detail';
 import {
   SEVERITY_LABELS,
@@ -30,13 +34,14 @@ import {
 } from './review-contracts';
 
 type Estado = 'pendientes' | 'resueltas';
+const SEVERITIES = ['grave', 'media', 'leve'] as const;
+const DEFAULT_TIMEZONE = 'America/Argentina/Buenos_Aires';
 
-function useReviewQueue(filters: Record<string, string>, enabled: boolean) {
+function useReviewQueue(filters: Record<string, string> & { estado: Estado }) {
   const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value));
   return useQuery({
     queryKey: ['revision', 'queue', query.toString()],
     queryFn: () => apiGet(`/ventanas-ronda/en-revision?${query.toString()}`, queueSchema),
-    enabled,
     // Otro filtro de la misma lista no la vacía; pendientes y resueltas nunca se mezclan.
     placeholderData: (previous, previousQuery) =>
       new URLSearchParams(previousQuery?.queryKey[2]).get('estado') === filters.estado
@@ -94,7 +99,7 @@ function QueueRow({
       >
         <span className="flex items-baseline justify-between gap-3">
           <span className="truncate text-lg font-semibold">
-            {item.round.name} · v{item.windowIndex + 1}
+            {item.round.name} · Ventana {item.windowIndex + 1}
           </span>
           {item.resolution ? (
             <span className="shrink-0 text-sm text-muted-foreground tabular-nums">
@@ -154,37 +159,55 @@ export function ReviewPage() {
   const estado: Estado = params.get('estado') === 'resueltas' ? 'resueltas' : 'pendientes';
   const search = params.get('q') ?? '';
   const site = params.get('predio') ?? '';
-  const severity = params.get('gravedad') ?? '';
-  // Una fecha mal escrita en la URL se ignora; un rango invertido se avisa sin consultar.
+  const severity = SEVERITIES.find((value) => value === params.get('gravedad')) ?? '';
+  // Una fecha mal escrita en la URL se ignora, igual que un rango invertido.
   const date = (key: string) => {
     const value = params.get(key) ?? '';
     return isCalendarDate(value) ? value : '';
   };
-  const desde = date('desde');
-  const hasta = date('hasta');
-  const invertedDates = Boolean(desde && hasta && desde > hasta);
-  const [message, setMessage] = useState('');
+  const inverted = Boolean(date('desde') && date('hasta') && date('desde') > date('hasta'));
+  const desde = inverted ? '' : date('desde');
+  const hasta = inverted ? '' : date('hasta');
+  const asked = Number(params.get('pagina'));
+  const page = Number.isInteger(asked) && asked >= 1 && asked <= 100_000 ? asked : 1;
+  const { notice, notify, close } = useFloatingNotice();
   const [measure, height] = useFillHeight<HTMLDivElement>(16, 520);
-  const queue = useReviewQueue({ estado, predio: site, desde, hasta }, !invertedDates);
+  const queue = useReviewQueue({
+    estado,
+    q: search.trim(),
+    predio: site,
+    gravedad: severity,
+    desde,
+    hasta,
+    pagina: String(page),
+    porPagina: String(DEFAULT_PAGE_SIZE),
+  });
   const siteOptions = useQuery({
     // Todos, no solo activos: puede haber ventanas resueltas de un predio dado de baja.
     queryKey: ['predios', 'todos'],
     queryFn: () => apiGet('/predios', sitesSchema),
   });
   const hasFilters = Boolean(search || site || severity || desde || hasta);
-  const clearFilters = () => {
-    setParams(estado === 'resueltas' ? { estado } : {}, { replace: true });
+  /** Cambia la búsqueda y suelta la ventana elegida: puede no estar en la lista nueva. */
+  const apply = (next: URLSearchParams) => {
+    if (id) void navigate({ pathname: '/revision', search: next.toString() }, { replace: true });
+    else setParams(next, { replace: true });
   };
-  const setParam = (key: string, value: string) => {
-    setParams(
-      (old) => {
-        const next = new URLSearchParams(old);
-        if (value) next.set(key, value);
-        else next.delete(key);
-        return next;
-      },
-      { replace: true },
-    );
+  const update = (changes: Record<string, string>) => {
+    const next = new URLSearchParams(params);
+    if (!('pagina' in changes)) next.delete('pagina');
+    for (const [key, value] of Object.entries(changes)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    apply(next);
+  };
+  const [searchInput, setSearchInput] = useSearchDraft(search, (q) => {
+    update({ q });
+  });
+  const clearFilters = () => {
+    setSearchInput('');
+    apply(new URLSearchParams(estado === 'resueltas' ? { estado } : {}));
   };
   const select = (next: string | undefined) => {
     void navigate(
@@ -193,175 +216,105 @@ export function ReviewPage() {
     );
   };
 
-  const all = useMemo(() => queue.data?.items ?? [], [queue.data]);
-  const sites = siteOptions.data ?? [];
-  const term = search.trim().toLocaleLowerCase('es');
-  // El predio y las fechas los filtra la API; la búsqueda y la gravedad, sobre lo que llegó.
-  const items = all.filter(
-    (item) =>
-      (!severity || item.severityLevel === severity) &&
-      (!term ||
-        [item.round.name, item.shift.site.name, item.guardName ?? ''].some((text) =>
-          text.toLocaleLowerCase('es').includes(term),
-        )),
-  );
-  // Sin ventana en la URL se abre la primera; una de la URL se respeta aunque no esté en la lista.
+  const data = queue.data;
+  const items = data?.items ?? [];
+  // Se resolvió lo último de la página: volver a la última que tenga ventanas.
+  const last = lastPage(data?.total ?? 0, DEFAULT_PAGE_SIZE);
+  const outOfRange = Boolean(data) && !queue.isPlaceholderData && page > last;
+  useEffect(() => {
+    if (outOfRange) update({ pagina: last > 1 ? String(last) : '' });
+    // `update` cambia en cada render; alcanza con reaccionar al rango.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [outOfRange, last]);
+  // Sin ventana en la URL se abre la primera; una de la URL (un aviso) se respeta aunque no esté
+  // en la lista.
   const selectedId = id ?? items[0]?.id;
 
-  const data = queue.data;
   return (
     <section className="space-y-4" aria-labelledby="review-title">
       <PageHeader
         id="review-title"
         title="Rondas en revisión"
         description="Rondas con marcas graves: decidí con la evidencia si cuentan para el cumplimiento."
+        actions={
+          data && (
+            <p className="text-base text-muted-foreground">
+              <span
+                className={cn(
+                  'font-semibold',
+                  data.overdue > 0 ? 'text-warning' : 'text-foreground',
+                )}
+              >
+                {data.overdue}
+              </span>{' '}
+              con más de 24 h ·{' '}
+              <span className="font-semibold text-foreground">{data.resolvedLastDay}</span>{' '}
+              resueltas en 24 h
+            </p>
+          )
+        }
       />
-      <div
-        role="search"
-        aria-label="Filtrar ventanas"
-        className="flex flex-wrap items-center gap-2"
-      >
+      <FilterBar label="Filtrar ventanas" onClear={hasFilters ? clearFilters : undefined}>
         <SegmentedFilter<Estado>
           ariaLabel="Estado"
           value={estado}
+          className="shrink-0 [&>button]:h-10"
           onChange={(value) => {
             // Cambiar de lista suelta la ventana elegida y los filtros.
-            void navigate(value === 'resueltas' ? '/revision?estado=resueltas' : '/revision', {
-              replace: true,
-            });
+            setSearchInput('');
+            apply(new URLSearchParams(value === 'resueltas' ? { estado: value } : {}));
           }}
           options={[
             { value: 'pendientes', label: `Pendientes${data ? ` (${String(data.count)})` : ''}` },
             { value: 'resueltas', label: 'Resueltas' },
           ]}
         />
-        <div className="relative w-full sm:w-56">
-          <Search
-            aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-          />
-          <Input
-            type="search"
-            aria-label="Buscar ventanas"
-            placeholder="Ronda, predio o vigilador"
-            className="pl-9"
-            value={search}
-            onChange={(event) => {
-              setParam('q', event.target.value);
-            }}
-          />
-        </div>
-        <NativeSelect
-          aria-label="Predio"
-          className="w-full sm:w-auto sm:max-w-48"
+        <SearchField
+          label="Buscar ventanas"
+          placeholder="Ronda, predio o vigilador"
+          value={searchInput}
+          onChange={setSearchInput}
+        />
+        <FilterSelect
+          label="Predio"
           value={site}
-          onChange={(event) => {
-            setParam('predio', event.target.value);
+          options={(siteOptions.data ?? []).map((option) => [option.id, option.name])}
+          onChange={(predio) => {
+            update({ predio });
           }}
-        >
-          <NativeSelectOption value="">Predio: todos</NativeSelectOption>
-          {sites.map((option) => (
-            <NativeSelectOption key={option.id} value={option.id}>
-              {option.name}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
-        <NativeSelect
-          aria-label="Gravedad"
-          className="w-full sm:w-auto"
+        />
+        <FilterSelect
+          label="Gravedad"
+          all="Gravedad: todas"
           value={severity}
-          onChange={(event) => {
-            setParam('gravedad', event.target.value);
+          className="sm:w-44"
+          options={SEVERITIES.map((value) => [value, SEVERITY_LABELS[value]])}
+          onChange={(gravedad) => {
+            update({ gravedad });
           }}
-        >
-          <NativeSelectOption value="">Gravedad: todas</NativeSelectOption>
-          {(['grave', 'media', 'leve'] as const).map((s) => (
-            <NativeSelectOption key={s} value={s}>
-              {SEVERITY_LABELS[s]}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
+        />
         {/* Fechas de la ronda; en Resueltas, sin fechas se ven los últimos 30 días. */}
-        <div className="flex items-center gap-1.5">
-          <Input
-            type="date"
-            aria-label="Rondas desde"
-            title="Rondas desde"
-            className="w-auto"
-            value={desde}
-            max={hasta || undefined}
-            onChange={(event) => {
-              setParam('desde', event.target.value);
-            }}
-          />
-          <span aria-hidden="true" className="text-muted-foreground">
-            –
-          </span>
-          <Input
-            type="date"
-            aria-label="Rondas hasta"
-            title="Rondas hasta"
-            className="w-auto"
-            value={hasta}
-            min={desde || undefined}
-            onChange={(event) => {
-              setParam('hasta', event.target.value);
-            }}
-          />
-          {(desde || hasta) && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setParams(
-                  (old) => {
-                    const next = new URLSearchParams(old);
-                    next.delete('desde');
-                    next.delete('hasta');
-                    return next;
-                  },
-                  { replace: true },
-                );
-              }}
-            >
-              Quitar fechas
-            </Button>
-          )}
-        </div>
-        {data && (
-          <p className="text-base text-muted-foreground lg:ml-auto">
-            <span
-              className={cn('font-semibold', data.overdue > 0 ? 'text-warning' : 'text-foreground')}
-            >
-              {data.overdue}
-            </span>{' '}
-            con más de 24 h ·{' '}
-            <span className="font-semibold text-foreground">{data.resolvedLastDay}</span> resueltas
-            en 24 h
-          </p>
-        )}
-      </div>
-      <p role="status" aria-live="polite" className={cn('text-base', !message && 'sr-only')}>
-        {message && <>Listo: {message}</>}
-      </p>
-      {/* Deshabilitada por fechas invertidas sigue 'pending': no mostrar carga eterna. */}
-      {!invertedDates && queue.isPending && (
+        <DateRangeFilter
+          desde={desde}
+          hasta={hasta}
+          max={todayIn(data?.timezone ?? DEFAULT_TIMEZONE)}
+          fromLabel="Rondas desde"
+          toLabel="Rondas hasta"
+          onChange={(range) => {
+            update({ ...range });
+          }}
+        />
+      </FilterBar>
+      {notice && (
+        <FloatingNotice key={notice.id} text={notice.text} tone={notice.tone} onClose={close} />
+      )}
+      {queue.isPending && (
         <div role="status" className="space-y-2">
           <span className="sr-only">Cargando ventanas…</span>
           {[0, 1, 2, 3].map((i) => (
             <Skeleton key={i} className="h-10 w-full" />
           ))}
         </div>
-      )}
-      {invertedDates && (
-        <Alert variant="destructive" role="alert">
-          La fecha &quot;desde&quot; tiene que ser anterior o igual a &quot;hasta&quot;.
-        </Alert>
-      )}
-      {data?.truncated && (
-        <p className="text-base text-warning">
-          Se muestran las primeras 200 ventanas. Acotá con fechas o predio para ver el resto.
-        </p>
       )}
       {queue.isError && (
         <Alert variant="destructive">
@@ -371,77 +324,93 @@ export function ReviewPage() {
           </Button>
         </Alert>
       )}
-      {data && !invertedDates && !selectedId && (
+      {data && !selectedId && (
         <EmptyState
           action={
             hasFilters ? (
               <Button variant="outline" onClick={clearFilters}>
-                Limpiar filtros
+                Quitar los filtros
               </Button>
             ) : undefined
           }
           title={
-            all.length === 0 && !hasFilters
-              ? estado === 'pendientes'
+            hasFilters
+              ? 'Ninguna ventana coincide con los filtros'
+              : estado === 'pendientes'
                 ? 'No hay rondas en revisión'
                 : 'No se resolvió ninguna ventana en los últimos 30 días'
-              : 'Ninguna ventana coincide con los filtros'
           }
           description={
-            all.length === 0 && estado === 'pendientes'
+            !hasFilters && estado === 'pendientes'
               ? 'Cuando una ronda tenga marcas graves aparece acá para decidir si cuenta.'
               : undefined
           }
         />
       )}
-      {data && !invertedDates && selectedId && (
+      {data && selectedId && (
         <div
           ref={measure}
+          aria-busy={queue.isPlaceholderData}
           style={{ '--fill': `${String(height ?? 520)}px` } as CSSProperties}
           // Alto fijo solo en dos columnas; en pantallas angostas fluye y scrollea la página.
           className="grid min-h-0 border-[1.5px] border-input lg:h-(--fill) lg:grid-cols-[minmax(0,2fr)_minmax(0,5fr)]"
         >
-          <div className="relative min-h-0 overflow-y-auto border-b-[1.5px] border-input bg-card lg:border-r-[1.5px] lg:border-b-0">
+          <div className="flex min-h-0 flex-col border-b-[1.5px] border-input bg-card lg:border-r-[1.5px] lg:border-b-0">
             {items.length === 0 ? (
-              <div className="space-y-3 p-4">
-                <p className="text-base text-muted-foreground">
-                  Ninguna ventana coincide con los filtros.
-                </p>
-                {hasFilters && (
-                  <Button variant="outline" onClick={clearFilters}>
-                    Limpiar filtros
-                  </Button>
-                )}
-              </div>
+              <p className="p-4 text-base text-muted-foreground">
+                {estado === 'pendientes'
+                  ? 'No quedan otras rondas en revisión.'
+                  : 'No hay otras ventanas resueltas.'}
+              </p>
             ) : (
-              <ul
-                aria-label={estado === 'pendientes' ? 'Ventanas en revisión' : 'Ventanas resueltas'}
-              >
-                {items.map((item) => (
-                  <QueueRow
-                    key={item.id}
-                    item={item}
-                    timezone={data.timezone}
-                    selected={item.id === selectedId}
-                    onSelect={() => {
-                      select(item.id);
+              <>
+                <ul
+                  aria-label={
+                    estado === 'pendientes' ? 'Ventanas en revisión' : 'Ventanas resueltas'
+                  }
+                  className="relative min-h-0 flex-1 overflow-y-auto"
+                >
+                  {items.map((item) => (
+                    <QueueRow
+                      key={item.id}
+                      item={item}
+                      timezone={data.timezone}
+                      selected={item.id === selectedId}
+                      onSelect={() => {
+                        select(item.id);
+                      }}
+                    />
+                  ))}
+                </ul>
+                {data.total > DEFAULT_PAGE_SIZE && (
+                  <Pagination
+                    className="border-t-[1.5px] border-input px-4 py-2"
+                    page={page}
+                    pageSize={DEFAULT_PAGE_SIZE}
+                    total={data.total}
+                    shown={items.length}
+                    label="ventanas"
+                    onPage={(next) => {
+                      update({ pagina: next > 1 ? String(next) : '' });
                     }}
                   />
-                ))}
-              </ul>
+                )}
+              </>
             )}
           </div>
           <div className="flex min-h-0 flex-col">
             <ReviewDetail
               key={selectedId}
               id={selectedId}
-              onNotice={setMessage}
+              onNotice={(text) => {
+                notify(text);
+              }}
               onDeciding={() => {
                 // Sin :id, la ventana elegida depende de la bandeja, que se refresca sola.
                 if (!id) select(selectedId);
               }}
               onClosed={(text) => {
-                setMessage(text);
+                notify(text);
                 // Pasa a la que seguía en la lista (o a la anterior si era la última).
                 const index = items.findIndex((item) => item.id === selectedId);
                 const rest = items.filter((item) => item.id !== selectedId);

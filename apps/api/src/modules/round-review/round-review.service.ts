@@ -3,10 +3,13 @@ import {
   computeRoundWindowStatus,
   haversineMeters,
   localDateTimeToUtc,
+  searchTerms,
   windowOwner,
   windowSeverity,
   type AssignmentOwnerSource,
+  type RecordFlagSeverity,
 } from '@garita/shared';
+import type { Prisma } from '../../generated/prisma/client';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { TenantResourceService } from '../auth/tenant-resource.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -26,7 +29,6 @@ import {
 const DAY = 24 * 60 * 60_000;
 /** Cuánto se mira hacia atrás en "Resueltas" y en los antecedentes del vigilador. */
 const LOOKBACK_DAYS = 30;
-const QUEUE_LIMIT = 200;
 const personName = { select: { firstName: true, lastName: true } } as const;
 const fullName = (person: { firstName: string; lastName: string }) =>
   `${person.firstName} ${person.lastName}`;
@@ -107,13 +109,22 @@ export class RoundReviewService {
   }
 
   /**
-   * Bandeja de revisión: pendientes (en revisión) o resueltas (30 días, o el rango de fechas), con
-   * el vigilador, las marcas vigentes y la última decisión. `count` es siempre el de pendientes.
-   * Trae hasta 200: `truncated` avisa que hay más y conviene acotar con fechas o predio.
+   * Bandeja de revisión paginada: pendientes (la más vieja primero) o resueltas (30 días, o el
+   * rango de fechas; la última decisión primero), con el vigilador, las marcas vigentes y la última
+   * decisión. `count` es siempre el de pendientes y `total` el de los filtros.
    */
   async queue(
     user: AuthenticatedUser,
-    filter: { estado: 'pendientes' | 'resueltas'; predio?: string; desde?: string; hasta?: string },
+    filter: {
+      estado: 'pendientes' | 'resueltas';
+      predio?: string;
+      desde?: string;
+      hasta?: string;
+      gravedad?: RecordFlagSeverity;
+      q?: string;
+      pagina: number;
+      porPagina: number;
+    },
   ) {
     const now = this.clock.now().getTime();
     const site = filter.predio ? { shift: { siteId: filter.predio } } : {};
@@ -126,59 +137,89 @@ export class RoundReviewService {
       ...(filter.hasta ? { lt: localDateTimeToUtc(filter.hasta, 1440, timezone) } : {}),
     };
     const pending = filter.estado === 'pendientes';
-    const [count, overdue, resolvedLastDay, found] = await Promise.all([
-      db.roundWindowState.count({ where: { status: 'in_review', ...site } }),
+    const contains = (term: string) => ({ contains: term, mode: 'insensitive' as const });
+    const where: Prisma.RoundWindowStateWhereInput = {
+      ...site,
+      ...(filter.gravedad ? { severityLevel: filter.gravedad } : {}),
+      ...(dated ? { startsAt } : {}),
+      ...(pending
+        ? { status: 'in_review' }
+        : {
+            status: { not: 'in_review' },
+            // Sin fechas, lo resuelto en los últimos 30 días; con fechas, las rondas de ese rango.
+            decisions: {
+              some: dated ? {} : { decidedAt: { gte: new Date(now - LOOKBACK_DAYS * DAY) } },
+            },
+          }),
+      // Cada palabra tiene que estar en la ronda, el predio o alguno de los vigiladores del turno.
+      AND: searchTerms(filter.q).map((term) => ({
+        OR: [
+          { round: { name: contains(term) } },
+          { shift: { site: { name: contains(term) } } },
+          {
+            shift: {
+              assignments: {
+                some: {
+                  guard: { OR: [{ firstName: contains(term) }, { lastName: contains(term) }] },
+                },
+              },
+            },
+          },
+        ],
+      })),
+    };
+    const paging = { skip: (filter.pagina - 1) * filter.porPagina, take: filter.porPagina };
+    const include = {
+      shift: {
+        select: {
+          id: true,
+          site: { select: { id: true, name: true } },
+          assignments: {
+            select: { id: true, startsAt: true, result: true, guard: personName },
+          },
+        },
+      },
+      round: { select: { name: true } },
+      decisions: {
+        orderBy: [{ decidedAt: 'desc' }, { id: 'desc' }],
+        take: 1,
+        include: { decidedBy: personName },
+      },
+    } satisfies Prisma.RoundWindowStateInclude;
+    const page = async () => {
+      if (pending)
+        return db.roundWindowState.findMany({
+          where,
+          orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+          ...paging,
+          include,
+        });
+      // El orden es el de la última decisión, que está en otra tabla: primero qué ventanas van.
+      const order = await db.roundReviewDecision.groupBy({
+        by: ['windowStateId'],
+        where: { windowState: where },
+        _max: { decidedAt: true },
+        orderBy: [{ _max: { decidedAt: 'desc' } }, { windowStateId: 'desc' }],
+        ...paging,
+      });
+      const ids = order.map((row) => row.windowStateId);
+      const found = await db.roundWindowState.findMany({ where: { id: { in: ids } }, include });
+      return found.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+    };
+    const [count, overdue, resolvedLastDay, total, windows] = await Promise.all([
+      db.roundWindowState.count({ where: { status: 'in_review' } }),
       db.roundWindowState.count({
-        where: { status: 'in_review', inReviewSince: { lt: new Date(now - DAY) }, ...site },
+        where: { status: 'in_review', inReviewSince: { lt: new Date(now - DAY) } },
       }),
       db.roundWindowState.count({
         where: {
           status: { not: 'in_review' },
           decisions: { some: { decidedAt: { gte: new Date(now - DAY) } } },
-          ...site,
         },
       }),
-      db.roundWindowState.findMany({
-        where: pending
-          ? { status: 'in_review', ...site, ...(dated ? { startsAt } : {}) }
-          : {
-              status: { not: 'in_review' },
-              // Sin fechas, lo resuelto en los últimos 30 días; con fechas, las rondas de ese rango.
-              ...(dated
-                ? { startsAt, decisions: { some: {} } }
-                : {
-                    decisions: {
-                      some: { decidedAt: { gte: new Date(now - LOOKBACK_DAYS * DAY) } },
-                    },
-                  }),
-              ...site,
-            },
-        // Pendientes: la más vieja primero. Resueltas: las más recientes, para que el tope no
-        // deje afuera lo último.
-        orderBy: pending
-          ? [{ startsAt: 'asc' }, { id: 'asc' }]
-          : [{ startsAt: 'desc' }, { id: 'desc' }],
-        take: QUEUE_LIMIT + 1,
-        include: {
-          shift: {
-            select: {
-              id: true,
-              site: { select: { id: true, name: true } },
-              assignments: {
-                select: { id: true, startsAt: true, result: true, guard: personName },
-              },
-            },
-          },
-          round: { select: { name: true } },
-          decisions: {
-            orderBy: [{ decidedAt: 'desc' }, { id: 'desc' }],
-            take: 1,
-            include: { decidedBy: personName },
-          },
-        },
-      }),
+      db.roundWindowState.count({ where }),
+      page(),
     ]);
-    const windows = found.slice(0, QUEUE_LIMIT);
     // Solo lecturas vigentes con alguna marca, agrupadas por turno.
     const flagged = windows.length
       ? await db.checkpointRecord.findMany({
@@ -243,18 +284,12 @@ export class RoundReviewService {
         overdue: Boolean(item.inReviewSince && item.inReviewSince.getTime() < now - DAY),
       };
     });
-    // Resueltas: la última decisión primero.
-    if (!pending)
-      items.sort(
-        (a, b) =>
-          (b.resolution?.decidedAt.getTime() ?? 0) - (a.resolution?.decidedAt.getTime() ?? 0),
-      );
     return {
       timezone,
       count,
       overdue,
       resolvedLastDay,
-      truncated: found.length > QUEUE_LIMIT,
+      total,
       items,
     };
   }

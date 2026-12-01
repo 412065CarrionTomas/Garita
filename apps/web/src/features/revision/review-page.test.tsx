@@ -6,9 +6,11 @@ import { ReviewPage } from './review-page';
 
 jest.mock('@/lib/api-client', () => ({ apiGet: jest.fn(), apiPost: jest.fn() }));
 let routeId: string | undefined;
+const mockNavigate = jest.fn();
 jest.mock('react-router', () => ({
   ...jest.requireActual<Record<string, unknown>>('@/test/react-router'),
   useParams: () => ({ id: routeId }),
+  useNavigate: () => mockNavigate,
 }));
 
 beforeEach(() => {
@@ -72,7 +74,7 @@ const queue = {
   count: 2,
   overdue: 2,
   resolvedLastDay: 0,
-  truncated: false,
+  total: 2,
   items: [item('w1', 'Perimetral'), item('w2', 'Interna')],
 };
 
@@ -132,15 +134,44 @@ it('distingue la falta de señal GPS de una posición imprecisa', async () => {
   expect(screen.getByText('precisión ± 150 m')).toBeVisible();
 });
 
-it('filtra la bandeja con la búsqueda', async () => {
+it('busca en la API al dejar de tipear', async () => {
   const user = userEvent.setup();
   renderPage();
-  const list = await screen.findByRole('list', { name: 'Ventanas en revisión' });
+  await screen.findByRole('list', { name: 'Ventanas en revisión' });
   await user.type(screen.getByRole('searchbox', { name: 'Buscar ventanas' }), 'interna');
   await waitFor(() => {
-    expect(within(list).queryByText(/Perimetral/)).not.toBeInTheDocument();
+    expect(apiGet).toHaveBeenCalledWith(
+      '/ventanas-ronda/en-revision?estado=pendientes&q=interna&pagina=1&porPagina=10',
+      expect.anything(),
+    );
   });
-  expect(within(list).getByText(/Interna/)).toBeVisible();
+  // Solo el término completo: no una consulta por letra.
+  expect(apiGet).not.toHaveBeenCalledWith(expect.stringContaining('q=int&'), expect.anything());
+});
+
+it('cambiar un filtro suelta la ventana elegida', async () => {
+  const user = userEvent.setup();
+  renderPage('w2');
+  await screen.findByRole('option', { name: 'Depósito' });
+  await user.selectOptions(screen.getByLabelText('Predio'), 'p1');
+  expect(mockNavigate).toHaveBeenCalledWith(
+    { pathname: '/revision', search: 'predio=p1' },
+    { replace: true },
+  );
+});
+
+it('sin resultados no deja el detalle de otra ronda', async () => {
+  window.history.replaceState({}, '', '/revision?predio=p9');
+  jest
+    .mocked(apiGet)
+    .mockImplementation((url, schema) =>
+      Promise.resolve(
+        schema.parse(url.startsWith('/predios') ? [] : { ...queue, total: 0, items: [] }) as never,
+      ),
+    );
+  renderWithQueryClient(<ReviewPage />);
+  expect(await screen.findByText('Ninguna ventana coincide con los filtros')).toBeVisible();
+  expect(screen.queryByRole('article')).not.toBeInTheDocument();
 });
 
 it('invalida una lectura marcada con su motivo', async () => {
@@ -174,20 +205,19 @@ it('pide a la API las rondas del rango de fechas elegido', async () => {
   renderPage();
   await screen.findByRole('list', { name: 'Ventanas resueltas' });
   expect(apiGet).toHaveBeenCalledWith(
-    '/ventanas-ronda/en-revision?estado=resueltas&desde=2026-11-20&hasta=2026-11-22',
+    '/ventanas-ronda/en-revision?estado=resueltas&desde=2026-11-20&hasta=2026-11-22&pagina=1&porPagina=10',
     expect.anything(),
   );
   expect(screen.getByLabelText('Rondas desde')).toHaveValue('2026-11-20');
   expect(screen.getByRole('button', { name: 'Quitar fechas' })).toBeVisible();
 });
 
-it('con fechas invertidas avisa y no consulta la bandeja', async () => {
+it('ignora un rango invertido de la URL', async () => {
   window.history.replaceState({}, '', '/revision?desde=2026-11-22&hasta=2026-11-20');
   renderPage();
-  expect(await screen.findByRole('alert')).toHaveTextContent('anterior o igual');
-  expect(screen.queryByText('Cargando ventanas…')).not.toBeInTheDocument();
-  expect(apiGet).not.toHaveBeenCalledWith(
-    expect.stringMatching(/^\/ventanas-ronda\/en-revision\?/),
+  await screen.findByRole('list', { name: 'Ventanas en revisión' });
+  expect(apiGet).toHaveBeenCalledWith(
+    '/ventanas-ronda/en-revision?estado=pendientes&pagina=1&porPagina=10',
     expect.anything(),
   );
 });

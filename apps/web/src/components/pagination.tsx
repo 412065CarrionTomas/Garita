@@ -13,6 +13,7 @@ export function Pagination({
   label,
   onPage,
   onPageSize,
+  className,
 }: {
   page: number;
   pageSize: PageSize;
@@ -22,7 +23,9 @@ export function Pagination({
   /** Qué se pagina, para lectores de pantalla (ej. "alertas"). */
   label: string;
   onPage: (page: number) => void;
-  onPageSize: (size: PageSize) => void;
+  /** Sin él el tamaño es fijo: para columnas angostas, donde el selector no entra. */
+  onPageSize?: (size: PageSize) => void;
+  className?: string;
 }) {
   const id = useId();
   const pages = lastPage(total, pageSize);
@@ -31,7 +34,14 @@ export function Pagination({
   // Acotado al total: mientras carga otra página se siguen viendo las filas de la anterior.
   const last = Math.min(first + shown - 1, total);
   return (
-    <div className="grid items-center gap-3 text-sm sm:grid-cols-[1fr_auto_1fr]">
+    <div
+      className={cn(
+        onPageSize
+          ? 'grid items-center gap-3 text-sm sm:grid-cols-[1fr_auto_1fr]'
+          : 'flex flex-wrap items-center justify-between gap-2 text-sm',
+        className,
+      )}
+    >
       <p className="text-muted-foreground tabular-nums">
         {shown === 0
           ? `0 de ${String(total)}`
@@ -71,23 +81,25 @@ export function Pagination({
           )}
         </ul>
       </nav>
-      <div className="flex items-center gap-2 sm:justify-self-end">
-        <Label htmlFor={id}>Por página</Label>
-        <NativeSelect
-          id={id}
-          size="sm"
-          value={pageSize}
-          onChange={(event) => {
-            onPageSize(parsePageSize(event.target.value));
-          }}
-        >
-          {PAGE_SIZES.map((size) => (
-            <NativeSelectOption key={size} value={size}>
-              {size}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
-      </div>
+      {onPageSize && (
+        <div className="flex items-center gap-2 sm:justify-self-end">
+          <Label htmlFor={id}>Por página</Label>
+          <NativeSelect
+            id={id}
+            size="sm"
+            value={pageSize}
+            onChange={(event) => {
+              onPageSize(parsePageSize(event.target.value));
+            }}
+          >
+            {PAGE_SIZES.map((size) => (
+              <NativeSelectOption key={size} value={size}>
+                {size}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </div>
+      )}
     </div>
   );
 }

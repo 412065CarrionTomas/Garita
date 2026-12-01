@@ -133,7 +133,7 @@
       white-space: nowrap;
       text-align: start;
       /* `base-select` mide lo elegido, no la opción más larga: sin mínimo, la barra se movería. */
-      min-inline-size: 10rem;
+      min-inline-size: 8rem;
     }
     [data-slot='native-select'][data-size='sm'] {
       min-inline-size: 4.5rem;
