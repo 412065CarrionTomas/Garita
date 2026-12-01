@@ -45,7 +45,9 @@ function mockApi(state: SubscriptionResponse) {
           ? plans
           : path === '/suscripcion/historial'
             ? { pendingPlan: null, pendingEffectiveAt: null, payments: [], changes: [] }
-            : state,
+            : path === '/cuenta/estado'
+              ? { status: 'active', guardLimit: 10, guardsCounted: 4 }
+              : state,
       ),
     );
 }
@@ -57,6 +59,18 @@ beforeEach(() => {
 });
 
 describe('SubscriptionPage', () => {
+  const active = {
+    id: 'sub-1',
+    status: 'authorized' as const,
+    plan,
+    payerEmail: 'buyer@testuser.com',
+    startsAt: '2026-11-15T12:00:00.000Z',
+    nextChargeAt: '2026-12-15T12:00:00.000Z',
+    lastFailureReason: null,
+    cancelAt: null,
+    charges: [],
+  };
+
   it('asks for the guard decision after a 409 and submits it with the subscription', async () => {
     mockApi({ trialEndsAt: null, subscription: null });
     jest
@@ -246,6 +260,57 @@ describe('SubscriptionPage', () => {
     expect(screen.queryByText('No se activó')).not.toBeInTheDocument();
   });
 
+  it('shows the guard quota and lists the differences with the monthly charges', async () => {
+    mockApi({
+      trialEndsAt: null,
+      subscription: {
+        ...active,
+        charges: [
+          {
+            id: 'charge-1',
+            amount: '45000.00',
+            status: 'pending',
+            statusDetail: 'pending_waiting_payment',
+            chargedAt: null,
+            createdAt: '2026-12-15T12:00:00.000Z',
+          },
+        ],
+      },
+    });
+    const base = jest.mocked(apiGet).getMockImplementation();
+    jest.mocked(apiGet).mockImplementation((path, schema) =>
+      path === '/suscripcion/historial'
+        ? Promise.resolve({
+            pendingPlan: null,
+            pendingEffectiveAt: null,
+            payments: [
+              {
+                id: 'payment-1',
+                amount: '20000.00',
+                status: 'rejected',
+                rejectionReason: 'cc_rejected_call_for_authorize',
+                createdAt: '2026-11-20T12:00:00.000Z',
+                expiresAt: '2026-11-21T12:00:00.000Z',
+                amountUpdatePending: false,
+              },
+            ],
+            changes: [],
+          })
+        : (base?.(path, schema) ?? Promise.reject(new Error(path))),
+    );
+    renderWithQueryClient(<SubscriptionPage />);
+    expect(await screen.findByText('4 / 10')).toBeInTheDocument();
+    const table = await screen.findByRole('table', { name: 'Cobros' });
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows[0]).toHaveTextContent('15/12/2026');
+    expect(rows[0]).toHaveTextContent('Esperando el pago');
+    await waitFor(() => {
+      expect(within(table).getByText('Diferencia de plan')).toBeInTheDocument();
+    });
+    expect(within(table).getByText('El banco pide autorizar el pago')).toBeInTheDocument();
+    expect(screen.queryByText(/contactá a la plataforma/)).not.toBeInTheDocument();
+  });
+
   it('shows an active subscription with its charges and hides the form', async () => {
     mockApi({
       trialEndsAt: null,
@@ -276,18 +341,6 @@ describe('SubscriptionPage', () => {
     expect(screen.getByText('Acreditado')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Suscribirme' })).not.toBeInTheDocument();
   });
-
-  const active = {
-    id: 'sub-1',
-    status: 'authorized' as const,
-    plan,
-    payerEmail: 'buyer@testuser.com',
-    startsAt: '2026-11-15T12:00:00.000Z',
-    nextChargeAt: '2026-12-15T12:00:00.000Z',
-    lastFailureReason: null,
-    cancelAt: null,
-    charges: [],
-  };
 
   it('cancels at the end of the paid cycle after confirming', async () => {
     mockApi({ trialEndsAt: null, subscription: active });

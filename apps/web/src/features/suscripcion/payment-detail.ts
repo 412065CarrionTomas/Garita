@@ -12,5 +12,22 @@ const PAYMENT_DETAIL: Record<string, string> = {
   cc_rejected_high_risk: 'Rechazado por prevención de fraude',
   cc_rejected_max_attempts: 'Demasiados intentos con esta tarjeta',
   cc_rejected_other_reason: 'El banco rechazó el pago',
+  cc_rejected_blacklist: 'Mercado Pago no pudo procesar la tarjeta',
+  cc_rejected_invalid_installments: 'La tarjeta no acepta ese pago',
+  cc_amount_rate_limit_exceeded: 'Superó el límite de la tarjeta',
+  pending_waiting_payment: 'Esperando el pago',
+  pending_waiting_transfer: 'Esperando la transferencia',
+  pending_contingency: 'Mercado Pago lo está procesando',
+  pending_review_manual: 'Mercado Pago lo está revisando',
+  pending_challenge: 'Falta confirmar el pago con el banco',
+  expired: 'Venció sin pagarse',
 };
-export const paymentDetail = (code: string | null) => (code ? (PAYMENT_DETAIL[code] ?? code) : '—');
+/** Un código que no conocemos nunca se muestra crudo; lo que ya viene escrito se deja igual. */
+export function paymentDetail(code: string | null): string {
+  if (!code) return '—';
+  const known = PAYMENT_DETAIL[code];
+  if (known) return known;
+  if (!/^[a-z0-9]+(_[a-z0-9]+)+$/.test(code)) return code;
+  if (code.startsWith('pending')) return 'En proceso';
+  return code.includes('rejected') ? 'El pago fue rechazado' : 'Sin más detalle de Mercado Pago';
+}

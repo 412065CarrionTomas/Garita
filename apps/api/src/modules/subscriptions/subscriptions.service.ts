@@ -56,6 +56,8 @@ function toChargeStatus(
   return 'pending';
 }
 
+const CHARGES_LIMIT = 200;
+
 @Injectable()
 export class SubscriptionsService {
   private readonly logger = new Logger(SubscriptionsService.name);
@@ -159,7 +161,7 @@ export class SubscriptionsService {
     }
   }
 
-  async get(companyId: string, chargePage = 1): Promise<SubscriptionResponse> {
+  async get(companyId: string): Promise<SubscriptionResponse> {
     const db = this.prisma.tenantPrisma;
     const company = await db.company.findUniqueOrThrow({
       where: { id: companyId },
@@ -193,8 +195,8 @@ export class SubscriptionsService {
         _count: { select: { charges: { where: { status: 'approved' } } } },
         charges: {
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-          skip: (chargePage - 1) * 24,
-          take: 25,
+          // El panel los pagina junto con las diferencias de plan: 200 meses son más de 16 años.
+          take: CHARGES_LIMIT,
         },
       },
     });
@@ -209,15 +211,14 @@ export class SubscriptionsService {
         nextChargeAt: subscription.nextChargeAt?.toISOString() ?? null,
         lastFailureReason: subscription.lastFailureReason,
         cancelAt: subscription.cancelAt?.toISOString() ?? null,
-        chargePage,
-        hasMoreCharges: subscription.charges.length > 24,
         hasApprovedCharge: subscription._count.charges > 0,
-        charges: subscription.charges.slice(0, 24).map((charge) => ({
+        charges: subscription.charges.map((charge) => ({
           id: charge.id,
           amount: charge.amount.toFixed(2),
           status: charge.status,
           statusDetail: charge.statusDetail,
           chargedAt: charge.chargedAt?.toISOString() ?? null,
+          createdAt: charge.createdAt.toISOString(),
         })),
       },
     };

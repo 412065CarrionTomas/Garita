@@ -129,7 +129,7 @@ El panel muestra casillas, contador N de M y la decisión de turnos de cada no e
 
 **Decisión del coordinador:** no modificar los cuatro caminos de cierre del turno. El job fijo `mercadopago-pending-guards` corre cada cinco minutos y también se ejecuta en el barrido diario; el vigilador en turno sigue activo y se desactiva en el siguiente barrido tras el cierre. Demora nominal máxima: cinco minutos, dependiente de disponibilidad de los workers. El comentario `shortcut` indica reemplazarlo por un gancho de cierre si se requiere menor demora. Las aplicaciones concurrentes se serializan por suscripción y el progreso queda persistido.
 
-`GET /suscripcion?chargePage=1` conserva plan, estado, próximo cobro y motivo; devuelve hasta 24 cobros, `chargePage` y `hasMoreCharges`. La pantalla permite avanzar y retroceder. Todo se aísla por empresa y requiere administrador; no se cambia la cancelación ni su reversión.
+`GET /suscripcion` devuelve plan, estado, próximo cobro, motivo y los cobros (hasta 200, el más nuevo primero). La pantalla los muestra junto con las diferencias de plan, de a 10. Todo se aísla por empresa y requiere administrador; no se cambia la cancelación ni su reversión.
 
 ## Fuentes oficiales verificadas
 

@@ -19,7 +19,7 @@ import { Switch } from '@/components/ui/switch';
 import { apiDelete, apiGet, apiPut } from '@/lib/api-client';
 import { fullDateTime } from '@/lib/format-date';
 import { useFloatingNotice, type NoticeTone } from '@/lib/use-floating-notice';
-import { Panel } from '../reportes/panel';
+import { Panel } from '@/components/panel';
 import { currentDeviceId, describeStatus, forgetCurrentDevice } from './notifications';
 import { useActivateNotifications } from './use-activate-notifications';
 import { useNotificationStatus } from './use-notification-status';

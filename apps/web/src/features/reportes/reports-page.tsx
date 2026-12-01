@@ -21,7 +21,7 @@ import { NotDoneList } from './not-done-list';
 import { ReportDetail } from './report-detail';
 import { FrequentPoints, SupervisorPending } from './report-pending';
 import { ExportPdfButton } from './export-pdf-button';
-import { Panel } from './panel';
+import { Panel } from '@/components/panel';
 import { Kpi } from '@/components/kpi';
 import { Stamp } from '@/components/stamp';
 

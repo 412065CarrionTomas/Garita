@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { renderWithQueryClient } from '@/test/render';
 import { apiGet, apiPost } from '@/lib/api-client';
 import { PlanChange } from './plan-change';
+import { ChangesPanel, ChargesPanel } from './subscription-history';
 import { openCheckoutTab, sendToCheckout } from './checkout-redirect';
 
 jest.mock('@/lib/api-client', () => ({
@@ -106,10 +107,15 @@ it('muestra estado, motivo rechazado e historial con administrador', async () =>
           },
     ),
   );
-  renderWithQueryClient(<PlanChange subscription={current} />);
-  expect(await screen.findByText('Motivo: Fondos insuficientes')).toBeVisible();
-  expect(screen.getByText(/Rechazada/)).toBeVisible();
-  expect(screen.getByRole('cell', { name: 'Ana Pérez' })).toBeVisible();
+  renderWithQueryClient(
+    <>
+      <ChargesPanel subscription={current} />
+      <ChangesPanel />
+    </>,
+  );
+  expect(await screen.findByText('Fondos insuficientes')).toBeVisible();
+  expect(screen.getByText('Rechazado')).toBeVisible();
+  expect(await screen.findByRole('cell', { name: 'Ana Pérez' })).toBeVisible();
 });
 
 it('baja con selección reutiliza las casillas y envía elección sin abrir checkout', async () => {

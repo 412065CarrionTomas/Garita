@@ -7,7 +7,7 @@ import { EmptyState } from '@/components/empty-state';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Panel } from './panel';
+import { Panel } from '@/components/panel';
 import { DataTable } from '@/components/data-table';
 import { Pagination } from '@/components/pagination';
 import { clockTime } from '@/lib/format-date';

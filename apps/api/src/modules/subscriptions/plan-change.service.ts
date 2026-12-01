@@ -533,6 +533,7 @@ export class PlanChangeService {
         amount: p.amount.toFixed(2),
         status: p.status,
         rejectionReason: p.rejectionReason,
+        createdAt: p.createdAt.toISOString(),
         expiresAt: p.expiresAt.toISOString(),
         amountUpdatePending: p.amountUpdatePending,
       })),

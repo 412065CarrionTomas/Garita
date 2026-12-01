@@ -2,7 +2,7 @@ import { useId, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
 /**
- * Hoja de la pantalla de cumplimiento: título en condensada, acciones a la derecha y un cuerpo con
+ * Hoja con título: título en condensada, acciones a la derecha y un cuerpo con
  * desplazamiento propio (`bodyClassName` le pone el alto máximo), para que la página no se estire.
  * El cuerpo es enfocable para desplazarlo con el teclado.
  */

@@ -12,7 +12,7 @@ import { StatusBadge, type StatusTone } from '@/components/status-badge';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Panel } from './panel';
+import { Panel } from '@/components/panel';
 
 /** Las ventanas detrás de una cifra (un predio, un día, un estado o un vigilador). */
 export function ReportDetail({

@@ -388,19 +388,18 @@ describe('HU-29 por HTTP (Mercado Pago simulado)', () => {
         status: 'approved' as const,
       })),
     });
-    const get = async (token: string, suffix = '') =>
+    const get = async (token: string) =>
       subscriptionResponseSchema.parse(
         (
           await request(app.getHttpServer())
-            .get(`/api/v1/suscripcion${suffix}`)
+            .get('/api/v1/suscripcion')
             .set('Authorization', `Bearer ${token}`)
             .expect(200)
         ).body,
       );
     const first = await get(adminId);
-    expect(first.subscription).toMatchObject({ status: 'authorized', hasMoreCharges: true });
-    expect(first.subscription?.charges).toHaveLength(24);
-    expect((await get(adminId, '?chargePage=2')).subscription?.charges).toHaveLength(1);
+    expect(first.subscription).toMatchObject({ status: 'authorized' });
+    expect(first.subscription?.charges).toHaveLength(25);
     expect((await get(`${prefix}-south-admin`)).subscription).toBeNull();
   });
 

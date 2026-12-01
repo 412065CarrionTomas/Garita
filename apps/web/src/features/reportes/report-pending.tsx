@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button';
 import { fullDateTime } from '@/lib/format-date';
 import { cn } from '@/lib/utils';
 import { minutes } from './incidentes/format';
-import { Panel } from './panel';
+import { Panel } from '@/components/panel';
 
 interface Scope {
   period: string;
