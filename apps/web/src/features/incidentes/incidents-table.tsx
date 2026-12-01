@@ -10,20 +10,27 @@ import {
   type IncidentListItem,
 } from '@garita/shared';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Camera, Search } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Camera } from 'lucide-react';
+import { useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { z } from 'zod';
 import { DataTable, type DataSort } from '@/components/data-table';
+import {
+  FilterBar,
+  FilterCounter,
+  FilterSelect,
+  MoreFilters,
+  SearchField,
+} from '@/components/filter-bar';
+import { DateRangeFilter } from '@/components/date-range-filter';
 import { EmptyState } from '@/components/empty-state';
 import { Pagination } from '@/components/pagination';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { apiGet } from '@/lib/api-client';
-import { parsePageSize } from '@/lib/page-items';
-import { cn } from '@/lib/utils';
+import { useSearchDraft } from '@/lib/use-search-draft';
+import { lastPage, parsePageSize } from '@/lib/page-items';
+import { todayIn } from '../turnos/shift-utils';
 import {
   ClassificationBadge,
   FollowUpBadge,
@@ -51,46 +58,12 @@ const SORT_IDS: Record<string, string> = {
   severity: 'gravedad',
 };
 
-function Filter({
-  id,
-  label,
-  value,
-  onChange,
-  options,
-  className,
-}: {
-  id: string;
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  options: readonly (readonly [string, string])[];
-  className?: string;
-}) {
-  return (
-    <NativeSelect
-      id={id}
-      aria-label={label}
-      className={cn('w-full sm:w-auto', className)}
-      value={value}
-      onChange={(event) => {
-        onChange(event.target.value);
-      }}
-    >
-      <NativeSelectOption value="">{label}: todos</NativeSelectOption>
-      {options.map(([optionValue, optionLabel]) => (
-        <NativeSelectOption key={optionValue} value={optionValue}>
-          {optionLabel}
-        </NativeSelectOption>
-      ))}
-    </NativeSelect>
-  );
-}
-
 /** Archivo de incidentes: una barra de filtros, la tabla y la paginación. Todo vive en la URL. */
 export function IncidentsTable() {
   const [params, setParams] = useSearchParams();
   const value = (key: FilterKey) => params.get(key) ?? '';
-  const page = Number(params.get('pagina') ?? '1') || 1;
+  const asked = Number(params.get('pagina'));
+  const page = Number.isInteger(asked) && asked >= 1 ? asked : 1;
   const pageSize = parsePageSize(params.get('porPagina'));
   const orden = params.get('orden') ?? 'fecha:desc';
   const update = (changes: Record<string, string | number | null>, resetPage = true) => {
@@ -108,46 +81,39 @@ export function IncidentsTable() {
       { replace: true },
     );
   };
-  const [searchInput, setSearchInput] = useState(value('q'));
-  // Atrás/adelante cambian la URL: el campo de búsqueda la sigue.
-  const [shownQ, setShownQ] = useState(value('q'));
-  if (shownQ !== value('q')) {
-    setShownQ(value('q'));
-    // Solo si cambió por fuera (atrás/adelante): no borra el espacio de quien sigue escribiendo.
-    if (value('q') !== searchInput.trim()) setSearchInput(value('q'));
-  }
+  const [searchInput, setSearchInput] = useSearchDraft(value('q'), (q) => {
+    update({ q });
+  });
+  // Un rango invertido escrito a mano en la URL no se consulta: el filtro no deja elegirlo.
   const invertedDates = Boolean(
     value('desde') && value('hasta') && value('desde') > value('hasta'),
   );
-  useEffect(() => {
-    const term = searchInput.trim();
-    if (term === (params.get('q') ?? '')) return;
-    const timer = setTimeout(() => {
-      update({ q: term });
-    }, 300);
-    return () => {
-      clearTimeout(timer);
-    };
-    // `update` cambia en cada render; la búsqueda solo depende del texto.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchInput]);
 
   const query = new URLSearchParams({
     pagina: String(page),
     porPagina: String(pageSize),
     orden,
   });
-  for (const key of FILTER_KEYS) if (value(key)) query.set(key, value(key));
+  for (const key of FILTER_KEYS)
+    if (value(key) && !(invertedDates && (key === 'desde' || key === 'hasta')))
+      query.set(key, value(key));
   const list = useQuery({
     queryKey: ['incidents', 'list', query.toString()],
     queryFn: () => apiGet(`/incidentes?${query}`, incidentListResponseSchema),
     placeholderData: keepPreviousData,
-    enabled: !invertedDates,
   });
   const sites = useQuery({
     queryKey: ['sites'],
     queryFn: () => apiGet('/predios', z.array(z.looseObject({ id: z.string(), name: z.string() }))),
   });
+  // Se quitó lo último de la página o la URL pide una que no existe: volver a la última que tenga.
+  const last = lastPage(list.data?.total ?? 0, pageSize);
+  const outOfRange = Boolean(list.data) && !list.isPlaceholderData && page > last;
+  useEffect(() => {
+    if (outOfRange) update({ pagina: last > 1 ? last : null }, false);
+    // `update` cambia en cada render; alcanza con reaccionar al rango.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [outOfRange, last]);
   const [sortField, sortDir] = orden.split(':');
   const sortId = Object.entries(SORT_IDS).find(([, field]) => field === sortField)?.[0];
   const sort: DataSort = sortId ? { id: sortId, dir: sortDir === 'asc' ? 'asc' : 'desc' } : null;
@@ -155,142 +121,112 @@ export function IncidentsTable() {
   const counts = list.data?.counts;
   const timezone = list.data?.timezone ?? 'America/Argentina/Buenos_Aires';
 
-  const chip = (label: string, count: number, key: FilterKey, chipValue: string) => {
-    const active = value(key) === chipValue;
-    return (
-      <button
-        type="button"
-        aria-pressed={active}
-        onClick={() => {
-          update({ [key]: active ? null : chipValue });
-        }}
-        className={cn(
-          'min-h-9 rounded-md border-[1.5px] px-3 text-sm font-semibold tabular-nums',
-          active
-            ? 'border-primary bg-primary text-primary-foreground'
-            : 'border-input hover:bg-muted',
-        )}
-      >
-        {count} {label}
-      </button>
-    );
-  };
+  const counter = (
+    label: string,
+    count: number,
+    key: FilterKey,
+    target: string,
+    tone: 'danger' | 'warning',
+  ) => (
+    <FilterCounter
+      count={count}
+      label={label}
+      tone={tone}
+      pressed={value(key) === target}
+      onToggle={() => {
+        update({ [key]: value(key) === target ? null : target });
+      }}
+    />
+  );
+  const more = (['gravedad', 'clasificacion', 'seguimiento'] as const).filter((key) => value(key));
 
   return (
     <div className="space-y-4">
-      <div
-        className="flex flex-wrap items-center gap-2"
-        role="search"
-        aria-label="Filtrar incidentes"
+      <FilterBar
+        label="Filtrar incidentes"
+        onClear={
+          hasFilters
+            ? () => {
+                setSearchInput('');
+                update(Object.fromEntries(FILTER_KEYS.map((key) => [key, null])));
+              }
+            : undefined
+        }
+        counters={
+          counts && (
+            <>
+              {counter('gravedad alta', counts.high, 'gravedad', 'high', 'danger')}
+              {counter('con seguimiento', counts.followUpOpen, 'seguimiento', 'open', 'warning')}
+            </>
+          )
+        }
       >
-        <div className="relative w-full sm:w-64">
-          <Search
-            aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-          />
-          <Input
-            type="search"
-            aria-label="Buscar incidentes"
-            placeholder="Buscar en descripción o vigilador"
-            className="pl-9"
-            value={searchInput}
-            onChange={(event) => {
-              setSearchInput(event.target.value);
-            }}
-          />
-        </div>
-        <Filter
-          id="incident-site"
+        <SearchField
+          label="Buscar incidentes"
+          placeholder="Descripción o vigilador"
+          value={searchInput}
+          onChange={setSearchInput}
+          className="sm:w-52"
+        />
+        <FilterSelect
           label="Predio"
           value={value('predio')}
-          onChange={(v) => {
-            update({ predio: v });
+          options={(sites.data ?? []).map((site) => [site.id, site.name])}
+          onChange={(predio) => {
+            update({ predio });
           }}
-          options={(sites.data ?? []).map((site) => [site.id, site.name] as const)}
-          className="sm:max-w-56"
+          className="sm:w-44"
         />
-        <div className="flex items-center gap-1.5">
-          <Input
-            type="date"
-            aria-label="Desde"
-            className="w-auto"
-            value={value('desde')}
-            onChange={(event) => {
-              update({ desde: event.target.value });
-            }}
-          />
-          <span aria-hidden="true" className="text-muted-foreground">
-            –
-          </span>
-          <Input
-            type="date"
-            aria-label="Hasta"
-            className="w-auto"
-            value={value('hasta')}
-            onChange={(event) => {
-              update({ hasta: event.target.value });
-            }}
-          />
-        </div>
-        <Filter
-          id="incident-type"
+        <FilterSelect
           label="Tipo"
           value={value('tipo')}
-          onChange={(v) => {
-            update({ tipo: v });
+          options={INCIDENT_TYPES.map((type) => [type, INCIDENT_TYPE_LABELS[type]])}
+          onChange={(tipo) => {
+            update({ tipo });
           }}
-          options={INCIDENT_TYPES.map((type) => [type, INCIDENT_TYPE_LABELS[type]] as const)}
+          className="sm:w-40"
         />
-        <Filter
-          id="incident-severity"
-          label="Gravedad"
-          value={value('gravedad')}
-          onChange={(v) => {
-            update({ gravedad: v });
+        <DateRangeFilter
+          desde={invertedDates ? '' : value('desde')}
+          hasta={invertedDates ? '' : value('hasta')}
+          max={todayIn(timezone)}
+          onChange={(range) => {
+            update({ ...range });
           }}
-          options={INCIDENT_SEVERITIES.map((s) => [s, INCIDENT_SEVERITY_LABELS[s]] as const)}
         />
-        <Filter
-          id="incident-status"
-          label="Clasificación"
-          value={value('clasificacion')}
-          onChange={(v) => {
-            update({ clasificacion: v });
-          }}
-          options={Object.entries(INCIDENT_CLASSIFICATION_LABELS)}
-        />
-        <Filter
-          id="incident-follow-up"
-          label="Seguimiento"
-          value={value('seguimiento')}
-          onChange={(v) => {
-            update({ seguimiento: v });
-          }}
-          options={INCIDENT_FOLLOW_UP_STATUSES.map(
-            (s) => [s, INCIDENT_FOLLOW_UP_LABELS[s]] as const,
-          )}
-        />
-        {counts && (
-          <div className="flex flex-wrap gap-2 lg:ml-auto">
-            {chip('gravedad alta', counts.high, 'gravedad', 'high')}
-            {chip('seguimiento abierto', counts.followUpOpen, 'seguimiento', 'open')}
-          </div>
-        )}
-        {hasFilters && (
-          <Button
-            variant="ghost"
-            onClick={() => {
-              setSearchInput('');
-              update(Object.fromEntries(FILTER_KEYS.map((key) => [key, null])));
+        <MoreFilters count={more.length}>
+          <FilterSelect
+            label="Gravedad"
+            all="Gravedad: todas"
+            className="sm:w-full"
+            value={value('gravedad')}
+            options={INCIDENT_SEVERITIES.map((s) => [s, INCIDENT_SEVERITY_LABELS[s]])}
+            onChange={(gravedad) => {
+              update({ gravedad });
             }}
-          >
-            Limpiar filtros
-          </Button>
-        )}
-      </div>
-      {invertedDates ? (
-        <Alert role="alert">La fecha “desde” tiene que ser anterior o igual a “hasta”.</Alert>
-      ) : list.isPending ? (
+          />
+          <FilterSelect
+            label="Clasificación"
+            all="Clasificación: todas"
+            className="sm:w-full"
+            value={value('clasificacion')}
+            options={Object.entries(INCIDENT_CLASSIFICATION_LABELS)}
+            onChange={(clasificacion) => {
+              update({ clasificacion });
+            }}
+          />
+          <FilterSelect
+            label="Seguimiento"
+            className="sm:w-full"
+            value={value('seguimiento')}
+            options={INCIDENT_FOLLOW_UP_STATUSES.map((s) => [s, INCIDENT_FOLLOW_UP_LABELS[s]])}
+            onChange={(seguimiento) => {
+              update({ seguimiento });
+            }}
+          />
+        </MoreFilters>
+      </FilterBar>
+      {list.isPending ? (
         <RowsSkeleton label="Cargando incidentes…" rows={10} />
       ) : list.isError ? (
         <Alert variant="destructive">
@@ -312,7 +248,10 @@ export function IncidentsTable() {
         />
       ) : (
         <>
-          <div className="overflow-x-auto border-[1.5px] border-input">
+          <div
+            aria-busy={list.isPlaceholderData}
+            className="overflow-x-auto border-[1.5px] border-input"
+          >
             <DataTable<IncidentListItem>
               label="Incidentes"
               rows={list.data.items}

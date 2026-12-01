@@ -4,7 +4,8 @@ import { useState } from 'react';
 import { apiGet, apiPatch, apiPost } from '@/lib/api-client';
 import { renderWithQueryClient } from '@/test/render';
 import { SchedulePreviewTable, WeekdaySelector } from './schedule-form-dialog';
-import { ScheduleResult, SchedulesPage } from './schedules-page';
+import { numericPeriod, scheduleResultText } from './schedule-format';
+import { SchedulesPage } from './schedules-page';
 
 jest.mock('@/lib/api-client', () => ({
   apiGet: jest.fn(),
@@ -134,10 +135,12 @@ it('resume la vista previa: conflictos primero y ventanas con el nombre de la ro
 });
 
 it('informa los generados, afectados y conservados', () => {
-  render(<ScheduleResult result={result} />);
-  expect(screen.getByRole('status')).toHaveTextContent(
-    '1 turnos generados, 1 afectados y 1 conservados',
-  );
+  expect(scheduleResultText(result)).toContain('1 turnos generados, 1 afectados y 1 conservados');
+});
+
+it('escribe la vigencia en el ancho de la columna, con año solo si no es el actual', () => {
+  expect(numericPeriod('2026-10-27', '2027-01-06', 2026)).toBe('27/10 – 6/1/27');
+  expect(numericPeriod('2026-11-01', '2026-12-09', 2026)).toBe('1/11 – 9/12');
 });
 
 it('muestra la semana tipo, la vigencia y los turnos de cada programación', async () => {

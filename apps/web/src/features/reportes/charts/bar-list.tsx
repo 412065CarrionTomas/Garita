@@ -99,7 +99,7 @@ export function BarList({
         );
       })}
       <span />
-      <span className="relative h-5 text-xs text-muted-foreground tabular-nums">
+      <span className="relative h-5 text-sm text-muted-foreground tabular-nums">
         {ticks.map((tick, index) => (
           <span
             key={tick}

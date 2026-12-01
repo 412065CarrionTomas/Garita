@@ -11,6 +11,10 @@ import { apiGet, apiPost } from '@/lib/api-client';
 import { errorMessage } from '@/lib/error-message';
 import { EmptyState } from '@/components/empty-state';
 import { StatusBadge } from '@/components/status-badge';
+import { DataTable } from '@/components/data-table';
+import { FloatingNotice } from '@/components/floating-notice';
+import { fullDateTime } from '@/lib/format-date';
+import { useFloatingNotice } from '@/lib/use-floating-notice';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardContent } from '@/components/ui/card';
@@ -24,14 +28,6 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  Table,
-  TableHeader,
-  TableHead,
-  TableBody,
-  TableRow,
-  TableCell,
-} from '@/components/ui/table';
 
 type ClientUser = ReturnType<typeof clientUserSchema.parse>;
 const initialForm = { firstName: '', lastName: '', email: '', position: '' };
@@ -62,7 +58,7 @@ export function ClientUsersPanel({ clientId, active }: { clientId: string; activ
     user: ClientUser;
     action: keyof typeof actions;
   } | null>(null);
-  const [notice, setNotice] = useState('');
+  const { notice, notify, close } = useFloatingNotice();
   const queryKey = ['cliente-usuarios', clientId];
   const users = useQuery({
     queryKey,
@@ -81,7 +77,7 @@ export function ClientUsersPanel({ clientId, active }: { clientId: string; activ
       await refresh();
       setForm(initialForm);
       setCreating(false);
-      setNotice(sendNotice(created));
+      notify(sendNotice(created));
     },
   });
   const action = useMutation({
@@ -96,7 +92,7 @@ export function ClientUsersPanel({ clientId, active }: { clientId: string; activ
     onSuccess: async (resent) => {
       await refresh();
       setConfirmation(null);
-      setNotice(resent ? sendNotice(resent) : 'Acceso actualizado.');
+      notify(resent ? sendNotice(resent) : 'Acceso actualizado.');
     },
   });
   return (
@@ -119,7 +115,9 @@ export function ClientUsersPanel({ clientId, active }: { clientId: string; activ
       </CardHeader>
       <CardContent className="space-y-4">
         {!active && <p>El cliente está inactivo. No se pueden crear ni reactivar accesos.</p>}
-        {notice && <p role="status">{notice}</p>}
+        {notice && (
+          <FloatingNotice key={notice.id} text={notice.text} tone={notice.tone} onClose={close} />
+        )}
         {users.isPending ? (
           <p role="status">Cargando usuarios…</p>
         ) : users.isError ? (
@@ -130,86 +128,105 @@ export function ClientUsersPanel({ clientId, active }: { clientId: string; activ
             description="Agregá a las personas que designe este cliente."
           />
         ) : (
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Usuario</TableHead>
-                  <TableHead>Cargo</TableHead>
-                  <TableHead>Estado</TableHead>
-                  <TableHead>Último ingreso</TableHead>
-                  <TableHead>Acciones</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {users.data.map((user) => (
-                  <TableRow key={user.id}>
-                    <TableCell>
-                      <p>
-                        {user.firstName} {user.lastName}
-                      </p>
-                      <p className="break-all text-muted-foreground">{user.email}</p>
-                    </TableCell>
-                    <TableCell>{user.position?.trim() ? user.position : '—'}</TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap gap-2">
-                        <StatusBadge
-                          tone={
-                            user.status === 'active'
-                              ? 'success'
-                              : user.status === 'invitation_pending'
-                                ? 'warning'
-                                : 'neutral'
-                          }
-                        >
-                          {user.status === 'active'
-                            ? 'Activo'
+          <div className="overflow-x-auto border-[1.5px] border-input">
+            <DataTable
+              label="Usuarios del portal"
+              paginated="usuarios"
+              rows={users.data}
+              getRowId={(user) => user.id}
+              columns={[
+                {
+                  id: 'name',
+                  header: 'Usuario',
+                  className: 'font-semibold',
+                  value: (user) => `${user.firstName} ${user.lastName}`,
+                },
+                {
+                  id: 'email',
+                  header: 'Correo',
+                  className: 'text-muted-foreground',
+                  value: (user) => user.email,
+                },
+                {
+                  id: 'position',
+                  header: 'Cargo',
+                  width: 160,
+                  value: (user) => user.position,
+                  cell: (user) => (user.position?.trim() ? user.position : '—'),
+                },
+                {
+                  id: 'status',
+                  header: 'Estado',
+                  width: 224,
+                  value: (user) => user.status,
+                  cell: (user) => (
+                    <div className="flex flex-wrap gap-2">
+                      <StatusBadge
+                        tone={
+                          user.status === 'active'
+                            ? 'success'
                             : user.status === 'invitation_pending'
-                              ? 'Invitación pendiente'
-                              : 'Desactivado'}
-                        </StatusBadge>
-                        {user.invitationStatus === 'failed' && (
-                          <StatusBadge tone="danger">Envío fallido</StatusBadge>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell className="tabular-nums">
-                      {user.lastLoginAt
-                        ? new Date(user.lastLoginAt).toLocaleString('es-AR')
-                        : 'Sin ingresos'}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap gap-2">
-                        {(Object.keys(actions) as (keyof typeof actions)[])
-                          .filter((key) =>
-                            key === 'reactivar'
-                              ? user.status === 'deactivated'
-                              : key === 'desactivar'
-                                ? user.status !== 'deactivated'
-                                : user.status !== 'deactivated' &&
-                                  (user.status === 'invitation_pending' ||
-                                    user.invitationStatus === 'failed'),
-                          )
-                          .map((key) => (
-                            <Button
-                              key={key}
-                              variant="ghost"
-                              size="sm"
-                              disabled={!active && key !== 'desactivar'}
-                              onClick={() => {
-                                action.reset();
-                                setConfirmation({ user, action: key });
-                              }}
-                            >
-                              {actions[key]}
-                            </Button>
-                          ))}
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                              ? 'warning'
+                              : 'neutral'
+                        }
+                      >
+                        {user.status === 'active'
+                          ? 'Activo'
+                          : user.status === 'invitation_pending'
+                            ? 'Invitación pendiente'
+                            : 'Desactivado'}
+                      </StatusBadge>
+                      {user.invitationStatus === 'failed' && (
+                        <StatusBadge tone="danger">Envío fallido</StatusBadge>
+                      )}
+                    </div>
+                  ),
+                },
+                {
+                  id: 'login',
+                  header: 'Último ingreso',
+                  type: 'date',
+                  width: 168,
+                  className: 'tabular-nums',
+                  value: (user) => user.lastLoginAt,
+                  cell: (user) =>
+                    user.lastLoginAt ? fullDateTime(user.lastLoginAt) : 'Sin ingresos',
+                },
+                {
+                  id: 'actions',
+                  header: 'Acciones',
+                  width: 272,
+                  cell: (user) => (
+                    <div className="flex gap-2">
+                      {(Object.keys(actions) as (keyof typeof actions)[])
+                        .filter((key) =>
+                          key === 'reactivar'
+                            ? user.status === 'deactivated'
+                            : key === 'desactivar'
+                              ? user.status !== 'deactivated'
+                              : user.status !== 'deactivated' &&
+                                (user.status === 'invitation_pending' ||
+                                  user.invitationStatus === 'failed'),
+                        )
+                        .map((key) => (
+                          <Button
+                            key={key}
+                            variant="ghost"
+                            size="sm"
+                            disabled={!active && key !== 'desactivar'}
+                            onClick={() => {
+                              action.reset();
+                              setConfirmation({ user, action: key });
+                            }}
+                          >
+                            {actions[key]}
+                          </Button>
+                        ))}
+                    </div>
+                  ),
+                },
+              ]}
+            />
           </div>
         )}
       </CardContent>

@@ -1,5 +1,5 @@
-import { useState, type SyntheticEvent } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   portalSitesSchema,
   portalRoundsSchema,
@@ -12,67 +12,55 @@ import {
   type PortalQuery,
 } from '@garita/shared';
 import { apiGet } from '@/lib/api-client';
+import { DataTable } from '@/components/data-table';
+import { DateRangeFilter, type DateRange } from '@/components/date-range-filter';
+import { FilterBar, FilterSelect } from '@/components/filter-bar';
+import { Pagination } from '@/components/pagination';
+import { StatusBadge, type StatusTone } from '@/components/status-badge';
 import { PageHeader } from '@/components/page-header';
 import { EmptyState } from '@/components/empty-state';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
+import { durationText, fullDateTime, shortRange } from '@/lib/format-date';
+import { DEFAULT_PAGE_SIZE, type PageSize } from '@/lib/page-items';
 import { ComplianceChart } from '../reportes/charts/compliance-chart';
 import { IncidentPhotos } from './incident-photos';
 import { ExportPdfButton } from '../reportes/export-pdf-button';
+import { todayIn } from '../turnos/shift-utils';
 
-function Pages({
-  page,
-  total,
-  onChange,
-  label,
-}: {
-  page: number;
-  total: number;
-  onChange: (page: number) => void;
-  label: string;
-}) {
-  if (total <= 25) return null;
-  return (
-    <nav aria-label={label} className="flex flex-wrap items-center gap-3">
-      <Button
-        variant="outline"
-        disabled={page === 1}
-        onClick={() => {
-          onChange(page - 1);
-        }}
-      >
-        Anterior
-      </Button>
-      <span>
-        Página {page} de {Math.ceil(total / 25)}
-      </span>
-      <Button
-        variant="outline"
-        disabled={page * 25 >= total}
-        onClick={() => {
-          onChange(page + 1);
-        }}
-      >
-        Siguiente
-      </Button>
-    </nav>
-  );
+const STATUS_TONE: Record<keyof typeof PORTAL_STATUS_LABELS, StatusTone> = {
+  completa: 'success',
+  incompleta: 'danger',
+  no_realizada: 'danger',
+  en_verificacion: 'neutral',
+};
+const dayText = (day: string) => day.split('-').reverse().join('/');
+const DEFAULT_TIMEZONE = 'America/Argentina/Buenos_Aires';
+/** El portal no recibe ids: dos rondas iguales de un predio solo se distinguen por su lugar. */
+const numbered = <T,>(rows: T[]) => rows.map((row, index) => ({ ...row, id: String(index) }));
+/** Día de calendario corrido `days` días. */
+function shiftDay(day: string, days: number) {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return Number.isNaN(date.getTime()) ? day : date.toISOString().slice(0, 10);
 }
+/** Las preguntas sin predio no llevan el parámetro: la API rechaza uno vacío. */
+const toQuery = (filters: PortalQuery) =>
+  new URLSearchParams(
+    Object.entries(filters).filter((entry): entry is [string, string] => Boolean(entry[1])),
+  ).toString();
 
 export function PortalPage() {
   const [filters, setFilters] = useState<PortalQuery>({});
-  const [error, setError] = useState('');
   const [day, setDay] = useState<string | null>(null);
   const [dayPage, setDayPage] = useState(1);
   const [incidentPage, setIncidentPage] = useState(1);
   const [emergencyPage, setEmergencyPage] = useState(1);
-  const query = new URLSearchParams(
-    Object.entries(filters).filter((entry): entry is [string, string] => Boolean(entry[1])),
-  ).toString();
+  const [dayPageSize, setDayPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
+  const [incidentPageSize, setIncidentPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
+  const [emergencyPageSize, setEmergencyPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
+  const query = toQuery(filters);
   const sites = useQuery({
     queryKey: ['portal', 'sites'],
     queryFn: () => apiGet('/portal/predios', portalSitesSchema),
@@ -81,120 +69,117 @@ export function PortalPage() {
     queryKey: ['portal', 'rounds', query],
     queryFn: () => apiGet(`/portal/rondas?${query}`, portalRoundsSchema),
     refetchOnWindowFocus: 'always',
+    // Cambiar un filtro no vacía la pantalla mientras llega la respuesta.
+    placeholderData: keepPreviousData,
   });
   const data = rounds.data;
-  const period = new URLSearchParams({
-    desde: data?.desde ?? '',
-    hasta: data?.hasta ?? '',
-    ...(filters.predio ? { predio: filters.predio } : {}),
-  }).toString();
+  // Mientras llega el informe de otros filtros, las fechas de `data` son las anteriores.
+  const period = toQuery(
+    rounds.isPlaceholderData
+      ? filters
+      : { desde: data?.desde, hasta: data?.hasta, predio: filters.predio },
+  );
   const incidents = useQuery({
-    queryKey: ['portal', 'incidents', period, incidentPage],
+    queryKey: ['portal', 'incidents', period, incidentPage, incidentPageSize],
     queryFn: () =>
-      apiGet(`/portal/incidentes?${period}&page=${incidentPage}`, portalIncidentsSchema),
+      apiGet(
+        `/portal/incidentes?${period}&page=${String(incidentPage)}&pageSize=${String(incidentPageSize)}`,
+        portalIncidentsSchema,
+      ),
     enabled: Boolean(data),
+    placeholderData: keepPreviousData,
     refetchOnWindowFocus: 'always',
   });
   const emergencies = useQuery({
-    queryKey: ['portal', 'emergencies', period, emergencyPage],
+    queryKey: ['portal', 'emergencies', period, emergencyPage, emergencyPageSize],
     queryFn: () =>
-      apiGet(`/portal/emergencias?${period}&page=${emergencyPage}`, portalEmergenciesSchema),
+      apiGet(
+        `/portal/emergencias?${period}&page=${String(emergencyPage)}&pageSize=${String(emergencyPageSize)}`,
+        portalEmergenciesSchema,
+      ),
     enabled: Boolean(data),
+    placeholderData: keepPreviousData,
     refetchOnWindowFocus: 'always',
   });
   const dayQuery = new URLSearchParams({
     fecha: day ?? '',
     ...(filters.predio ? { predio: filters.predio } : {}),
     page: String(dayPage),
+    pageSize: String(dayPageSize),
   }).toString();
   const detail = useQuery({
     queryKey: ['portal', 'day', dayQuery],
     queryFn: () => apiGet(`/portal/rondas/dia?${dayQuery}`, portalDaySchema),
     enabled: day !== null,
+    placeholderData: keepPreviousData,
     refetchOnWindowFocus: 'always',
   });
-  const dateTime = (value: string) =>
-    new Date(value).toLocaleString('es-AR', { timeZone: data?.timezone ?? 'UTC' });
-  const submit = (event: SyntheticEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const parsed = portalQuerySchema.safeParse(
-      Object.fromEntries(
-        [...new FormData(event.currentTarget)].filter(([, value]) => value !== ''),
-      ),
-    );
-    if (!parsed.success) {
-      setError('Ingresá inicio y fin, en orden y con un período de hasta 12 meses.');
-      return;
-    }
-    const nextQuery = new URLSearchParams(
-      Object.entries(parsed.data).filter((entry): entry is [string, string] => Boolean(entry[1])),
-    ).toString();
-    setError('');
-    setFilters(parsed.data);
+  const timezone = data?.timezone ?? DEFAULT_TIMEZONE;
+  const dateTime = (value: string) => fullDateTime(value, timezone);
+  const apply = (next: PortalQuery) => {
+    setFilters(next);
     setDay(null);
     setDayPage(1);
     setIncidentPage(1);
     setEmergencyPage(1);
-    if (nextQuery === query) {
-      void rounds.refetch();
-      void incidents.refetch();
-      void emergencies.refetch();
-    }
   };
+  const from = filters.desde ?? data?.desde ?? '';
+  const to = filters.hasta ?? data?.hasta ?? '';
+  // La API no incluye el último día; en pantalla sí, como en el resto del panel.
+  const lastDay = to ? shiftDay(to, -1) : '';
+  const withRange = (range: DateRange): PortalQuery => ({
+    ...filters,
+    desde: range.desde,
+    hasta: shiftDay(range.hasta, 1),
+  });
   return (
     <div className="min-w-0 space-y-6 break-words">
       <PageHeader
         title="Reportes de mis predios"
-        description="Consultá el cumplimiento del servicio, los incidentes compartidos y las emergencias."
+        description={
+          from && lastDay
+            ? `Del ${dayText(from)} al ${dayText(lastDay)}, ambos incluidos${rounds.isFetching ? ' · Actualizando…' : ''}`
+            : 'Cumplimiento del servicio, incidentes compartidos y emergencias.'
+        }
       />
-      <form onSubmit={submit} className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="min-w-0 space-y-2">
-          <Label htmlFor="portal-site">Predio</Label>
-          <NativeSelect id="portal-site" name="predio" className="w-full min-w-0">
-            <NativeSelectOption value="">Todos mis predios</NativeSelectOption>
-            {sites.data?.map((site) => (
-              <NativeSelectOption key={site.id} value={site.id}>
-                {site.name}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        </div>
-        <div className="min-w-0 space-y-2">
-          <Label htmlFor="portal-from">Desde</Label>
-          <Input
-            key={`from-${data?.desde}`}
-            id="portal-from"
-            name="desde"
-            type="date"
-            defaultValue={data?.desde}
-            aria-describedby="portal-period"
+      <FilterBar
+        label="Filtros del reporte"
+        onClear={
+          Object.values(filters).some(Boolean)
+            ? () => {
+                apply({});
+              }
+            : undefined
+        }
+        counters={
+          <ExportPdfButton
+            endpoint="/portal/reporte/pdf"
+            filters={{ ...filters, ...(data ? { desde: data.desde, hasta: data.hasta } : {}) }}
+            disabled={!data || rounds.isFetching}
           />
-        </div>
-        <div className="min-w-0 space-y-2">
-          <Label htmlFor="portal-to">Hasta (sin incluir)</Label>
-          <Input
-            key={`to-${data?.hasta}`}
-            id="portal-to"
-            name="hasta"
-            type="date"
-            defaultValue={data?.hasta}
-            aria-describedby="portal-period"
-          />
-        </div>
-        <Button className="self-end" type="submit">
-          Consultar
-        </Button>
-        <p id="portal-period" className="text-sm text-muted-foreground sm:col-span-2 lg:col-span-4">
-          Último mes por defecto. Máximo 12 meses. Fechas y horas en la zona de la empresa
-          {data ? `: ${data.timezone}` : ''}.
-        </p>
-      </form>
-      <ExportPdfButton
-        endpoint="/portal/reporte/pdf"
-        filters={{ ...filters, ...(data ? { desde: data.desde, hasta: data.hasta } : {}) }}
-        disabled={!data || rounds.isFetching}
-      />
-      {error && <Alert role="alert">{error}</Alert>}
+        }
+      >
+        <FilterSelect
+          label="Predio"
+          value={filters.predio ?? ''}
+          options={(sites.data ?? []).map((site) => [site.id, site.name])}
+          onChange={(predio) => {
+            apply({ ...filters, predio: predio || undefined });
+          }}
+        />
+        <DateRangeFilter
+          required
+          desde={from}
+          hasta={lastDay}
+          max={todayIn(timezone)}
+          validate={(range) =>
+            portalQuerySchema.safeParse(withRange(range)).success ? undefined : 'Hasta 12 meses.'
+          }
+          onChange={(range) => {
+            apply(withRange(range));
+          }}
+        />
+      </FilterBar>
       {(sites.error ?? rounds.error) && (
         <Alert role="alert">
           No se pudo consultar el portal.{' '}
@@ -259,8 +244,8 @@ export function PortalPage() {
             </div>
           </section>
           {day && (
-            <section aria-label={`Rondas del ${day}`} className="space-y-3">
-              <h2 className="t-headline">Rondas del {day}</h2>
+            <section aria-label={`Rondas del ${dayText(day)}`} className="space-y-3">
+              <h2 className="t-headline">Rondas del {dayText(day)}</h2>
               {detail.isPending && <p role="status">Cargando rondas…</p>}
               {detail.error && (
                 <Alert role="alert">
@@ -276,24 +261,49 @@ export function PortalPage() {
                   description="Elegí otro día en la tabla de evolución."
                 />
               )}
-              <ul className="space-y-3">
-                {detail.data?.items.map((row, index) => (
-                  <li key={index} className="border-b pb-3">
-                    <p>{row.site.name}</p>
-                    <p className="tabular-nums">
-                      {dateTime(row.startsAt)} — {dateTime(row.endsAt)}
-                    </p>
-                    <p>● {PORTAL_STATUS_LABELS[row.status]}</p>
-                  </li>
-                ))}
-              </ul>
-              {detail.data && (
-                <Pages
-                  page={dayPage}
-                  total={detail.data.total}
-                  onChange={setDayPage}
-                  label="Páginas de rondas"
-                />
+              {detail.data && detail.data.items.length > 0 && (
+                <>
+                  <div className="overflow-x-auto border-[1.5px] border-input">
+                    <DataTable
+                      label={`Rondas del ${dayText(day)}`}
+                      sortable={false}
+                      rows={numbered(detail.data.items)}
+                      getRowId={(row) => row.id}
+                      columns={[
+                        {
+                          id: 'window',
+                          header: 'Ventana',
+                          width: 240,
+                          className: 'tabular-nums',
+                          cell: (row) => shortRange(row.startsAt, row.endsAt, timezone),
+                        },
+                        { id: 'site', header: 'Predio', cell: (row) => row.site.name },
+                        {
+                          id: 'status',
+                          header: 'Estado',
+                          width: 200,
+                          cell: (row) => (
+                            <StatusBadge tone={STATUS_TONE[row.status]}>
+                              {PORTAL_STATUS_LABELS[row.status]}
+                            </StatusBadge>
+                          ),
+                        },
+                      ]}
+                    />
+                  </div>
+                  <Pagination
+                    page={dayPage}
+                    pageSize={dayPageSize}
+                    total={detail.data.total}
+                    shown={detail.data.items.length}
+                    label="rondas"
+                    onPage={setDayPage}
+                    onPageSize={(size) => {
+                      setDayPageSize(size);
+                      setDayPage(1);
+                    }}
+                  />
+                </>
               )}
             </section>
           )}
@@ -330,12 +340,18 @@ export function PortalPage() {
                 </CardContent>
               </Card>
             ))}
-            {incidents.data && (
-              <Pages
+            {incidents.data && incidents.data.items.length > 0 && (
+              <Pagination
                 page={incidentPage}
+                pageSize={incidentPageSize}
                 total={incidents.data.total}
-                onChange={setIncidentPage}
-                label="Páginas de incidentes"
+                shown={incidents.data.items.length}
+                label="incidentes"
+                onPage={setIncidentPage}
+                onPageSize={(size) => {
+                  setIncidentPageSize(size);
+                  setIncidentPage(1);
+                }}
               />
             )}
           </section>
@@ -356,26 +372,46 @@ export function PortalPage() {
                 description="No hay emergencias resueltas en el período elegido."
               />
             )}
-            <ul className="space-y-3">
-              {emergencies.data?.items.map((emergency, index) => (
-                <li key={index} className="border-b pb-3">
-                  <p>
-                    {emergency.site.name} · {dateTime(emergency.triggeredAt)}
-                  </p>
-                  <p>
-                    Tiempo de respuesta de la empresa:{' '}
-                    {(emergency.responseTimeMs / 1000).toLocaleString('es-AR')} segundos
-                  </p>
-                </li>
-              ))}
-            </ul>
-            {emergencies.data && (
-              <Pages
-                page={emergencyPage}
-                total={emergencies.data.total}
-                onChange={setEmergencyPage}
-                label="Páginas de emergencias"
-              />
+            {emergencies.data && emergencies.data.items.length > 0 && (
+              <>
+                <div className="overflow-x-auto border-[1.5px] border-input">
+                  <DataTable
+                    label="Emergencias"
+                    sortable={false}
+                    rows={numbered(emergencies.data.items)}
+                    getRowId={(row) => row.id}
+                    columns={[
+                      {
+                        id: 'when',
+                        header: 'Fecha',
+                        width: 184,
+                        className: 'tabular-nums',
+                        cell: (row) => dateTime(row.triggeredAt),
+                      },
+                      { id: 'site', header: 'Predio', cell: (row) => row.site.name },
+                      {
+                        id: 'response',
+                        header: 'Respuesta de la empresa',
+                        width: 260,
+                        className: 'tabular-nums',
+                        cell: (row) => durationText(row.responseTimeMs),
+                      },
+                    ]}
+                  />
+                </div>
+                <Pagination
+                  page={emergencyPage}
+                  pageSize={emergencyPageSize}
+                  total={emergencies.data.total}
+                  shown={emergencies.data.items.length}
+                  label="emergencias"
+                  onPage={setEmergencyPage}
+                  onPageSize={(size) => {
+                    setEmergencyPageSize(size);
+                    setEmergencyPage(1);
+                  }}
+                />
+              </>
             )}
           </section>
         </>

@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SitesMap } from '@/features/mapa/sites-map';
 import { apiGet, apiPost } from '@/lib/api-client';
+import { fullDateTime } from '@/lib/format-date';
 import { panicOutcomes, panicStatuses } from './queries';
 import { ResolvePanicDialog } from './resolve-dialog';
 import { SmsBadges } from './sms-badges';
@@ -55,8 +56,7 @@ export function PanicDetailPage() {
       minute: '2-digit',
       hourCycle: 'h23',
     }).format(new Date(date));
-  const timestamp = (date: string) =>
-    new Date(date).toLocaleString('es-AR', { timeZone: alert.timezone });
+  const timestamp = (date: string) => fullDateTime(date, alert.timezone);
   const delayed = Date.parse(alert.receivedAt) - Date.parse(alert.triggeredAt) > 60000;
   const smsStatus = {
     accepted: 'Aceptado por el proveedor',

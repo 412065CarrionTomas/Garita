@@ -9,11 +9,14 @@ import {
   type ShiftListState,
 } from '@garita/shared';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { z } from 'zod';
 import type { DataSort } from '@/components/data-table';
+import { DateRangeFilter } from '@/components/date-range-filter';
+import { FilterBar, FilterSelect, SearchField } from '@/components/filter-bar';
+import { FloatingNotice } from '@/components/floating-notice';
 import { EmptyState } from '@/components/empty-state';
 import { PageHeader } from '@/components/page-header';
 import { Pagination } from '@/components/pagination';
@@ -27,12 +30,12 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ApiError, apiGet, apiPost } from '@/lib/api-client';
 import { errorMessage } from '@/lib/error-message';
 import { parsePageSize } from '@/lib/page-items';
+import { useFloatingNotice } from '@/lib/use-floating-notice';
+import { useSearchDraft } from '@/lib/use-search-draft';
 import { loadAvailableGuards } from '../personal/available-guards';
 import { ReassignDialog } from '../supervision/reassign-dialog';
 import { ShiftEditor, type ShiftEditorTarget } from './shift-form-dialog';
@@ -114,7 +117,7 @@ export function ShiftsPage() {
   const [editor, setEditor] = useState<ShiftEditorTarget | null>(null);
   const [cover, setCover] = useState<CoverTarget | null>(null);
   const [cancelling, setCancelling] = useState<{ id: string; siteName: string } | null>(null);
-  const [message, setMessage] = useState('');
+  const { notice, notify, close } = useFloatingNotice();
 
   const sites = useQuery({
     queryKey: ['predios', 'activos'],
@@ -174,38 +177,23 @@ export function ShiftsPage() {
   const sortId = Object.entries(LIST_SORT_IDS).find(([, field]) => field === sortField)?.[0];
   const sort: DataSort = sortId ? { id: sortId, dir: sortDir === 'asc' ? 'asc' : 'desc' } : null;
 
-  const [searchInput, setSearchInput] = useState(value('q'));
-  const [shownQ, setShownQ] = useState(value('q'));
-  if (shownQ !== value('q')) {
-    setShownQ(value('q'));
-    if (value('q') !== searchInput.trim()) setSearchInput(value('q'));
-  }
-  useEffect(() => {
-    const term = searchInput.trim();
-    if (term === (params.get('q') ?? '')) return;
-    const timer = setTimeout(() => {
-      update({ q: term });
-    }, 300);
-    return () => {
-      clearTimeout(timer);
-    };
-    // `update` cambia en cada render; la búsqueda solo depende del texto.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchInput]);
+  const [searchInput, setSearchInput] = useSearchDraft(value('q'), (q) => {
+    update({ q });
+  });
 
   const cancel = useMutation({
     mutationFn: (id: string) =>
       apiPost(`/turnos/${encodeURIComponent(id)}/cancelar`, {}, emptySchema, cancelResponseSchema),
     onSuccess: async () => {
       setCancelling(null);
-      setMessage('Turno cancelado.');
+      notify('Turno cancelado.');
       await client.invalidateQueries({ queryKey: ['turnos'] });
     },
   });
 
   const saved = (text: string) => {
     setEditor(null);
-    setMessage(text);
+    notify(text);
     void client.invalidateQueries({ queryKey: ['turnos'] });
   };
   /** Un hueco que todavía no empezó se asigna editando el turno; uno en hora, reasignándolo. */
@@ -261,7 +249,6 @@ export function ShiftsPage() {
     hasta: date('hasta'),
   };
   const hasFilters = viewKeys.some((key) => effective[key]);
-  const selectClass = 'w-full sm:w-auto sm:max-w-56';
 
   return (
     <section className="space-y-4" aria-labelledby="shifts-title">
@@ -292,71 +279,53 @@ export function ShiftsPage() {
           </>
         }
       />
-      <div className="flex flex-wrap items-center gap-2" role="search" aria-label="Filtrar turnos">
+      <FilterBar
+        label="Filtrar turnos"
+        onClear={
+          hasFilters
+            ? () => {
+                setSearchInput('');
+                update(Object.fromEntries(FILTER_KEYS.map((key) => [key, null])));
+              }
+            : undefined
+        }
+      >
         {view === 'lista' && (
-          <div className="relative w-full sm:w-60">
-            <Search
-              aria-hidden="true"
-              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-            />
-            <Input
-              type="search"
-              aria-label="Buscar turnos"
-              placeholder="Buscar predio o vigilador"
-              className="pl-9"
-              value={searchInput}
-              onChange={(event) => {
-                setSearchInput(event.target.value);
-              }}
-            />
-          </div>
+          <SearchField
+            label="Buscar turnos"
+            placeholder="Buscar predio o vigilador"
+            value={searchInput}
+            onChange={setSearchInput}
+          />
         )}
-        <NativeSelect
-          aria-label="Predio"
-          className={selectClass}
+        <FilterSelect
+          label="Predio"
           value={value('predio')}
-          onChange={(event) => {
-            update({ predio: event.target.value });
+          options={(sites.data ?? []).map((site) => [site.id, site.name])}
+          onChange={(predio) => {
+            update({ predio });
           }}
-        >
-          <NativeSelectOption value="">Predio: todos</NativeSelectOption>
-          {sites.data?.map((site) => (
-            <NativeSelectOption key={site.id} value={site.id}>
-              {site.name}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
-        <NativeSelect
-          aria-label="Vigilador"
-          className={selectClass}
+        />
+        <FilterSelect
+          label="Vigilador"
           value={value('vigilador')}
-          onChange={(event) => {
-            update({ vigilador: event.target.value });
+          options={(guards.data?.items ?? []).map((guard) => [
+            guard.id,
+            `${guard.firstName} ${guard.lastName}`,
+          ])}
+          onChange={(vigilador) => {
+            update({ vigilador });
           }}
-        >
-          <NativeSelectOption value="">Vigilador: todos</NativeSelectOption>
-          {guards.data?.items.map((guard) => (
-            <NativeSelectOption key={guard.id} value={guard.id}>
-              {guard.firstName} {guard.lastName}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
-        <NativeSelect
-          aria-label="Estado"
-          className={selectClass}
+        />
+        <FilterSelect
+          label="Estado"
           value={estado}
-          onChange={(event) => {
+          options={Object.entries(STATE_LABELS)}
+          onChange={(next) => {
             // Estado y foco se pisan: elegir uno quita el otro.
-            update({ estado: event.target.value, foco: null });
+            update({ estado: next, foco: null });
           }}
-        >
-          <NativeSelectOption value="">Estado: todos</NativeSelectOption>
-          {Object.entries(STATE_LABELS).map(([key, label]) => (
-            <NativeSelectOption key={key} value={key}>
-              {label}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
+        />
         {view === 'planilla' ? (
           <div className="flex items-center gap-1" role="group" aria-label="Semana">
             <Button
@@ -397,42 +366,15 @@ export function ShiftsPage() {
             )}
           </div>
         ) : (
-          <div className="flex items-center gap-1.5">
-            <Input
-              type="date"
-              aria-label="Desde"
-              className="w-auto"
-              value={value('desde')}
-              onChange={(event) => {
-                update({ desde: event.target.value });
-              }}
-            />
-            <span aria-hidden="true" className="text-muted-foreground">
-              –
-            </span>
-            <Input
-              type="date"
-              aria-label="Hasta"
-              className="w-auto"
-              value={value('hasta')}
-              onChange={(event) => {
-                update({ hasta: event.target.value });
-              }}
-            />
-          </div>
-        )}
-        {hasFilters && (
-          <Button
-            variant="ghost"
-            onClick={() => {
-              setSearchInput('');
-              update(Object.fromEntries(FILTER_KEYS.map((key) => [key, null])));
+          <DateRangeFilter
+            desde={invertedDates ? '' : date('desde')}
+            hasta={invertedDates ? '' : date('hasta')}
+            onChange={(range) => {
+              update({ ...range });
             }}
-          >
-            Limpiar filtros
-          </Button>
+          />
         )}
-      </div>
+      </FilterBar>
       {view === 'planilla' && summary && (
         <CoverageStrip
           summary={summary}
@@ -442,10 +384,8 @@ export function ShiftsPage() {
           }}
         />
       )}
-      {message && (
-        <p role="status" className="text-sm font-semibold">
-          {message}
-        </p>
+      {notice && (
+        <FloatingNotice key={notice.id} text={notice.text} tone={notice.tone} onClose={close} />
       )}
       {view === 'planilla' ? (
         board.isPending ? (

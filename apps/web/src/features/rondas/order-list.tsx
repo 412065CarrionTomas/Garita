@@ -85,7 +85,7 @@ export function OrderList({
                 }}
               >
                 <span className="block truncate font-medium">{label}</span>
-                <span className="block text-xs text-muted-foreground tabular-nums">
+                <span className="block text-sm text-muted-foreground tabular-nums">
                   {leg
                     ? `→ ${formatMeters(meters[index] ?? 0)}${leg.sections.length > 1 ? ` · ${String(leg.sections.length)} partes` : ''}`
                     : 'Fin del recorrido'}

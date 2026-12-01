@@ -8,7 +8,7 @@ import {
   emptyRequestSchema,
   formatCuit,
 } from '@garita/shared';
-import { EllipsisVertical, Search } from 'lucide-react';
+import { EllipsisVertical } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { DEFAULT_PAGE_SIZE, lastPage, type PageSize } from '@/lib/page-items';
@@ -37,6 +37,11 @@ import {
 } from '@/components/ui/alert-dialog';
 
 import { DataTable, type DataSort } from '@/components/data-table';
+import { FilterBar, FilterCounter, FilterSelect, SearchField } from '@/components/filter-bar';
+import { FloatingNotice } from '@/components/floating-notice';
+import { shortRange } from '@/lib/format-date';
+import { formatPhone } from '@/lib/format-phone';
+import { useFloatingNotice } from '@/lib/use-floating-notice';
 import { PageHeader } from '@/components/page-header';
 import { Pagination } from '@/components/pagination';
 import {
@@ -46,7 +51,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { useDebouncedSearch } from '@/lib/use-debounced-search';
 import { cn } from '@/lib/utils';
 import { EmptyState } from '@/components/empty-state';
@@ -57,14 +61,6 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Alert } from '@/components/ui/alert';
 import { Skeleton } from '@/components/ui/skeleton';
-import {
-  Table,
-  TableHeader,
-  TableHead,
-  TableBody,
-  TableRow,
-  TableCell,
-} from '@/components/ui/table';
 
 const response = z.looseObject({
   id: z.string(),
@@ -187,14 +183,14 @@ export function ClientsPage() {
     onSuccess: (client) => {
       void queryClient.invalidateQueries({ queryKey: ['clientes'] });
       setForm(EMPTY_FORM);
-      setNotice(invitationNotice(client.invitationStatus));
+      notify(invitationNotice(client.invitationStatus));
       setCreating(false);
     },
   });
   const [error, setError] = useState('');
   const [editError, setEditError] = useState('');
   const [actionError, setActionError] = useState('');
-  const [notice, setNotice] = useState('');
+  const { notice, notify, close } = useFloatingNotice();
   const [reactivating, setReactivating] = useState<{ id: string; name: string } | null>(null);
   const reactivate = useMutation({
     mutationFn: (id: string) =>
@@ -206,7 +202,7 @@ export function ClientsPage() {
       ),
     onSuccess: ({ access }) => {
       setReactivating(null);
-      setNotice(ACCESS_NOTICE[access]);
+      notify(ACCESS_NOTICE[access]);
       return queryClient.invalidateQueries({ queryKey: ['clientes'] });
     },
   });
@@ -231,7 +227,7 @@ export function ClientsPage() {
       ),
   });
   return (
-    <section aria-labelledby="clients-title" className="space-y-6">
+    <section aria-labelledby="clients-title" className="space-y-4">
       <Dialog open={creating} onOpenChange={setCreating}>
         <PageHeader
           id="clients-title"
@@ -284,65 +280,57 @@ export function ClientsPage() {
           {create.error && <Alert variant="destructive">{errorMessage(create.error)}</Alert>}
         </DialogContent>
       </Dialog>
-      {notice && <p role="status">{notice}</p>}
+      {notice && (
+        <FloatingNotice key={notice.id} text={notice.text} tone={notice.tone} onClose={close} />
+      )}
       {actionError && <Alert variant="destructive">{actionError}</Alert>}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative w-full sm:w-80">
-          <Search
-            aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-          />
-          <Input
-            type="search"
-            aria-label="Buscar clientes"
-            placeholder="Buscar por nombre, contacto, correo o CUIT"
-            className="pl-9"
-            value={searchInput}
-            onChange={(event) => {
-              setSearchInput(event.target.value);
-            }}
-          />
-        </div>
-        <NativeSelect
-          aria-label="Filtrar por estado"
-          value={status}
-          onChange={(event) => {
-            changeStatus(event.target.value);
-          }}
-        >
-          <NativeSelectOption value="">Todos los estados</NativeSelectOption>
-          <NativeSelectOption value="active">Activo</NativeSelectOption>
-          <NativeSelectOption value="inactive">Inactivo</NativeSelectOption>
-        </NativeSelect>
-        {clients.data && (
-          <div role="group" aria-label="Resumen de clientes" className="flex flex-wrap gap-2">
-            {SUMMARY.map(({ value, label }) => {
-              const pressed = status === value;
-              return (
-                <button
+      <FilterBar
+        label="Filtrar clientes"
+        onClear={
+          status || search
+            ? () => {
+                setSearchInput('');
+                changeStatus('');
+              }
+            : undefined
+        }
+        counters={
+          clients.data && (
+            <div role="group" aria-label="Resumen de clientes" className="flex flex-wrap gap-2">
+              {SUMMARY.map(({ value, label }) => (
+                <FilterCounter
                   key={value}
-                  type="button"
-                  aria-pressed={pressed}
-                  onClick={() => {
-                    changeStatus(pressed ? '' : value);
+                  count={clients.data.resumen[value]}
+                  label={label}
+                  pressed={status === value}
+                  onToggle={() => {
+                    changeStatus(status === value ? '' : value);
                   }}
-                  className={cn(
-                    'flex min-h-9 items-baseline gap-2 rounded-md border-[1.5px] px-3 py-1.5 text-sm transition-colors',
-                    pressed
-                      ? 'border-primary bg-primary text-primary-foreground'
-                      : 'border-input bg-card hover:bg-muted',
-                  )}
-                >
-                  <span className="text-base font-semibold tabular-nums">
-                    {clients.data.resumen[value]}
-                  </span>
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
+                />
+              ))}
+            </div>
+          )
+        }
+      >
+        <SearchField
+          label="Buscar clientes"
+          placeholder="Nombre, contacto, correo o CUIT"
+          value={searchInput}
+          onChange={setSearchInput}
+          className="sm:w-80"
+        />
+        <FilterSelect
+          label="Filtrar por estado"
+          all="Estado: todos"
+          value={status}
+          options={[
+            ['active', 'Activo'],
+            ['inactive', 'Inactivo'],
+          ]}
+          onChange={changeStatus}
+          className="sm:w-44"
+        />
+      </FilterBar>
       {clients.isPending ? (
         <div role="status" className="space-y-3">
           <span className="sr-only">Cargando clientes…</span>
@@ -409,7 +397,7 @@ export function ClientsPage() {
                         href={`tel:${client.phone.replace(/[^+\d]/g, '')}`}
                         className="tabular-nums hover:underline"
                       >
-                        {client.phone}
+                        {formatPhone(client.phone)}
                       </a>
                     ),
                   },
@@ -572,7 +560,7 @@ export function ClientsPage() {
                   .then((client) => {
                     setEditing(null);
                     setEditError('');
-                    setNotice(invitationNotice(client.invitationStatus));
+                    notify(invitationNotice(client.invitationStatus));
                     return queryClient.invalidateQueries({ queryKey: ['clientes'] });
                   })
                   .catch((caught: unknown) => {
@@ -638,10 +626,7 @@ export function ClientsPage() {
               {impact.data.shifts.length > 0 && (
                 <ul aria-label="Turnos que se cancelarán">
                   {impact.data.shifts.map((shift) => (
-                    <li key={shift.id}>
-                      {new Date(shift.startsAt).toLocaleString('es-AR')}–
-                      {new Date(shift.endsAt).toLocaleString('es-AR')}
-                    </li>
+                    <li key={shift.id}>{shortRange(shift.startsAt, shift.endsAt)}</li>
                   ))}
                 </ul>
               )}
@@ -757,7 +742,7 @@ export function ClientDetailPage() {
             </div>
             <div>
               <dt className="text-muted-foreground">Teléfono</dt>
-              <dd className="tabular-nums">{client.data.phone}</dd>
+              <dd className="tabular-nums">{formatPhone(client.data.phone)}</dd>
             </div>
             <div>
               <dt className="text-muted-foreground">Correo</dt>
@@ -781,27 +766,29 @@ export function ClientDetailPage() {
               description="Los predios activos del cliente aparecerán acá."
             />
           ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Predio</TableHead>
-                    <TableHead>Dirección</TableHead>
-                    <TableHead>Coordenadas</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {activeSites.map((site) => (
-                    <TableRow key={site.id}>
-                      <TableCell>{site.name}</TableCell>
-                      <TableCell>{site.address}</TableCell>
-                      <TableCell className="tabular-nums">
-                        {site.latitude}, {site.longitude}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+            <div className="overflow-x-auto border-[1.5px] border-input">
+              <DataTable
+                label="Predios activos"
+                paginated="predios"
+                rows={activeSites}
+                getRowId={(site) => site.id}
+                columns={[
+                  {
+                    id: 'name',
+                    header: 'Predio',
+                    className: 'font-semibold',
+                    value: (site) => site.name,
+                  },
+                  { id: 'address', header: 'Dirección', value: (site) => site.address },
+                  {
+                    id: 'position',
+                    header: 'Coordenadas',
+                    width: 240,
+                    className: 'tabular-nums',
+                    cell: (site) => `${String(site.latitude)}, ${String(site.longitude)}`,
+                  },
+                ]}
+              />
             </div>
           )}
         </CardContent>

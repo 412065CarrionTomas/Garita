@@ -10,13 +10,13 @@ import {
   responseTimesReportSchema,
 } from '@garita/shared';
 import { DataTable } from '@/components/data-table';
+import { DateRangeFilter } from '@/components/date-range-filter';
+import { FilterBar, FilterSelect } from '@/components/filter-bar';
 import { Kpi } from '@/components/kpi';
 import { PageHeader } from '@/components/page-header';
 import { SegmentedFilter } from '@/components/segmented-filter';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/features/auth/auth-context';
 import { SeverityBadge, ageText } from '@/features/incidentes/incident-ui';
@@ -87,8 +87,6 @@ export function IncidentReportsPage() {
   const [params, setParams] = useSearchParams();
   const [segment, setSegment] = useState<Segment | null>(null);
   const [customOpen, setCustomOpen] = useState(false);
-  // Borrador de fechas (hasta inclusiva) mientras lo escrito no forma un período válido.
-  const [draft, setDraft] = useState<{ desde: string; hasta: string } | null>(null);
   const filters = Object.fromEntries(
     (['desde', 'hasta', 'predio', 'cliente'] as const).flatMap((key) => {
       const value = params.get(key);
@@ -132,21 +130,9 @@ export function IncidentReportsPage() {
   );
   const period: Period = customOpen || !preset ? 'custom' : preset.value;
   // En pantalla la fecha final es inclusiva (como en Cumplimiento); la API recibe el día siguiente.
-  const dates = draft ?? {
+  const dates = {
     desde: shownFrom ?? '',
     hasta: shownTo ? addDays(shownTo, -1) : '',
-  };
-  const draftInvalid = draft !== null;
-  const editDates = (next: { desde: string; hasta: string }) => {
-    // A la URL solo llega un período válido (orden y tope de 12 meses incluidos).
-    const candidate =
-      next.desde && next.hasta
-        ? { ...filters, desde: next.desde, hasta: addDays(next.hasta, 1) }
-        : null;
-    if (candidate && incidentReportQuerySchema.safeParse(candidate).success) {
-      setDraft(null);
-      update({ desde: candidate.desde, hasta: candidate.hasta });
-    } else setDraft(next);
   };
 
   const update = (changes: Record<string, string | null>) => {
@@ -164,8 +150,6 @@ export function IncidentReportsPage() {
   };
   const choosePeriod = (value: Period) => {
     const chosen = PERIODS.find((item) => item.value === value);
-    // Cambiar de período descarta un borrador inválido y su aviso.
-    setDraft(null);
     if (!chosen || value === 'custom') {
       setCustomOpen(true);
       update({ desde: shownFrom ?? null, hasta: shownTo ?? null });
@@ -194,74 +178,62 @@ export function IncidentReportsPage() {
           <ExportPdfButton
             endpoint="/reportes/incidentes/pdf"
             filters={{ ...filters, ...(data ? { desde: data.desde, hasta: data.hasta } : {}) }}
-            disabled={!data || fetching || !valid.success || draftInvalid}
+            disabled={!data || fetching || !valid.success}
           />
         }
       />
-      <div
-        role="search"
-        aria-label="Filtros del reporte"
-        className="flex flex-wrap items-center gap-2"
+      <FilterBar
+        label="Filtros del reporte"
+        counters={
+          data && (
+            <p className="text-sm text-muted-foreground tabular-nums">
+              {dayText(data.desde)} al {dayText(addDays(data.hasta, -1))}
+            </p>
+          )
+        }
       >
         <SegmentedFilter<Period>
           ariaLabel="Período"
           options={PERIODS.map(({ value, label }) => ({ value, label }))}
           value={period}
           onChange={choosePeriod}
-          className="[&>button]:h-10"
+          className="shrink-0 [&>button]:h-10"
         />
         {period === 'custom' && (
-          <div className="flex items-center gap-1.5">
-            <Input
-              type="date"
-              aria-label="Desde"
-              className="w-auto"
-              value={dates.desde}
-              onChange={(event) => {
-                editDates({ ...dates, desde: event.target.value });
-              }}
-            />
-            <span aria-hidden="true" className="text-muted-foreground">
-              –
-            </span>
-            <Input
-              type="date"
-              aria-label="Hasta"
-              className="w-auto"
-              value={dates.hasta}
-              onChange={(event) => {
-                editDates({ ...dates, hasta: event.target.value });
-              }}
-            />
-          </div>
+          <DateRangeFilter
+            required
+            desde={dates.desde}
+            hasta={dates.hasta}
+            max={today}
+            validate={(range) =>
+              incidentReportQuerySchema.safeParse({
+                ...filters,
+                desde: range.desde,
+                hasta: addDays(range.hasta, 1),
+              }).success
+                ? undefined
+                : 'Hasta 12 meses.'
+            }
+            onChange={(range) => {
+              update({ desde: range.desde, hasta: addDays(range.hasta, 1) });
+            }}
+          />
         )}
         {(['predio', 'cliente'] as const).map((key) => (
-          <NativeSelect
+          <FilterSelect
             key={key}
-            aria-label={key === 'predio' ? 'Predio' : 'Cliente'}
-            className="w-full sm:w-auto sm:max-w-60"
+            label={key === 'predio' ? 'Predio' : 'Cliente'}
             value={params.get(key) ?? ''}
-            onChange={(event) => {
-              update({ [key]: event.target.value });
+            options={((key === 'predio' ? data?.filters.sites : data?.filters.clients) ?? []).map(
+              (item) => [item.id, item.name],
+            )}
+            onChange={(next) => {
+              update({ [key]: next });
             }}
-          >
-            <NativeSelectOption value="">
-              {key === 'predio' ? 'Todos los predios' : 'Todos los clientes'}
-            </NativeSelectOption>
-            {(key === 'predio' ? data?.filters.sites : data?.filters.clients)?.map((item) => (
-              <NativeSelectOption key={item.id} value={item.id}>
-                {item.name}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
+          />
         ))}
-        {data && (
-          <p className="text-sm text-muted-foreground tabular-nums sm:ml-auto">
-            {dayText(data.desde)} al {dayText(addDays(data.hasta, -1))}
-          </p>
-        )}
-      </div>
-      {(!valid.success || draftInvalid) && (
+      </FilterBar>
+      {!valid.success && (
         <Alert role="alert">
           El período no es válido: el inicio va antes del fin y abarca hasta 12 meses.
         </Alert>

@@ -23,7 +23,7 @@ it('filtra por estado, contadores y búsqueda, y salta de página por número', 
   );
   await screen.findByText('No hay SMS para estos filtros');
   const user = userEvent.setup();
-  await user.selectOptions(screen.getByRole('combobox', { name: 'Estado' }), 'unknown');
+  await user.click(screen.getByRole('button', { name: /Desconocidos/ }));
   await waitFor(() => {
     expect(apiGet).toHaveBeenLastCalledWith(
       '/sms-recibidos?pagina=1&porPagina=10&estado=unknown',
@@ -74,7 +74,9 @@ it('muestra remitente, horas y enlace de la alerta asociada', async () => {
     </MemoryRouter>,
   );
   expect(await screen.findByText('Ayuda portón')).toBeVisible();
-  expect(screen.getByText('Bruno Paz · Predio Norte')).toBeVisible();
+  expect(screen.getByText('Bruno Paz')).toBeVisible();
+  expect(screen.getByText('Predio Norte')).toBeVisible();
+  expect(screen.getByText('+54 9 351 1234567')).toBeVisible();
   // Llegó 1 segundo después: la hora de la pasarela no suma nada.
   expect(screen.queryByText(/Pasarela:/)).not.toBeInTheDocument();
   expect(screen.getByText('No verificado', { selector: '[data-slot="badge"]' })).toBeVisible();

@@ -170,9 +170,9 @@ it('los filtros van en una sola barra y se aplican al cambiar', async () => {
   });
   await user.click(screen.getByRole('button', { name: 'Fechas' }));
   fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2027-01-01' } });
-  expect(await screen.findByRole('alert')).toHaveTextContent('El período no es válido');
-  expect(screen.getByRole('button', { name: 'Exportar a PDF' })).toBeDisabled();
-  // Elegir un período descarta el borrador inválido y su aviso.
+  // El aviso va junto a las fechas y el reporte sigue siendo el del último período válido.
+  expect(await screen.findByRole('alert')).toHaveTextContent('va antes');
+  expect(screen.getByRole('button', { name: 'Exportar a PDF' })).toBeEnabled();
   await user.click(screen.getByRole('button', { name: '7 días' }));
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });

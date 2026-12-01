@@ -44,10 +44,11 @@ typography:
     lineHeight: 1.1
     letterSpacing: '0.04em'
   title:
-    fontFamily: 'Public Sans, system-ui, sans-serif'
-    fontSize: '15px'
+    fontFamily: 'Barlow Condensed, Arial Narrow, sans-serif'
+    fontSize: '20px'
     fontWeight: 600
-    lineHeight: 1.25
+    lineHeight: 1.2
+    letterSpacing: '0.04em'
   body:
     fontFamily: 'Public Sans, system-ui, sans-serif'
     fontSize: '14px'
@@ -55,10 +56,10 @@ typography:
     lineHeight: 1.45
   label:
     fontFamily: 'Barlow Condensed, Arial Narrow, sans-serif'
-    fontSize: '12px'
+    fontSize: '13px'
     fontWeight: 600
     lineHeight: 1.3
-    letterSpacing: '0.1em'
+    letterSpacing: '0.08em'
   stamp:
     fontFamily: 'Barlow Condensed, Arial Narrow, sans-serif'
     fontSize: '13px'
@@ -214,7 +215,7 @@ Cada color de estado tiene un fondo tenue (`*Soft`) derivado de mezclarlo con la
 - **Headline** (600, 24 a 28 px, 1.1, +0.04em, mayúsculas): título de panel, de foja y de diálogo; en la app, 26 px y peso 700 para el título de pantalla.
 - **Title** (600, 15 px, 1.25): nombre del predio o punto en una fila; en la app, 17 px.
 - **Body** (400, 14 px, 1.45): texto corrido y celdas. Largo de línea 65 a 75 caracteres. En la app, 16 px como mínimo.
-- **Label** (600, 12 px, +0.1em, mayúsculas): encabezados de tabla, rótulos de campo y de metadato.
+- **Label** (600, 13 px, +0.08em, mayúsculas): encabezados de tabla, rótulos de campo y de metadato.
 - **Stamp** (600, 13 px, +0.07em, mayúsculas, tabulares): sellos de hora y de estado.
 - **Numeral** (600, 17 a 20 px, tabulares): número de punto, contadores y horas en filas.
 
@@ -261,6 +262,8 @@ Barra de 52 px en tinta con el logotipo (ícono y GARITA en condensada con track
 - **Hover / Foco:** hover aclara el fondo hacia la hoja teñida; foco visible de 3 px en tinta con 2 px de separación. En carga, el botón muestra un indicador y su etiqueta de acción en gerundio ("Creando…").
 
 ### Chips y filtros
+
+Todos los filtros de una pantalla van en **una sola barra** (`FilterBar`): una línea desde 1280 px, con el rótulo dentro de cada desplegable ("Predio: todos"), lo secundario en "Más filtros" y los contadores a la derecha. Las fechas usan `DateRangeFilter`, que no consulta lo que está a medio escribir. En un desplegable, tipear solo resalta: se elige con clic o Enter. Los listados abren en 10 por página (`DEFAULT_PAGE_SIZE`) y los resultados de una acción se avisan con `FloatingNotice`, que se cierra solo.
 
 Control segmentado: bordes de 1,5 px en filete fuerte, esquinas redondeadas solo en los extremos; el seleccionado se invierte (fondo tinta, texto papel). Siempre con `aria-pressed`.
 

@@ -46,7 +46,7 @@ beforeEach(() => {
       return Promise.resolve({
         total: 1,
         page: 1,
-        pageSize: 25,
+        pageSize: 10,
         items: [
           {
             site: { id: 'p1', name: 'Depósito Ruta 9' },
@@ -60,7 +60,7 @@ beforeEach(() => {
       return Promise.resolve({
         total: 1,
         page: 1,
-        pageSize: 25,
+        pageSize: 10,
         items: [
           {
             id: 'i1',
@@ -76,7 +76,7 @@ beforeEach(() => {
       return Promise.resolve({
         total: 1,
         page: 1,
-        pageSize: 25,
+        pageSize: 10,
         items: [
           {
             site: { id: 'p1', name: 'Depósito Ruta 9' },
@@ -100,9 +100,7 @@ it('muestra porcentaje, verificación, tablas equivalentes, listas y fotos solo 
     screen.getByRole('table', { name: 'Evolución diaria del cumplimiento' }),
   ).toBeInTheDocument();
   expect(await screen.findByText('Portón reparado')).toBeInTheDocument();
-  expect(
-    await screen.findByText('Tiempo de respuesta de la empresa: 45 segundos'),
-  ).toBeInTheDocument();
+  expect(await screen.findByText('45 s')).toBeInTheDocument();
   expect(jest.mocked(apiGet).mock.calls.some(([path]) => path.includes('/fotos'))).toBe(false);
   await user.click(screen.getByRole('button', { name: 'Ver fotos (1)' }));
   await user.click(await screen.findByRole('button', { name: 'Ampliar foto 1' }));
@@ -117,41 +115,37 @@ it('permite seleccionar predio y fechas y abrir un día por teclado; completa no
   renderWithQueryClient(<PortalPage />);
   await screen.findByRole('option', { name: 'Depósito Ruta 9' });
   await user.tab();
-  expect(screen.getByLabelText('Predio')).toHaveFocus();
-  await user.selectOptions(screen.getByLabelText('Predio'), 'p1');
-  fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2026-10-01' } });
-  fireEvent.change(screen.getByLabelText('Hasta (sin incluir)'), {
-    target: { value: '2026-11-01' },
-  });
-  await user.click(screen.getByRole('button', { name: 'Consultar' }));
+  const site = screen.getByRole('combobox', { name: 'Predio' });
+  expect(site).toHaveFocus();
+  await user.selectOptions(site, 'p1');
+  // Se consulta al elegir, sin botón; el último día está incluido en pantalla.
+  expect(screen.getByLabelText('Hasta')).toHaveValue('2026-10-31');
   await waitFor(() => {
     expect(apiGet).toHaveBeenCalledWith(expect.stringContaining('predio=p1'), expect.anything());
   });
   const day = screen.getByRole('button', { name: 'Ver ventanas: 2026-10-01' });
   day.focus();
   await user.keyboard('{Enter}');
-  const region = await screen.findByRole('region', { name: 'Rondas del 2026-10-01' });
-  expect(await within(region).findByText('● Completa')).toBeInTheDocument();
+  const region = await screen.findByRole('region', { name: 'Rondas del 01/10/2026' });
+  expect(await within(region).findByText('Completa')).toBeInTheDocument();
   expect(region).not.toHaveTextContent(/demora|grave|vigilador/i);
 });
 it('muestra vacíos y valida el período antes de consultar', async () => {
   jest.mocked(apiGet).mockImplementation((path) => {
     if (path.includes('/predios')) return Promise.resolve([]);
     if (path.includes('/incidentes') || path.includes('/emergencias'))
-      return Promise.resolve({ total: 0, page: 1, pageSize: 25, items: [] });
+      return Promise.resolve({ total: 0, page: 1, pageSize: 10, items: [] });
     return Promise.resolve({
       ...report,
       totals: { ...totals, evaluated: 0, completa: 0, percentage: null },
     });
   });
-  const user = userEvent.setup();
   renderWithQueryClient(<PortalPage />);
   expect(await screen.findByText('Sin rondas evaluadas')).toBeInTheDocument();
   expect(await screen.findByText('Sin incidentes compartidos')).toBeInTheDocument();
   expect(await screen.findByText('Sin emergencias')).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2025-10-01' } });
-  await user.click(screen.getByRole('button', { name: 'Consultar' }));
-  expect(screen.getByRole('alert')).toHaveTextContent('hasta 12 meses');
+  expect(screen.getByRole('alert')).toHaveTextContent('Hasta 12 meses');
 });
 it('informa fallas de consulta y permite reintentar', async () => {
   jest.mocked(apiGet).mockRejectedValue(new Error('offline'));
