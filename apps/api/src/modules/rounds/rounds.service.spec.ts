@@ -98,7 +98,9 @@ describe('round speed', () => {
     latitude: new Prisma.Decimal('-31.4'),
     longitude: new Prisma.Decimal('-64.1'),
   });
+  const shiftRounds = jest.fn().mockResolvedValue([]);
   const tenantPrisma = {
+    shiftRound: { findMany: shiftRounds },
     checkpoint: { findMany: jest.fn().mockResolvedValue([point('p1'), point('p2')]) },
     site: {
       findFirstOrThrow: jest.fn().mockResolvedValue({
@@ -153,6 +155,37 @@ describe('round speed', () => {
       service.update('r1', { ...input, speedProfile: 'custom', maxSpeedKmh: null }, user),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(build).not.toHaveBeenCalled();
+  });
+
+  it('warns before leaving scheduled shifts without windows, and saves once accepted', async () => {
+    const scheduled = (startsAt: string, endsAt: string) => ({
+      round: { currentVersion: input },
+      shift: {
+        startsAt: new Date(startsAt),
+        endsAt: new Date(endsAt),
+        site: { company: { timezone: 'America/Argentina/Buenos_Aires' } },
+      },
+    });
+    shiftRounds.mockResolvedValue([
+      // Noche (pierde las ventanas) y tarde (tampoco las tenía antes: no se avisa).
+      scheduled('2026-12-02T01:00:00Z', '2026-12-02T09:00:00Z'),
+      scheduled('2026-12-02T17:00:00Z', '2026-12-02T18:00:00Z'),
+    ]);
+    const day = { ...input, windowStartLocal: '08:00', windowEndLocal: '12:00' };
+    build.mockClear();
+    await expect(service.update('r1', day, user)).rejects.toMatchObject({
+      response: {
+        code: 'SHIFTS_WITHOUT_WINDOWS',
+        total: 1,
+        shifts: [{ startsAt: '2026-12-02T01:00:00.000Z', endsAt: '2026-12-02T09:00:00.000Z' }],
+      },
+    });
+    expect(build).not.toHaveBeenCalled();
+    await service.update('r1', { ...day, allowShiftsWithoutWindows: true }, user);
+    // Sin tocar la franja no se avisa nada.
+    await service.update('r1', { ...input, name: 'Otro nombre' }, user);
+    expect(build).toHaveBeenCalledTimes(2);
+    shiftRounds.mockResolvedValue([]);
   });
 
   it('creates the first version with the speed and previews with the round profile', async () => {

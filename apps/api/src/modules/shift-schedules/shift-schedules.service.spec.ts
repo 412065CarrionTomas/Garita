@@ -92,3 +92,60 @@ describe('schedule list', () => {
     });
   });
 });
+
+describe('schedule that starts today', () => {
+  const version = { windowStartLocal: '22:00', windowEndLocal: '06:00', frequencyMinutes: 120 };
+  const tx = {
+    user: { findUniqueOrThrow: jest.fn().mockResolvedValue({ shiftAssignments: [] }) },
+    shift: { findMany: jest.fn().mockResolvedValue([]) },
+    shiftSchedule: { create: jest.fn() },
+  };
+  const service = new ShiftSchedulesService(
+    {
+      tenantPrisma: { ...tx, $transaction: (run: (db: typeof tx) => Promise<unknown>) => run(tx) },
+    } as unknown as PrismaService,
+    {} as TenantResourceService,
+    {
+      validatePrepared: jest.fn(),
+      loadValidation: jest.fn().mockResolvedValue({
+        site: { company: { timezone: 'America/Argentina/Buenos_Aires' } },
+        guard: null,
+        rounds: [
+          { id: 'night', currentVersion: version },
+          {
+            id: 'day',
+            currentVersion: { ...version, windowStartLocal: '10:00', windowEndLocal: '14:00' },
+          },
+        ],
+      }),
+    } as unknown as ShiftsService,
+    // Martes 1/12 a las 23:30 en Buenos Aires: el turno de hoy ya empezó.
+    { now: () => new Date('2026-12-02T02:30:00Z') },
+    { notifyUsers: jest.fn(), notifySiteStaff: jest.fn() },
+  );
+  const user = { userId: 'u', companyId: 'c', role: 'admin', status: 'active' } as const;
+  const input = {
+    siteId: 'site',
+    guardId: 'guard',
+    roundIds: ['night', 'day'],
+    weekdays: [2, 3],
+    startTime: '22:00',
+    endTime: '06:00',
+    startDate: '2026-12-01',
+    endDate: '2026-12-02',
+  };
+
+  it('omits today, reports it and lists the rounds without windows', async () => {
+    const preview = await service.preview(input, user);
+    expect(preview.shifts.map((shift) => shift.serviceDate)).toEqual(['2026-12-02']);
+    expect(preview.skippedDates).toEqual(['2026-12-01']);
+    expect(preview.roundsWithoutWindows).toEqual(['day']);
+  });
+
+  it('does not create an empty schedule when today was the only day', async () => {
+    await expect(service.create({ ...input, endDate: '2026-12-01' }, user)).rejects.toThrow(
+      'El turno de hoy ya empezó',
+    );
+    expect(tx.shiftSchedule.create).not.toHaveBeenCalled();
+  });
+});

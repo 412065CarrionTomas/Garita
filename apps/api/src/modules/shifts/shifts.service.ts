@@ -11,7 +11,7 @@ import {
   assignWindowsToShifts,
   computeRoundWindows,
   findUncoveredWindows,
-  windowsForShift,
+  hasWindowInShift,
   buildShiftNotification,
   previousAssignmentResult,
   GUARD_SHIFTS_PAGE_SIZE,
@@ -900,26 +900,19 @@ export class ShiftsService {
         code: 'SHIFT_START_IN_PAST',
         message: 'El inicio no puede estar en el pasado',
       });
-    const startDate = localDate(startsAt, site.company.timezone);
-    const roundDates = [previousDate(startDate), startDate];
-    const endsInShift = rounds.some((round) => {
-      const version = round.currentVersion;
-      if (!version) return false;
-      const windows = roundDates.flatMap((date) =>
-        computeRoundWindows(date, {
-          windowStartLocal: version.windowStartLocal,
-          windowEndLocal: version.windowEndLocal,
-          frequencyMinutes: version.frequencyMinutes,
-          timezone: site.company.timezone,
-        }),
-      );
-      return (
-        windowsForShift(windows, {
-          shiftStartUtc: startsAt.toISOString(),
-          shiftEndUtc: endsAt.toISOString(),
-        }).endingInShift.length > 0
-      );
-    });
+    const endsInShift = rounds.some(
+      ({ currentVersion }) =>
+        currentVersion &&
+        hasWindowInShift(
+          {
+            windowStartLocal: currentVersion.windowStartLocal,
+            windowEndLocal: currentVersion.windowEndLocal,
+            frequencyMinutes: currentVersion.frequencyMinutes,
+            timezone: site.company.timezone,
+          },
+          { startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString() },
+        ),
+    );
     if (!endsInShift)
       throw new BadRequestException({
         code: 'NO_WINDOWS_IN_SHIFT',

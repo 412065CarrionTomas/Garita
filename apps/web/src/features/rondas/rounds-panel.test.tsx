@@ -492,6 +492,61 @@ describe('RoundsPanel', () => {
     expect(screen.queryByRole('note', { name: 'Turnos afectados' })).not.toBeInTheDocument();
   });
 
+  it('avisa qué turnos quedan sin ventanas y guarda si se acepta', async () => {
+    const rounds = [
+      {
+        id: 'r1',
+        name: 'Perimetral',
+        status: 'active',
+        currentVersion: {
+          frequencyMinutes: 60,
+          windowStartLocal: '20:00',
+          windowEndLocal: '08:00',
+          graceMinutes: 10,
+          route: null,
+          checkpoints: [{ position: 0, checkpoint: { id: 'p1', name: 'Portón' } }],
+        },
+      },
+    ];
+    jest
+      .mocked(useAuth)
+      .mockReturnValue({ user: { role: 'admin' }, loading: false } as ReturnType<typeof useAuth>);
+    jest
+      .mocked(apiGet)
+      .mockImplementation((path: string) =>
+        Promise.resolve((path.includes('puntos') ? points : rounds) as never),
+      );
+    jest
+      .mocked(apiPatch)
+      .mockRejectedValueOnce(
+        new ApiError('422', 422, {
+          code: 'SHIFTS_WITHOUT_WINDOWS',
+          message: 'x',
+          timezone: 'America/Argentina/Buenos_Aires',
+          total: 7,
+          shifts: [{ startsAt: '2030-01-02T01:00:00.000Z', endsAt: '2030-01-02T09:00:00.000Z' }],
+        }),
+      )
+      .mockResolvedValueOnce({ id: 'r1' });
+    renderWithQueryClient(<RoundsPanel site={site} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Acciones de Perimetral' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Editar' }));
+    await user.click(await screen.findByRole('button', { name: 'Guardar' }));
+    const warning = await screen.findByRole('alertdialog', { name: 'Turnos sin ventanas' });
+    expect(warning).toHaveTextContent('7 turnos programados quedan sin ventanas');
+    expect(warning).toHaveTextContent('y 6 más');
+    await user.click(screen.getByRole('button', { name: 'Guardar igual' }));
+    await waitFor(() => {
+      expect(apiPatch).toHaveBeenLastCalledWith(
+        '/rondas/r1',
+        expect.objectContaining({ allowShiftsWithoutWindows: true }),
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+  });
+
   it('al duplicar omite los puntos dados de baja y avisa cuáles', async () => {
     const rounds = [
       {
