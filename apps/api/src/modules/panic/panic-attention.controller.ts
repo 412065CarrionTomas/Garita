@@ -45,10 +45,13 @@ export class PanicAttentionController {
 
   @Get()
   @ApiOperation({
-    summary: 'Lista alertas visibles, de más nueva a más vieja, y cantidad de activas',
+    summary: 'Lista alertas visibles (activas, confirmadas y resueltas) y cuántas hay sin resolver',
   })
-  @ApiQuery({ name: 'estado', required: false, enum: PANIC_STATUSES })
+  @ApiQuery({ name: 'estado', required: false, enum: [...PANIC_STATUSES, 'open'] })
   @ApiQuery({ name: 'predio', required: false })
+  @ApiQuery({ name: 'vigilador', required: false })
+  @ApiQuery({ name: 'desde', required: false, type: String, format: 'date' })
+  @ApiQuery({ name: 'hasta', required: false, type: String, format: 'date' })
   @ApiQuery({ name: 'pagina', required: false, type: Number })
   @ApiQuery({ name: 'porPagina', required: false, type: Number })
   list(@Query() raw: unknown, @CurrentUser() user: AuthenticatedUser) {

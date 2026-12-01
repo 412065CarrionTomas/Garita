@@ -1,6 +1,4 @@
-/** Duración en minutos con un decimal; sin dato, raya. */
-export function minutes(value: number | null) {
-  return value === null
-    ? '—'
-    : `${(value / 60000).toLocaleString('es-AR', { maximumFractionDigits: 1 })} min`;
-}
+import { durationText } from '@/lib/format-date';
+
+/** Duración en horas, minutos y segundos; sin dato, raya. */
+export const duration = (value: number | null) => (value === null ? '—' : durationText(value));

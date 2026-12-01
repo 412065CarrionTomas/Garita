@@ -122,7 +122,7 @@ export class SmsInboundController {
   @ApiQuery({ name: 'sentido', enum: ['asc', 'desc'], required: false })
   @ApiResponse({
     status: 200,
-    description: 'items, total, page, pageSize y resumen por estado; 20 por página por defecto',
+    description: 'items, total, page, pageSize y resumen por estado; 10 por página por defecto',
   })
   @ApiResponse({ status: 401, description: 'Sin token' })
   @ApiResponse({ status: 403, description: 'Solo administrador' })

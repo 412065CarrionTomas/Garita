@@ -28,7 +28,7 @@ function Probe({ onRender }: { onRender?: (rt: ReturnType<typeof useRealtime>) =
       <p aria-live="polite">{realtime.announcement}</p>
       {realtime.incident && (
         <div role="status">
-          <span>{realtime.incident}</span>{' '}
+          <span>{realtime.incident.text}</span>{' '}
           <button type="button" onClick={realtime.dismissIncident}>
             Cerrar
           </button>

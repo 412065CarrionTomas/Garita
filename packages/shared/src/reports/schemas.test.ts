@@ -23,6 +23,7 @@ describe('report periods', () => {
       true,
     );
     expect(reportDetailQuerySchema.safeParse({ pageSize: '101' }).success).toBe(false);
+    expect(reportDetailQuerySchema.safeParse({ page: '999999999' }).success).toBe(false);
   });
   it('defaults to the last calendar month in company local time, clamping month ends', () => {
     expect(defaultReportPeriod(new Date('2026-03-31T12:00:00Z'), 'UTC')).toEqual({

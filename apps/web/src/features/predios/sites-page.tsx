@@ -13,6 +13,7 @@ import {
 } from '@garita/shared';
 import { apiGet, apiPost, apiPut, apiPatch } from '@/lib/api-client';
 import { errorMessage } from '@/lib/error-message';
+import { shortRange } from '@/lib/format-date';
 import { useAuth } from '../auth/auth-context';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { CSSProperties, Dispatch, ReactNode, SetStateAction, SyntheticEvent } from 'react';
@@ -41,6 +42,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 
+import { FloatingNotice } from '@/components/floating-notice';
 import { PageHeader } from '@/components/page-header';
 import { EmptyState } from '@/components/empty-state';
 import { StatusBadge } from '@/components/status-badge';
@@ -166,9 +168,12 @@ function SiteSpeedConfig({
         </p>
       )}
       {success && (
-        <p role="status" className="mt-2 text-sm text-success">
-          Velocidad actualizada correctamente
-        </p>
+        <FloatingNotice
+          text="Velocidad actualizada."
+          onClose={() => {
+            setSuccess(false);
+          }}
+        />
       )}
     </form>
   );
@@ -584,7 +589,7 @@ export function SitesPage() {
                           <ChevronRight aria-hidden="true" className="size-3.5" />
                           Predios
                         </button>
-                        <p className="text-xs leading-none text-muted-foreground">
+                        <p className="text-sm leading-none text-muted-foreground">
                           <span>Cliente: {site.client?.name}</span> · {site.address}
                         </p>
                       </div>
@@ -911,10 +916,7 @@ export function SitesPage() {
               {impact.data.shifts.length > 0 && (
                 <ul aria-label="Turnos que se cancelarán">
                   {impact.data.shifts.map((shift) => (
-                    <li key={shift.id}>
-                      {new Date(shift.startsAt).toLocaleString('es-AR')}–
-                      {new Date(shift.endsAt).toLocaleString('es-AR')}
-                    </li>
+                    <li key={shift.id}>{shortRange(shift.startsAt, shift.endsAt)}</li>
                   ))}
                 </ul>
               )}

@@ -1,5 +1,6 @@
 import { BadRequestException, Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { pageNumberSchema, pageSizeSchema, recordFlagSeveritySchema } from '@garita/shared';
 import { z } from 'zod';
 import { CurrentUser, Roles } from '../auth/auth.decorators';
 import type { AuthenticatedUser } from '../auth/auth.types';
@@ -12,6 +13,10 @@ const queueSchema = z
     estado: z.enum(['pendientes', 'resueltas']).default('pendientes'),
     desde: z.iso.date().optional(),
     hasta: z.iso.date().optional(),
+    gravedad: recordFlagSeveritySchema.optional(),
+    q: z.string().trim().max(100).optional(),
+    pagina: pageNumberSchema,
+    porPagina: pageSizeSchema,
   })
   .strict()
   .refine((q) => !q.desde || !q.hasta || q.desde <= q.hasta, {
@@ -43,6 +48,10 @@ export class RoundReviewController {
   @ApiQuery({ name: 'estado', required: false, enum: ['pendientes', 'resueltas'] })
   @ApiQuery({ name: 'desde', required: false, type: String, format: 'date' })
   @ApiQuery({ name: 'hasta', required: false, type: String, format: 'date' })
+  @ApiQuery({ name: 'gravedad', required: false, enum: ['grave', 'media', 'leve'] })
+  @ApiQuery({ name: 'q', required: false, description: 'Ronda, predio o vigilador' })
+  @ApiQuery({ name: 'pagina', required: false, type: Number })
+  @ApiQuery({ name: 'porPagina', required: false, type: Number })
   queue(@Query() raw: unknown, @CurrentUser() user: AuthenticatedUser) {
     return this.reviews.queue(user, parse(queueSchema, raw));
   }

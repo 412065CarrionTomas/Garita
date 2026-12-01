@@ -6,7 +6,13 @@ import { ReassignDialog } from '../supervision/reassign-dialog';
 import { CloseShiftDialog } from './close-without-data-dialog';
 
 /** Acciones disponibles para cada aviso abierto. */
-export function NoticeActions({ notice }: { notice: z.infer<typeof noticeSchema> }) {
+export function NoticeActions({
+  notice,
+  suspended = false,
+}: {
+  notice: z.infer<typeof noticeSchema>;
+  suspended?: boolean;
+}) {
   const [closing, setClosing] = useState(false);
   if (notice.status !== 'open') return null;
   const coverageLabel =
@@ -17,7 +23,8 @@ export function NoticeActions({ notice }: { notice: z.infer<typeof noticeSchema>
         : notice.kind === 'shift_without_guard'
           ? 'Asignar vigilador'
           : null;
-  if (coverageLabel)
+  // Con la cuenta suspendida la API rechaza reasignar (402); cerrar sin datos sigue permitido.
+  if (coverageLabel && !suspended)
     return (
       <>
         <Button

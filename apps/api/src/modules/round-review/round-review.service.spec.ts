@@ -67,7 +67,7 @@ function setup(now = graceEndsAt, shiftOverrides: Record<string, unknown> = {}) 
       }),
       count: jest.fn().mockResolvedValue(0),
     },
-    roundReviewDecision: { create: jest.fn() },
+    roundReviewDecision: { create: jest.fn(), groupBy: jest.fn().mockResolvedValue([]) },
   };
   const transaction = (fn: (tx: typeof db) => Promise<unknown>) => fn(db);
   const notifications = { notifySiteStaff: jest.fn(), notifyUsers: jest.fn() };
@@ -186,13 +186,13 @@ it('lists the queue with guard, live flags and counters', async () => {
       flags: [{ type: 'replayed_read', severity: 'grave' }],
     },
   ]);
-  const queue = await service.queue(user, { estado: 'pendientes' });
+  const queue = await service.queue(user, { estado: 'pendientes', pagina: 1, porPagina: 10 });
   expect(db.checkpointRecord.findMany).toHaveBeenCalledWith(
     expect.objectContaining({
       where: expect.objectContaining({ flags: { some: {} } }) as unknown,
     }),
   );
-  expect(queue).toMatchObject({ timezone: 'UTC', count: 1, overdue: 1, truncated: false });
+  expect(queue).toMatchObject({ timezone: 'UTC', count: 1, overdue: 1, total: 1 });
   expect(queue.items[0]).toMatchObject({
     guardName: 'Ana Paz',
     flags: { grave: 1, media: 1, leve: 0, types: ['simulated_location', 'out_of_range'] },
@@ -203,8 +203,14 @@ it('lists the queue with guard, live flags and counters', async () => {
 it('filters the queue by the round dates in the company timezone, end day included', async () => {
   const { service, db } = setup();
   db.roundWindowState.findMany.mockResolvedValue([]);
-  await service.queue(user, { estado: 'resueltas', desde: '2026-11-20', hasta: '2026-11-22' });
-  expect(db.roundWindowState.findMany).toHaveBeenCalledWith(
+  await service.queue(user, {
+    estado: 'resueltas',
+    desde: '2026-11-20',
+    hasta: '2026-11-22',
+    pagina: 1,
+    porPagina: 10,
+  });
+  expect(db.roundWindowState.count).toHaveBeenCalledWith(
     expect.objectContaining({
       where: expect.objectContaining({
         status: { not: 'in_review' },
@@ -214,7 +220,7 @@ it('filters the queue by the round dates in the company timezone, end day includ
   );
 });
 
-it('brings the most recent resolved windows first and flags a truncated list', async () => {
+it('pages the resolved windows by their last decision', async () => {
   const { service, db, window } = setup();
   const item = {
     ...window,
@@ -223,15 +229,54 @@ it('brings the most recent resolved windows first and flags a truncated list', a
     round: { name: 'Perimetral' },
     decisions: [],
   };
-  db.roundWindowState.findMany.mockResolvedValue(
-    Array.from({ length: 201 }, (_, i) => ({ ...item, id: `w${String(i)}` })),
+  db.roundReviewDecision.groupBy.mockResolvedValue([
+    { windowStateId: 'w2' },
+    { windowStateId: 'w1' },
+  ]);
+  // La base no respeta el orden de los ids pedidos.
+  db.roundWindowState.findMany.mockResolvedValue([
+    { ...item, id: 'w1' },
+    { ...item, id: 'w2' },
+  ]);
+  const queue = await service.queue(user, { estado: 'resueltas', pagina: 3, porPagina: 10 });
+  expect(db.roundReviewDecision.groupBy).toHaveBeenCalledWith(
+    expect.objectContaining({ skip: 20, take: 10 }),
   );
-  const queue = await service.queue(user, { estado: 'resueltas' });
+  expect(queue.items.map((row) => row.id)).toEqual(['w2', 'w1']);
+});
+
+it('no busca ventanas resueltas cuando la página no tiene decisiones', async () => {
+  const { service, db } = setup();
+  db.roundReviewDecision.groupBy.mockResolvedValue([]);
+  const queue = await service.queue(user, { estado: 'resueltas', pagina: 5, porPagina: 10 });
+  expect(queue.items).toEqual([]);
+  expect(db.roundWindowState.findMany).not.toHaveBeenCalledWith(
+    expect.objectContaining({ where: { id: { in: [] } } }),
+  );
+});
+
+it('searches round, site and guard, and filters by severity', async () => {
+  const { service, db } = setup();
+  db.roundWindowState.findMany.mockResolvedValue([]);
+  await service.queue(user, {
+    estado: 'pendientes',
+    q: 'ana norte',
+    gravedad: 'grave',
+    pagina: 1,
+    porPagina: 10,
+  });
   expect(db.roundWindowState.findMany).toHaveBeenCalledWith(
-    expect.objectContaining({ orderBy: [{ startsAt: 'desc' }, { id: 'desc' }], take: 201 }),
+    expect.objectContaining({
+      take: 10,
+      where: expect.objectContaining({
+        severityLevel: 'grave',
+        AND: [
+          expect.objectContaining({ OR: expect.any(Array) as unknown }),
+          expect.objectContaining({ OR: expect.any(Array) as unknown }),
+        ],
+      }) as unknown,
+    }),
   );
-  expect(queue.truncated).toBe(true);
-  expect(queue.items).toHaveLength(200);
 });
 
 it('shows only the window owner readings, with flag details and the guard history', async () => {

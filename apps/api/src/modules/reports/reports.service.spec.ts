@@ -11,12 +11,23 @@ describe('ReportsService.points', () => {
   ] as const)(
     'clasifica %i de diez registros marcados, contando una vez cada registro',
     async (sameGuard, distribution) => {
-      const records = Array.from({ length: 10 }, (_, index) => ({
-        checkpointId: 'p1',
-        checkpoint: { name: 'Galpón 3', site: { id: 's1', name: 'Depósito' } },
-        assignment: { guardId: index < sameGuard ? 'g1' : 'g2' },
-        flags: [{ id: 'f1' }, { id: 'f2' }],
-      }));
+      // Dos turnos del mismo vigilador se suman; los registros no se traen, se cuentan en la base.
+      const groupBy = jest.fn(({ by }: { by: string[] }) =>
+        Promise.resolve(
+          by.includes('assignmentId')
+            ? [
+                { checkpointId: 'p1', assignmentId: 'a1', _count: { _all: 4 } },
+                { checkpointId: 'p1', assignmentId: 'a2', _count: { _all: sameGuard - 4 } },
+                { checkpointId: 'p1', assignmentId: 'a3', _count: { _all: 10 - sameGuard } },
+                // Con menos de tres marcados no entra.
+                { checkpointId: 'p2', assignmentId: 'a3', _count: { _all: 2 } },
+              ]
+            : [
+                { checkpointId: 'p1', _count: { _all: 40_000 } },
+                { checkpointId: 'p2', _count: { _all: 2 } },
+              ],
+        ),
+      );
       const prisma = {
         tenantPrisma: {
           company: { findUniqueOrThrow: jest.fn().mockResolvedValue({ timezone: 'UTC' }) },
@@ -30,7 +41,21 @@ describe('ReportsService.points', () => {
               },
             ]),
           },
-          checkpointRecord: { findMany: jest.fn().mockResolvedValue(records) },
+          checkpointRecord: { groupBy },
+          checkpoint: {
+            findMany: jest
+              .fn()
+              .mockResolvedValue([
+                { id: 'p1', name: 'Galpón 3', site: { id: 's1', name: 'Depósito' } },
+              ]),
+          },
+          shiftAssignment: {
+            findMany: jest.fn().mockResolvedValue([
+              { id: 'a1', guardId: 'g1' },
+              { id: 'a2', guardId: 'g1' },
+              { id: 'a3', guardId: 'g2' },
+            ]),
+          },
         },
       };
       const service = new ReportsService(
@@ -44,8 +69,19 @@ describe('ReportsService.points', () => {
       );
       expect(
         (await service.points({ desde: '2026-10-01', hasta: '2026-11-01' }, user)).items,
-      ).toMatchObject([{ validRecords: 10, markedRecords: 10, guardCount: 2, distribution }]);
-      expect(prisma.tenantPrisma.checkpointRecord.findMany).toHaveBeenCalledWith(
+      ).toEqual([
+        {
+          id: 'p1',
+          name: 'Galpón 3',
+          site: { id: 's1', name: 'Depósito' },
+          validRecords: 40_000,
+          markedRecords: 10,
+          proportion: 10 / 40_000,
+          guardCount: 2,
+          distribution,
+        },
+      ]);
+      expect(groupBy).toHaveBeenCalledWith(
         expect.objectContaining({
           where: {
             invalidatedAt: null,

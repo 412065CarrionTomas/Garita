@@ -101,7 +101,7 @@ export function LegalConsent({
 /** Enlaces para pies de página. */
 export function LegalLinks() {
   return (
-    <nav aria-label="Legales" className="flex justify-center gap-4 text-xs text-muted-foreground">
+    <nav aria-label="Legales" className="flex justify-center gap-4 text-sm text-muted-foreground">
       <Link to="/terminos" className="underline">
         Términos y Condiciones
       </Link>

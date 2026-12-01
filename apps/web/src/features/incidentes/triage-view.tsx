@@ -9,10 +9,14 @@ import { Camera } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Link } from 'react-router';
 import { EmptyState } from '@/components/empty-state';
+import { FloatingNotice } from '@/components/floating-notice';
+import { Pagination } from '@/components/pagination';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { apiGet } from '@/lib/api-client';
 import { useFillHeight } from '@/lib/use-fill-height';
+import { DEFAULT_PAGE_SIZE, lastPage } from '@/lib/page-items';
+import { useFloatingNotice } from '@/lib/use-floating-notice';
 import { cn } from '@/lib/utils';
 import { DecisionForm } from './decision-form';
 import { IncidentBody, useIncidentDetail } from './incident-detail';
@@ -51,7 +55,7 @@ function SelectedIncident({
     );
   if (detail.isError)
     return (
-      <Alert variant="destructive" className="m-5">
+      <Alert variant="destructive" className="m-5 w-auto">
         No se pudo cargar el incidente.{' '}
         <Button variant="outline" size="sm" onClick={() => void detail.refetch()}>
           Reintentar
@@ -63,7 +67,7 @@ function SelectedIncident({
   return (
     // La ficha scrollea; la decisión queda fija al pie, sin taparla.
     <article aria-labelledby={`triage-${id}`} className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-5">
+      <div className="relative min-h-0 flex-1 space-y-6 overflow-y-auto p-5">
         <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
           <div className="space-y-1">
             <h2 id={`triage-${id}`} className="t-headline">
@@ -140,15 +144,22 @@ export function TriageView() {
     refetchInterval: 30_000,
   });
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const { notice, notify, close } = useFloatingNotice();
   const [measure, height] = useFillHeight<HTMLDivElement>(16, 480);
   const items = useMemo(() => queue.data?.items ?? [], [queue.data]);
+  const [page, setPage] = useState(1);
+  const current = Math.min(page, lastPage(items.length, DEFAULT_PAGE_SIZE));
+  const shown = items.slice((current - 1) * DEFAULT_PAGE_SIZE, current * DEFAULT_PAGE_SIZE);
   // Lo elegido ya no está (otro lo clasificó, o se confirmó): pasa al que ocupaba su lugar.
   const [lastIndex, setLastIndex] = useState(0);
   const index = items.findIndex((item) => item.id === selectedId);
   const fallback = items.at(Math.min(lastIndex, items.length - 1));
   if (fallback && index === -1) setSelectedId(fallback.id);
-  else if (index !== -1 && index !== lastIndex) setLastIndex(index);
+  else if (index !== -1 && index !== lastIndex) {
+    setLastIndex(index);
+    // Con las flechas (o al clasificar) se puede pasar de página: la lista acompaña.
+    setPage(Math.floor(index / DEFAULT_PAGE_SIZE) + 1);
+  }
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -158,7 +169,10 @@ export function TriageView() {
       if (!next) return;
       event.preventDefault();
       setSelectedId(next.id);
-      document.getElementById(`triage-item-${next.id}`)?.scrollIntoView({ block: 'nearest' });
+      // Si pasó de página todavía no está dibujado.
+      requestAnimationFrame(() => {
+        document.getElementById(`triage-item-${next.id}`)?.scrollIntoView({ block: 'nearest' });
+      });
     };
     window.addEventListener('keydown', onKey);
     return () => {
@@ -179,9 +193,9 @@ export function TriageView() {
   const overdue = items.filter((item) => item.overdue).length;
   return (
     <div className="space-y-3">
-      <p role="status" aria-live="polite" className={cn('text-base', !message && 'sr-only')}>
-        {message && <>Listo: {message}</>}
-      </p>
+      {notice && (
+        <FloatingNotice key={notice.id} text={notice.text} tone={notice.tone} onClose={close} />
+      )}
       {!items.length ? (
         <EmptyState
           title="No hay incidentes por clasificar"
@@ -209,8 +223,11 @@ export function TriageView() {
                 </>
               )}
             </p>
-            <ul aria-label="Incidentes por clasificar" className="min-h-0 flex-1 overflow-y-auto">
-              {items.map((item) => {
+            <ul
+              aria-label="Incidentes por clasificar"
+              className="relative min-h-0 flex-1 overflow-y-auto"
+            >
+              {shown.map((item) => {
                 const selected = item.id === selectedId;
                 return (
                   <li key={item.id} id={`triage-item-${item.id}`}>
@@ -252,6 +269,20 @@ export function TriageView() {
                 );
               })}
             </ul>
+            {items.length > DEFAULT_PAGE_SIZE && (
+              <Pagination
+                className="border-t-[1.5px] border-input px-4 py-2"
+                page={current}
+                pageSize={DEFAULT_PAGE_SIZE}
+                total={items.length}
+                shown={shown.length}
+                label="incidentes por clasificar"
+                onPage={(next) => {
+                  setPage(next);
+                  setSelectedId(items[(next - 1) * DEFAULT_PAGE_SIZE]?.id ?? null);
+                }}
+              />
+            )}
           </div>
           <div className="flex min-h-0 flex-col">
             {selectedId && (
@@ -259,10 +290,10 @@ export function TriageView() {
                 key={selectedId}
                 id={selectedId}
                 onDone={(text) => {
-                  setMessage(text);
+                  notify(`Listo: ${text}`);
                 }}
                 onConflict={() => {
-                  setMessage('otra persona ya lo había clasificado; pasamos al siguiente.');
+                  notify('Otra persona ya lo había clasificado; pasamos al siguiente.');
                 }}
               />
             )}

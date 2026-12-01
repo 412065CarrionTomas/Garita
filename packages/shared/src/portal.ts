@@ -3,6 +3,7 @@ import { computeCompliance, type ComplianceTotals } from './reports/compliance';
 import { reportPointsQuerySchema } from './reports/schemas';
 import type { RoundWindowStatus } from './supervision/window-status';
 import { INCIDENT_TYPES } from './incidents';
+import { DEFAULT_PAGE_SIZE } from './pagination';
 
 export const PORTAL_STATUS_LABELS = {
   completa: 'Completa',
@@ -30,7 +31,7 @@ export function portalRoundStatus(status: RoundWindowStatus) {
 export const portalQuerySchema = reportPointsQuerySchema;
 const pagination = {
   page: z.coerce.number().int().min(1).max(100000).default(1),
-  pageSize: z.coerce.number().int().min(1).max(100).default(25),
+  pageSize: z.coerce.number().int().min(1).max(100).default(DEFAULT_PAGE_SIZE),
 };
 export const portalListQuerySchema = portalQuerySchema.safeExtend(pagination);
 export const portalDayQuerySchema = z.strictObject({

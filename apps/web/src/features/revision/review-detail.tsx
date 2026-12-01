@@ -249,7 +249,7 @@ export function ReviewDetail({
     );
   if (isError)
     return (
-      <Alert variant="destructive" className="m-5">
+      <Alert variant="destructive" className="m-5 w-auto">
         No pudimos cargar la ventana.{' '}
         <Button variant="outline" size="sm" onClick={() => void refetch()}>
           Reintentar
@@ -341,7 +341,7 @@ export function ReviewDetail({
         )}
       </header>
 
-      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
+      <div className="relative min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
         <dl className="grid grid-cols-2 gap-px border-[1.5px] border-input bg-border xl:grid-cols-[1fr_1fr_1fr_2fr]">
           <Tile
             label="Puntos registrados"

@@ -1,3 +1,5 @@
+import type { ScheduleOperation } from '@garita/shared';
+
 /** Días en la numeración de JS (0 = domingo), con su nombre largo y una abreviatura legible. */
 export const WEEKDAYS: Record<number, { long: string; short: string }> = {
   0: { long: 'Domingo', short: 'Dom' },
@@ -30,6 +32,16 @@ export function periodLabel(start: string, end: string): string {
   return `${shortDate(start, start.slice(0, 4) !== end.slice(0, 4))} – ${shortDate(end, true)}`;
 }
 
+const numericDate = (date: string, withYear: boolean) => {
+  const [year = '', month, day] = date.split('-');
+  return `${String(Number(day))}/${String(Number(month))}${withYear ? `/${year.slice(2)}` : ''}`;
+};
+/** "27/10 – 6/1/27": el período en el ancho de una columna; el año, solo si no es el actual. */
+export function numericPeriod(start: string, end: string, year = new Date().getFullYear()): string {
+  const other = (date: string) => !date.startsWith(String(year));
+  return `${numericDate(start, other(start))} – ${numericDate(end, other(end))}`;
+}
+
 /** "5 oct 20:00" en la zona de la empresa. */
 export function dateTime(value: string, timezone: string): string {
   return new Date(value).toLocaleString('es-AR', {
@@ -40,4 +52,13 @@ export function dateTime(value: string, timezone: string): string {
     hourCycle: 'h23',
     timeZone: timezone,
   });
+}
+
+/** Resultado de crear, modificar, extender o cancelar: cuántos turnos se tocaron. */
+export function scheduleResultText(result: ScheduleOperation) {
+  return `Programación actualizada: ${String(result.generated.length)} turnos generados, ${String(result.replaced.length)} afectados y ${String(result.conserved.length)} conservados${
+    result.conflicts.length > 0
+      ? `; ${String(result.conflicts.length)} no se generaron por conflicto.`
+      : '.'
+  }`;
 }

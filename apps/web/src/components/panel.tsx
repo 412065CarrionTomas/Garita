@@ -2,7 +2,7 @@ import { useId, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
 /**
- * Hoja de la pantalla de cumplimiento: título en condensada, acciones a la derecha y un cuerpo con
+ * Hoja con título: título en condensada, acciones a la derecha y un cuerpo con
  * desplazamiento propio (`bodyClassName` le pone el alto máximo), para que la página no se estire.
  * El cuerpo es enfocable para desplazarlo con el teclado.
  */
@@ -38,7 +38,7 @@ export function Panel({
         role="group"
         aria-labelledby={titleId}
         tabIndex={0}
-        className={cn('min-h-0 flex-1 overflow-auto', bodyClassName)}
+        className={cn('relative min-h-0 flex-1 overflow-auto', bodyClassName)}
       >
         {children}
       </div>

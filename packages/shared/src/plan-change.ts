@@ -41,6 +41,7 @@ export const planChangeHistorySchema = z.object({
       amount: z.string(),
       status: z.enum(['pending', 'approved', 'rejected']),
       rejectionReason: z.string().nullable(),
+      createdAt: z.string().optional(),
       expiresAt: z.string(),
       amountUpdatePending: z.boolean(),
     }),

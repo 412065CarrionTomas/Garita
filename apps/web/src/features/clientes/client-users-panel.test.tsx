@@ -51,7 +51,7 @@ it('muestra estado con texto, cargo y ultimo ingreso; valida los campos antes de
     ['Correo', 'ana@example.invalid'],
     ['Cargo (opcional)', 'Gerente'],
   ])
-    fireEvent.change(screen.getByLabelText(label ?? ''), { target: { value } });
+    fireEvent.change(screen.getByRole('textbox', { name: label }), { target: { value } });
   await user.click(screen.getByRole('button', { name: 'Enviar invitación' }));
   await waitFor(() => {
     expect(apiPost).toHaveBeenCalledWith(
@@ -131,10 +131,10 @@ it('muestra el error del alta sin perder el formulario', async () => {
     ['Apellido', 'Perez'],
     ['Correo', 'ana@example.invalid'],
   ])
-    fireEvent.change(screen.getByLabelText(label ?? ''), { target: { value } });
+    fireEvent.change(screen.getByRole('textbox', { name: label }), { target: { value } });
   await user.click(screen.getByRole('button', { name: 'Enviar invitación' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Correo en uso');
-  expect(screen.getByLabelText('Correo')).toHaveValue('ana@example.invalid');
+  expect(screen.getByRole('textbox', { name: 'Correo' })).toHaveValue('ana@example.invalid');
 });
 
 it('avisa cuando el reenvío vuelve a fallar', async () => {

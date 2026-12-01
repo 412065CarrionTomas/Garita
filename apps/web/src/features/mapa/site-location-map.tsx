@@ -78,7 +78,7 @@ export function SiteMapLocation({
                 className="relative block size-3 rounded-full border-2 border-card bg-muted-foreground"
               >
                 {other.label && (
-                  <span className="absolute top-full left-1/2 mt-0.5 -translate-x-1/2 rounded-sm bg-card px-1 text-[10px] leading-tight font-semibold text-foreground tabular-nums">
+                  <span className="absolute top-full left-1/2 mt-0.5 -translate-x-1/2 rounded-sm bg-card px-1 text-xs leading-tight font-semibold text-foreground tabular-nums">
                     {other.label}
                   </span>
                 )}
@@ -239,7 +239,7 @@ export function ClientSitesMap({ sites, height, onHold, onMove, onDrop }: Client
                 longitude={point.lng}
                 anchor="top"
               >
-                <span className="block rounded-sm bg-card px-1 text-[10px] leading-tight font-semibold text-foreground tabular-nums">
+                <span className="block rounded-sm bg-card px-1 text-xs leading-tight font-semibold text-foreground tabular-nums">
                   {point.label}
                 </span>
               </MapMarker>

@@ -1,12 +1,15 @@
 import { screen, within } from '@testing-library/react';
 import { emptyComplianceTotals } from '@garita/shared';
 import { renderWithQueryClient } from '@/test/render';
-import { SiteComplianceTable } from './compliance-views';
+import { worstFirst } from './compliance-rows';
+import { ComplianceTable } from './compliance-views';
 
 it('shows incomplete windows so the evaluated columns add up', () => {
   renderWithQueryClient(
-    <SiteComplianceTable
-      sites={[
+    <ComplianceTable
+      header="Predio"
+      noun="predios"
+      rows={[
         {
           id: 'site',
           name: 'Predio',
@@ -28,4 +31,15 @@ it('shows incomplete windows so the evaluated columns add up', () => {
   if (!row) throw new Error('Missing row');
   const cells = within(row).getAllByRole('cell');
   expect(cells.slice(1, 6).map((cell) => Number(cell.textContent))).toEqual([9, 3, 1, 2, 3]);
+});
+
+it('ordena primero lo que peor anda y deja al final lo que no tiene datos', () => {
+  const row = (id: string, percentage: number | null) => ({
+    id,
+    name: id,
+    totals: { ...emptyComplianceTotals(), percentage },
+  });
+  expect(
+    [row('sin', null), row('bien', 95), row('mal', 40)].sort(worstFirst).map(({ id }) => id),
+  ).toEqual(['mal', 'bien', 'sin']);
 });

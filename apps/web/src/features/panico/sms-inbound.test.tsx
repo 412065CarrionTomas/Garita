@@ -15,6 +15,10 @@ it('expone las tres indicaciones por texto', () => {
 });
 const resumen = { valid: 3, unverified: 1, unknown: 2 };
 it('filtra por estado, contadores y búsqueda, y salta de página por número', async () => {
+  // Sin resultados, el total también es 0 (la pantalla decide por el total, no por la página).
+  jest
+    .mocked(apiGet)
+    .mockResolvedValueOnce({ items: [], total: 0, page: 1, pageSize: 20, resumen });
   jest.mocked(apiGet).mockResolvedValue({ items: [], total: 30, page: 1, pageSize: 20, resumen });
   renderWithQueryClient(
     <MemoryRouter>
@@ -23,17 +27,17 @@ it('filtra por estado, contadores y búsqueda, y salta de página por número', 
   );
   await screen.findByText('No hay SMS para estos filtros');
   const user = userEvent.setup();
-  await user.selectOptions(screen.getByRole('combobox', { name: 'Estado' }), 'unknown');
+  await user.click(screen.getByRole('button', { name: /Desconocidos/ }));
   await waitFor(() => {
     expect(apiGet).toHaveBeenLastCalledWith(
-      '/sms-recibidos?pagina=1&porPagina=20&estado=unknown',
+      '/sms-recibidos?pagina=1&porPagina=10&estado=unknown&orden=recibido&sentido=desc',
       expect.anything(),
     );
   });
   await user.click(screen.getByRole('button', { name: 'Página 2' }));
   await waitFor(() => {
     expect(apiGet).toHaveBeenLastCalledWith(
-      '/sms-recibidos?pagina=2&porPagina=20&estado=unknown',
+      '/sms-recibidos?pagina=2&porPagina=10&estado=unknown&orden=recibido&sentido=desc',
       expect.anything(),
     );
   });
@@ -44,7 +48,7 @@ it('filtra por estado, contadores y búsqueda, y salta de página por número', 
   await user.type(screen.getByRole('searchbox', { name: 'Buscar SMS' }), 'ayuda');
   await waitFor(() => {
     expect(apiGet).toHaveBeenLastCalledWith(
-      '/sms-recibidos?pagina=1&porPagina=20&buscar=ayuda',
+      '/sms-recibidos?pagina=1&porPagina=10&buscar=ayuda&orden=recibido&sentido=desc',
       expect.anything(),
     );
   });
@@ -74,7 +78,9 @@ it('muestra remitente, horas y enlace de la alerta asociada', async () => {
     </MemoryRouter>,
   );
   expect(await screen.findByText('Ayuda portón')).toBeVisible();
-  expect(screen.getByText('Bruno Paz · Predio Norte')).toBeVisible();
+  expect(screen.getByText('Bruno Paz')).toBeVisible();
+  expect(screen.getByText('Predio Norte')).toBeVisible();
+  expect(screen.getByText('+54 9 351 1234567')).toBeVisible();
   // Llegó 1 segundo después: la hora de la pasarela no suma nada.
   expect(screen.queryByText(/Pasarela:/)).not.toBeInTheDocument();
   expect(screen.getByText('No verificado', { selector: '[data-slot="badge"]' })).toBeVisible();
@@ -86,14 +92,14 @@ it('muestra remitente, horas y enlace de la alerta asociada', async () => {
   await userEvent.click(screen.getByRole('button', { name: /Origen/ }));
   await waitFor(() => {
     expect(apiGet).toHaveBeenLastCalledWith(
-      '/sms-recibidos?pagina=1&porPagina=20&orden=origen&sentido=asc',
+      '/sms-recibidos?pagina=1&porPagina=10&orden=origen&sentido=asc',
       expect.anything(),
     );
   });
   await userEvent.click(await screen.findByRole('button', { name: /Origen/ }));
   await waitFor(() => {
     expect(apiGet).toHaveBeenLastCalledWith(
-      '/sms-recibidos?pagina=1&porPagina=20&orden=origen&sentido=desc',
+      '/sms-recibidos?pagina=1&porPagina=10&orden=origen&sentido=desc',
       expect.anything(),
     );
   });

@@ -138,7 +138,7 @@ describe('PersonalPage', () => {
   });
 
   it('cambia el tamaño de página en el backend y salta a una página numerada', async () => {
-    jest.mocked(apiGet).mockResolvedValueOnce({ ...page, total: 160, paginas: 8 });
+    jest.mocked(apiGet).mockResolvedValueOnce({ ...page, total: 80, paginas: 8 });
     setup();
     await screen.findByText(/Ana Pérez/);
     expect(screen.getByRole('button', { name: 'Página 1' })).toHaveAttribute(
@@ -275,7 +275,7 @@ describe('PersonalPage', () => {
   });
 
   it('muestra el estado vacío y permite abrir el alta', async () => {
-    jest.mocked(apiGet).mockResolvedValueOnce({ ...page, items: [] });
+    jest.mocked(apiGet).mockResolvedValueOnce({ ...page, items: [], total: 0 });
     setup();
     expect(await screen.findByText('No hay personal para mostrar')).toBeInTheDocument();
     await userEvent.click(

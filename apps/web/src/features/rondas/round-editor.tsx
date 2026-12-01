@@ -598,7 +598,11 @@ export function RoundEditor({
         </Alert>
       )}
       {withoutWindows && (
-        <Alert role="alertdialog" aria-label="Turnos sin ventanas" className="m-3 mb-0 space-y-3">
+        <Alert
+          role="alertdialog"
+          aria-label="Turnos sin ventanas"
+          className="m-3 mb-0 w-auto space-y-3"
+        >
           <p className="font-medium">
             {withoutWindows.total === 1
               ? 'Con este horario, 1 turno programado queda sin ventanas de esta ronda.'
@@ -644,7 +648,7 @@ export function RoundEditor({
         <Alert
           role="alertdialog"
           aria-label="No se pudo calcular el recorrido"
-          className="m-3 mb-0 space-y-3"
+          className="m-3 mb-0 w-auto space-y-3"
         >
           <p className="font-medium">
             Hubo un fallo al calcular el recorrido por calles. No se guardó nada.

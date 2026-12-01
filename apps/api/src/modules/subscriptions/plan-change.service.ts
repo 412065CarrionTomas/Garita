@@ -516,7 +516,7 @@ export class PlanChangeService {
           plan: { select: { name: true } },
         },
       }),
-      db.planChangePayment.findMany({ orderBy: { createdAt: 'desc' }, take: 24 }),
+      db.planChangePayment.findMany({ orderBy: { createdAt: 'desc' }, take: 200 }),
     ]);
     return {
       pendingPlan: s?.pendingPlan
@@ -533,6 +533,7 @@ export class PlanChangeService {
         amount: p.amount.toFixed(2),
         status: p.status,
         rejectionReason: p.rejectionReason,
+        createdAt: p.createdAt.toISOString(),
         expiresAt: p.expiresAt.toISOString(),
         amountUpdatePending: p.amountUpdatePending,
       })),

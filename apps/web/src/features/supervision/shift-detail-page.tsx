@@ -33,7 +33,7 @@ import {
   WindowsSection,
 } from './detail-sections';
 import { useAccountSuspension } from '../cuenta/suspendida/use-account-suspension';
-import { useOpenNotices } from '../avisos/queries';
+import { useShiftNotices } from '../avisos/queries';
 import { CloseShiftDialog } from '../avisos/close-without-data-dialog';
 import { LiveMap } from '../mapa/live-map';
 import { LiveLayout } from './live-layout';
@@ -282,7 +282,7 @@ function Foja({ detail, noticePending }: { detail: ShiftDetail; noticePending: b
 
 export function ShiftDetailPage() {
   const { id } = useParams();
-  const notices = useOpenNotices(Boolean(id));
+  const notices = useShiftNotices(id);
   const {
     data: detail,
     isPending,
@@ -302,16 +302,21 @@ export function ShiftDetailPage() {
           <>
             <div className="px-5 pt-3">{BACK}</div>
             {isError ? (
-              <Alert variant="destructive" role="alert" className="m-5 w-auto">
-                No pudimos cargar el turno.{' '}
-                <button
-                  type="button"
-                  className="font-semibold underline"
-                  onClick={() => void refetch()}
-                >
-                  Reintentar
-                </button>
-              </Alert>
+              <>
+                <h1 id="detail-title" className="sr-only">
+                  Detalle del turno
+                </h1>
+                <Alert variant="destructive" role="alert" className="m-5 w-auto">
+                  No pudimos cargar el turno.{' '}
+                  <button
+                    type="button"
+                    className="font-semibold underline"
+                    onClick={() => void refetch()}
+                  >
+                    Reintentar
+                  </button>
+                </Alert>
+              </>
             ) : (
               <div role="status" aria-label="Cargando detalle" className="space-y-3 p-5">
                 <h1 id="detail-title" className="sr-only">

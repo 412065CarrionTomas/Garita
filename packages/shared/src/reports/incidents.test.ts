@@ -6,8 +6,18 @@ import {
   incidentWeekday,
   localDateWeekday,
   firstResponse,
+  followUpsByAge,
   summarizeResponseTimes,
 } from './incidents';
+
+it('reparte los seguimientos abiertos por antigüedad, con los bordes', () => {
+  const day = 86_400_000;
+  expect(followUpsByAge([0, 7 * day - 1, 7 * day, 30 * day, 30 * day + 1])).toEqual({
+    week: 2,
+    month: 2,
+    older: 1,
+  });
+});
 
 describe('HU-26 cálculos de incidentes y respuesta', () => {
   it('agrupa franjas locales de dos horas, incluyendo medianoche y hora confiable', () => {
@@ -106,6 +116,7 @@ describe('HU-26 cálculos de incidentes y respuesta', () => {
     expect(report.byWeekdayTimeBand[6]?.[11]).toBe(1);
     expect(report.byWeekdayTimeBand.flat().reduce((a, b) => a + b, 0)).toBe(1);
     expect(report.highSeverity).toBe(1);
-    expect(report.bySeverity.map((row) => row.id)).toEqual(['high', 'medium', 'low']);
+    expect(report.bySeverity.map((row) => row.id)).toEqual(['high', 'medium', 'low', 'none']);
+    expect(report.bySeverity.reduce((sum, row) => sum + row.value, 0)).toBe(report.total);
   });
 });

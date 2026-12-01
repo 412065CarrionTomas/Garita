@@ -66,7 +66,7 @@ export function SuspensionPayment({ amountDue }: { amountDue?: string }) {
   return (
     <Card>
       <CardHeader>
-        <h2 className="text-title">Pagar lo adeudado</h2>
+        <h2 className="t-title">Pagar lo adeudado</h2>
       </CardHeader>
       <CardContent className="space-y-4">
         <p>

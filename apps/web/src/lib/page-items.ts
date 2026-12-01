@@ -1,5 +1,10 @@
 // Los mismos tamaños que acepta la API: si difieren, la lista respondería 400.
-export { PAGE_SIZES } from '@garita/shared';
+import { DEFAULT_PAGE_SIZE, PAGE_SIZES, type PageSize } from '@garita/shared';
+export { DEFAULT_PAGE_SIZE, PAGE_SIZES, type PageSize };
+
+/** Tamaño pedido en la URL; uno que la API no acepta vuelve al de siempre. */
+export const parsePageSize = (raw: string | null): PageSize =>
+  PAGE_SIZES.find((size) => String(size) === raw) ?? DEFAULT_PAGE_SIZE;
 
 /** Última página que existe (al menos la 1, aunque no haya nada). */
 export const lastPage = (total: number, pageSize: number) =>

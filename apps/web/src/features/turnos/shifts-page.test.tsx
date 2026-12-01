@@ -181,9 +181,12 @@ describe('<ShiftsPage /> planilla', () => {
     expect(within(grid).getByRole('button', { name: 'Cubrir' })).toBeInTheDocument();
   });
 
-  it('un estado desconocido en la URL no rompe la pantalla', async () => {
+  it.each([
+    '/turnos?estado=sin_vigilador&semana=2030-02-31',
+    '/turnos?estado=constructor&foco=constructor',
+  ])('un estado desconocido en la URL no rompe la pantalla (%s)', async (url) => {
     mockQueries({ board: boardWith(days.map((_, i) => (i === 0 ? [cell()] : []))) });
-    renderPage('/turnos?estado=sin_vigilador&semana=2030-02-31');
+    renderPage(url);
     const grid = await screen.findByRole('table', { name: 'Planilla semanal' });
     expect(within(grid).getByText('Pedro Díaz')).toBeInTheDocument();
     expect(apiGet).toHaveBeenCalledWith('/turnos/planilla?', expect.anything());
@@ -306,7 +309,7 @@ describe('<ShiftsPage /> lista', () => {
       screen.getByRole('img', { name: 'De una programación, editado a mano' }),
     ).toBeInTheDocument();
     expect(apiGet).toHaveBeenCalledWith(
-      '/turnos?pagina=1&porPagina=25&orden=inicio%3Adesc',
+      '/turnos?pagina=1&porPagina=10&orden=inicio%3Adesc',
       expect.anything(),
     );
   });
@@ -318,7 +321,7 @@ describe('<ShiftsPage /> lista', () => {
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Estado' }), 'problema');
     await waitFor(() => {
       expect(apiGet).toHaveBeenCalledWith(
-        '/turnos?pagina=1&porPagina=25&orden=inicio%3Adesc&estado=problema',
+        '/turnos?pagina=1&porPagina=10&orden=inicio%3Adesc&estado=problema',
         expect.anything(),
       );
     });
@@ -339,7 +342,61 @@ describe('<ShiftsPage /> lista', () => {
     renderPage('/turnos?vista=lista&desde=2030-10-14&hasta=2030-10-14');
     await waitFor(() => {
       expect(apiGet).toHaveBeenCalledWith(
-        '/turnos?pagina=1&porPagina=25&orden=inicio%3Adesc&desde=2030-10-14T03%3A00%3A00.000Z&hasta=2030-10-15T02%3A59%3A59.999Z',
+        '/turnos?pagina=1&porPagina=10&orden=inicio%3Adesc&desde=2030-10-14T03%3A00%3A00.000Z&hasta=2030-10-15T02%3A59%3A59.999Z',
+        expect.anything(),
+      );
+    });
+  });
+
+  it('un rango de fechas invertido en la URL se ignora: la lista carga igual, sin alerta', async () => {
+    mockQueries({ list: [listRow()] });
+    renderPage('/turnos?vista=lista&desde=2030-10-20&hasta=2030-10-10');
+    expect(await screen.findByRole('table', { name: 'Turnos' })).toBeInTheDocument();
+    expect(apiGet).toHaveBeenCalledWith(
+      '/turnos?pagina=1&porPagina=10&orden=inicio%3Adesc',
+      expect.anything(),
+    );
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('la página y la búsqueda de la URL se acotan a lo que la API acepta', async () => {
+    mockQueries({ list: [listRow()] });
+    renderPage(`/turnos?vista=lista&pagina=999999999&q=%20${'b'.repeat(120)}`);
+    expect(await screen.findByRole('table', { name: 'Turnos' })).toBeInTheDocument();
+    expect(apiGet).toHaveBeenCalledWith(
+      `/turnos?pagina=1&porPagina=10&orden=inicio%3Adesc&q=${'b'.repeat(100)}`,
+      expect.anything(),
+    );
+  });
+
+  it('si la página pedida ya no tiene turnos, vuelve a la última que tenga', async () => {
+    // Al cancelar el último turno de la página 2 no queda nada en ella: la lista tiene 1 turno.
+    jest.mocked(apiGet).mockImplementation((path: string) => {
+      if (path.startsWith('/predios?')) return Promise.resolve([site] as never);
+      if (path.startsWith('/usuarios')) return Promise.resolve({ items: [] } as never);
+      if (path.startsWith('/turnos?'))
+        return Promise.resolve(
+          (path.includes('pagina=2')
+            ? { items: [], total: 1 }
+            : { items: [listRow()], total: 1 }) as never,
+        );
+      return Promise.resolve([] as never);
+    });
+    renderPage('/turnos?vista=lista&pagina=2');
+    await waitFor(() => {
+      expect(screen.getByRole('table', { name: 'Turnos' })).toHaveTextContent('Predio A');
+    });
+    expect(screen.queryByText('Todavía no hay turnos')).not.toBeInTheDocument();
+  });
+
+  it('desde el orden por defecto (Fecha, desc), otro clic ordena ascendente', async () => {
+    mockQueries({ list: [listRow()] });
+    const user = userEvent.setup();
+    renderPage('/turnos?vista=lista');
+    await user.click(await screen.findByRole('button', { name: 'Fecha' }));
+    await waitFor(() => {
+      expect(apiGet).toHaveBeenCalledWith(
+        '/turnos?pagina=1&porPagina=10&orden=inicio%3Aasc',
         expect.anything(),
       );
     });

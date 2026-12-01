@@ -1,6 +1,27 @@
-import { BadRequestException, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiOkResponse, ApiQuery, ApiTags } from '@nestjs/swagger';
-import { noticesQuerySchema } from '@garita/shared';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Query,
+} from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiOperation,
+  ApiOkResponse,
+  ApiQuery,
+  ApiTags,
+} from '@nestjs/swagger';
+import {
+  markNoticesSeenRequestSchema,
+  markNoticesSeenResponseSchema,
+  NOTICE_KINDS,
+  noticesQuerySchema,
+} from '@garita/shared';
 import { z } from 'zod';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { CurrentUser, Roles } from '../auth/auth.decorators';
@@ -18,6 +39,8 @@ export class NoticesController {
   @ApiQuery({ name: 'estado', required: false })
   @ApiQuery({ name: 'tipo', required: false })
   @ApiQuery({ name: 'predio', required: false })
+  @ApiQuery({ name: 'turno', required: false })
+  @ApiQuery({ name: 'visto', required: false, enum: ['no'], description: 'no: solo sin ver' })
   @ApiQuery({ name: 'pagina', required: false })
   @ApiQuery({ name: 'porPagina', required: false, description: 'Sin él vienen todos' })
   list(@Query() raw: unknown, @CurrentUser() user: AuthenticatedUser) {
@@ -26,6 +49,8 @@ export class NoticesController {
         estado: z.string().optional(),
         tipo: z.string().optional(),
         predio: z.string().optional(),
+        turno: z.string().optional(),
+        visto: z.string().optional(),
         pagina: z.string().optional(),
         porPagina: z.string().optional(),
       })
@@ -36,11 +61,31 @@ export class NoticesController {
       status: parsed.data.estado,
       kind: parsed.data.tipo,
       siteId: parsed.data.predio,
+      shiftId: parsed.data.turno,
+      seen: parsed.data.visto,
       page: parsed.data.pagina,
       pageSize: parsed.data.porPagina,
     });
     if (!query.success) throw new BadRequestException(query.error.issues);
     return this.notices.list(query.data, user.userId, user);
+  }
+
+  @Post('marcar-vistos')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Marca como vistos, para el usuario actual, los avisos abiertos de los filtros',
+  })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: { kind: { type: 'string', enum: [...NOTICE_KINDS] }, siteId: { type: 'string' } },
+    },
+  })
+  @ApiOkResponse({ standardSchema: markNoticesSeenResponseSchema })
+  markAllSeen(@Body() raw: unknown, @CurrentUser() user: AuthenticatedUser) {
+    const parsed = markNoticesSeenRequestSchema.safeParse(raw);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    return this.notices.markAllSeen(parsed.data, user);
   }
 
   @Post(':id/marcar-visto')

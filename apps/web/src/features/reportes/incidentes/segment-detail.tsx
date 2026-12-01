@@ -18,6 +18,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet';
 import { apiGet } from '@/lib/api-client';
+import { DEFAULT_PAGE_SIZE, type PageSize } from '@/lib/page-items';
 import {
   ClassificationBadge,
   FollowUpBadge,
@@ -40,7 +41,7 @@ const OUTCOMES = {
 
 function IncidentRows({ query, timezone }: { query: string; timezone: string }) {
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
+  const [pageSize, setPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
   const result = useQuery({
     queryKey: ['reports', 'incidentes', 'detail', query, page, pageSize],
     queryFn: () =>
@@ -135,7 +136,7 @@ function IncidentRows({ query, timezone }: { query: string; timezone: string }) 
 
 function PanicRows({ query, timezone }: { query: string; timezone: string }) {
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
+  const [pageSize, setPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
   const result = useQuery({
     queryKey: ['reports', 'panico', 'detail', query, page, pageSize],
     queryFn: () =>

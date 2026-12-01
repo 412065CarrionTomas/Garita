@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { ApiError, apiGet, apiPost } from '@/lib/api-client';
+import { useAccountSuspension } from '@/features/cuenta/suspendida/use-account-suspension';
 import { renderWithQueryClient } from '@/test/render';
 import { SupervisionPage } from './supervision-page';
 import { ShiftDetailPage } from './shift-detail-page';
@@ -50,6 +51,13 @@ const row = {
   syncStatus: { status: 'sin_contacto', since: '2030-01-01T22:05:00Z', pendingCount: 2 },
   assignment: { guard: { firstName: 'Pedro', lastName: 'Díaz' } },
   windows: {},
+};
+// Vigente: empezó hace una hora y termina en siete.
+const liveRow = {
+  ...row,
+  startsAt: new Date(Date.now() - 3_600_000).toISOString(),
+  endsAt: new Date(Date.now() + 7 * 3_600_000).toISOString(),
+  assignment: { guardId: 'g1', guard: { firstName: 'Pedro', lastName: 'Díaz' } },
 };
 const detail = {
   id: 's1',
@@ -131,9 +139,26 @@ beforeEach(() => {
           ? detail
           : path.includes('/reemplazos')
             ? [{ id: 'u2', firstName: 'Juan', lastName: 'Pérez' }]
-            : [row]) as never,
+            : [liveRow]) as never,
       ),
     );
+});
+
+it('con la cuenta suspendida no pide los predios: la API los rechazaría', async () => {
+  jest.mocked(useAccountSuspension).mockReturnValue(true);
+  try {
+    renderWithQueryClient(
+      <MemoryRouter>
+        <SupervisionPage />
+      </MemoryRouter>,
+    );
+    await waitFor(() => {
+      expect(apiGet).toHaveBeenCalledWith('/supervision/turnos', expect.anything());
+    });
+    expect(apiGet).not.toHaveBeenCalledWith('/predios', expect.anything());
+  } finally {
+    jest.mocked(useAccountSuspension).mockReturnValue(false);
+  }
 });
 
 it('muestra estados, hora de contacto y filtros operables con teclado', async () => {
@@ -142,25 +167,53 @@ it('muestra estados, hora de contacto y filtros operables con teclado', async ()
       <SupervisionPage />
     </MemoryRouter>,
   );
-  expect(
-    await screen.findByText(`Sin contacto desde ${time(row.syncStatus.since)} (quedan 2 eventos)`),
-  ).toBeInTheDocument();
-  expect(screen.getByText('En curso', { selector: '[data-slot="badge"]' })).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: 'Tardías' }));
-  expect(screen.getByText('Sin rondas en este estado')).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: 'Sin señal' }));
-  expect(screen.getByText('Sin señal', { selector: '[data-slot="badge"]' })).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: 'Todas' }));
+  // Lo corto en la fila; el texto completo, al pasar el mouse.
+  expect(await screen.findByText(`Desde las ${time(row.syncStatus.since)}`)).toHaveAttribute(
+    'title',
+    `Sin contacto desde ${time(row.syncStatus.since)} (quedan 2 eventos)`,
+  );
+  expect(screen.getByText('Sin contacto', { selector: '[data-slot="badge"]' })).toBeInTheDocument();
+  const status = screen.getByLabelText('Qué turnos ver');
+  expect(status).toHaveValue('live');
+  await userEvent.selectOptions(status, 'finished');
+  expect(screen.getByText('Todavía no terminó ningún turno')).toBeInTheDocument();
+  await userEvent.selectOptions(status, 'problems');
   expect(screen.getByRole('link', { name: 'Depósito Ruta 9' })).toHaveAttribute(
     'href',
     '/supervision/turnos/s1',
   );
 });
 
+it('filtra por predio o vigilador, con buscador o desplegables', async () => {
+  jest.mocked(apiGet).mockResolvedValue([
+    liveRow,
+    {
+      ...liveRow,
+      id: 's2',
+      site: { id: 'p2', name: 'Torre Alvear' },
+      assignment: { guardId: 'g2', guard: { firstName: 'Ana', lastName: 'Paz' } },
+    },
+  ] as never);
+  renderWithQueryClient(
+    <MemoryRouter>
+      <SupervisionPage />
+    </MemoryRouter>,
+  );
+  await screen.findByRole('link', { name: 'Torre Alvear' });
+  await userEvent.selectOptions(screen.getByLabelText('Vigilador'), 'g1');
+  expect(screen.queryByRole('link', { name: 'Torre Alvear' })).not.toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByLabelText('Vigilador'), '');
+  await userEvent.type(screen.getByRole('searchbox'), 'ana');
+  expect(screen.getByRole('link', { name: 'Torre Alvear' })).toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: 'Depósito Ruta 9' })).not.toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByLabelText('Predio'), 'p1');
+  expect(screen.getByText('Ningún turno coincide con los filtros')).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Quitar los filtros' }));
+  expect(screen.getAllByRole('link')).toHaveLength(2);
+});
+
 it('al pasar el mouse marca solo ese turno aunque el predio tenga otro', async () => {
-  jest
-    .mocked(apiGet)
-    .mockResolvedValue([row, { ...row, id: 's2', startsAt: '2030-01-02T08:00:00Z' }] as never);
+  jest.mocked(apiGet).mockResolvedValue([liveRow, { ...liveRow, id: 's2' }] as never);
   renderWithQueryClient(
     <MemoryRouter>
       <SupervisionPage />
@@ -179,22 +232,23 @@ it.each([
   ['no_show', 'No presentado'],
   ['uncovered', 'Sin cobertura'],
 ])('destaca %s', async (status, label) => {
-  jest.mocked(apiGet).mockResolvedValue([{ ...row, status, syncStatus: null }] as never);
+  jest.mocked(apiGet).mockResolvedValue([{ ...liveRow, status, syncStatus: null }] as never);
   renderWithQueryClient(
     <MemoryRouter>
       <SupervisionPage />
     </MemoryRouter>,
   );
-  expect(await screen.findByText(label)).toBeInTheDocument();
+  await userEvent.selectOptions(await screen.findByLabelText('Qué turnos ver'), 'problems');
+  expect(await screen.findByText(label, { selector: '[data-slot="badge"]' })).toBeInTheDocument();
 });
 
 it.each([
-  ['sincronizando', 'Sincronizando (quedan 2 eventos)'],
-  ['esperando_hasta', `Esperando sincronización hasta ${time('2030-01-01T18:20:00Z')}`],
+  ['sincronizando', 'Quedan 2 eventos'],
+  ['esperando_hasta', `Sincroniza hasta ${time('2030-01-01T18:20:00Z')}`],
 ])('muestra %s', async (status, expected) => {
   jest.mocked(apiGet).mockResolvedValue([
     {
-      ...row,
+      ...liveRow,
       syncStatus:
         status === 'sincronizando'
           ? { status, pendingCount: 2 }
@@ -417,10 +471,16 @@ it('soporta 100 turnos simultáneos', async () => {
   expect(await screen.findAllByRole('link', { name: /^Predio / })).toHaveLength(100);
 });
 
-it('filtra por rondas tardías y resume las ventanas en casilleros', async () => {
+it('junta las tardías en los problemas y resume las ventanas en casilleros', async () => {
   jest.mocked(apiGet).mockResolvedValue([
-    { ...row, windows: { complete: 2, late: 1, pending: 1 } },
-    { ...row, id: 's2', site: { id: 'p2', name: 'Torre Alvear' }, windows: { complete: 4 } },
+    { ...liveRow, windows: { complete: 2, late: 1, pending: 1 } },
+    {
+      ...liveRow,
+      syncStatus: null,
+      id: 's2',
+      site: { id: 'p2', name: 'Torre Alvear' },
+      windows: { complete: 4 },
+    },
   ] as never);
   renderWithQueryClient(
     <MemoryRouter>
@@ -429,9 +489,85 @@ it('filtra por rondas tardías y resume las ventanas en casilleros', async () =>
   );
   expect(await screen.findByRole('link', { name: 'Torre Alvear' })).toBeInTheDocument();
   expect(screen.getByRole('img', { name: /4 de 4 ventanas a tiempo/ })).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: 'Tardías' }));
+  await userEvent.selectOptions(screen.getByLabelText('Qué turnos ver'), 'problems');
   expect(screen.queryByRole('link', { name: 'Torre Alvear' })).not.toBeInTheDocument();
   expect(screen.getByText('Tardía', { selector: '[data-slot="badge"]' })).toBeInTheDocument();
+});
+
+it('una tardía que además perdió contacto muestra el sin contacto completo', async () => {
+  jest.mocked(apiGet).mockResolvedValue([{ ...liveRow, windows: { late: 1 } }] as never);
+  renderWithQueryClient(
+    <MemoryRouter>
+      <SupervisionPage />
+    </MemoryRouter>,
+  );
+  expect(
+    await screen.findByText(`Sin contacto desde ${time(row.syncStatus.since)} (quedan 2 eventos)`),
+  ).toBeInTheDocument();
+  expect(screen.getByText('Tardía', { selector: '[data-slot="badge"]' })).toBeInTheDocument();
+});
+
+it('un turno en curso sin sincronizar figura como problema con su sello', async () => {
+  jest
+    .mocked(apiGet)
+    .mockResolvedValue([{ ...liveRow, syncStatus: { status: 'sin_sincronizar' } }] as never);
+  renderWithQueryClient(
+    <MemoryRouter>
+      <SupervisionPage />
+    </MemoryRouter>,
+  );
+  expect(
+    await screen.findByText('Sin sincronizar', { selector: '[data-slot="badge"]' }),
+  ).toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByLabelText('Qué turnos ver'), 'problems');
+  expect(screen.getByRole('link', { name: 'Depósito Ruta 9' })).toBeInTheDocument();
+});
+
+it('un predio elegido que deja la lista no filtra ni se muestra, y vuelve si reaparece', async () => {
+  const other = {
+    ...liveRow,
+    id: 's2',
+    site: { id: 'p2', name: 'Torre Alvear' },
+    assignment: { guardId: 'g2', guard: { firstName: 'Ana', lastName: 'Paz' } },
+  };
+  let current: unknown[] = [liveRow, other];
+  jest.mocked(apiGet).mockImplementation(() => Promise.resolve(current as never));
+  function LiveList() {
+    useRealtime(true);
+    return <SupervisionPage />;
+  }
+  renderWithQueryClient(
+    <MemoryRouter>
+      <LiveList />
+    </MemoryRouter>,
+  );
+  await screen.findByRole('link', { name: 'Torre Alvear' });
+  await userEvent.selectOptions(screen.getByLabelText('Predio'), 'p2');
+  expect(screen.queryByRole('link', { name: 'Depósito Ruta 9' })).not.toBeInTheDocument();
+  current = [liveRow];
+  act(() => {
+    mockListeners.get('turno.actualizado')?.({ shiftId: 's1', siteId: 'p1' });
+  });
+  expect(await screen.findByRole('link', { name: 'Depósito Ruta 9' })).toBeInTheDocument();
+  expect(screen.getByLabelText('Predio')).toHaveValue('');
+});
+
+it('si no carga el turno, la sección sigue nombrada y ofrece reintentar', async () => {
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path) =>
+      path.endsWith('/detalle')
+        ? Promise.reject(new ApiError('caído', 500))
+        : Promise.resolve([] as never),
+    );
+  renderWithQueryClient(
+    <MemoryRouter>
+      <ShiftDetailPage />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByRole('region', { name: 'Detalle del turno' })).toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent('No pudimos cargar el turno.');
+  expect(screen.getByRole('button', { name: 'Reintentar' })).toBeInTheDocument();
 });
 
 it('arma la foja: camino, tabla de puntos con hora registrada y faltante tras el cierre', async () => {

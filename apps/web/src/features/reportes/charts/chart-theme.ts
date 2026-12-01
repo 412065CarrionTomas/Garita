@@ -83,7 +83,11 @@ export function ChartTooltip({
         { key: i, className: 'tabular-nums' },
         e.name != null &&
           createElement('span', { className: 'text-muted-foreground' }, `${e.name}: `),
-        createElement('span', { className: 'font-semibold' }, e.value),
+        createElement(
+          'span',
+          { className: 'font-semibold' },
+          typeof e.value === 'number' ? e.value.toLocaleString('es-AR') : e.value,
+        ),
       ),
     ),
   );

@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { noticeKey, MUTABLE_NOTICE_KINDS } from '@garita/shared';
-import type { NoticesQuery } from '@garita/shared';
+import type { MarkNoticesSeenRequest, NoticesQuery } from '@garita/shared';
 import { Prisma } from '../../generated/prisma/client';
 import { type NoticesPort, type RaiseNoticeInput } from '../../common/ports/notices.port';
 import { NOTIFICATIONS_PORT, type NotificationsPort } from '../../common/ports/notifications.port';
@@ -9,6 +9,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { suspendedVisibleShiftWhere } from '../auth/account-suspension.policy';
 import { TenantResourceService } from '../auth/tenant-resource.service';
+
+const MARK_SEEN_BATCH = 1000;
 
 @Injectable()
 export class NoticesService implements NoticesPort {
@@ -93,6 +95,8 @@ export class NoticesService implements NoticesPort {
       ...(query.status ? { status: query.status } : {}),
       ...(query.kind ? { kind: query.kind } : {}),
       ...(query.siteId ? { siteId: query.siteId } : {}),
+      ...(query.shiftId ? { shiftId: query.shiftId } : {}),
+      ...(query.seen === 'no' ? { views: { none: { userId } } } : {}),
     };
     const [items, total, openCount, unseenOpenCount] = await Promise.all([
       this.prisma.tenantPrisma.notice.findMany({
@@ -120,6 +124,32 @@ export class NoticesService implements NoticesPort {
       openCount,
       unseenOpenCount,
     };
+  }
+
+  /** Solo lo abierto: lo resuelto ya no espera que alguien lo vea. */
+  async markAllSeen(filters: MarkNoticesSeenRequest, user: AuthenticatedUser) {
+    const unseen = await this.prisma.tenantPrisma.notice.findMany({
+      where: {
+        ...(user.suspension ? { shift: suspendedVisibleShiftWhere(user) } : {}),
+        status: 'open',
+        ...(filters.kind ? { kind: filters.kind } : {}),
+        ...(filters.siteId ? { siteId: filters.siteId } : {}),
+        views: { none: { userId: user.userId } },
+      },
+      select: { id: true },
+    });
+    let count = 0;
+    // De a tandas: un solo alta con miles de filas puede superar el tope de parámetros de la base.
+    for (let from = 0; from < unseen.length; from += MARK_SEEN_BATCH) {
+      const created = await this.prisma.tenantPrisma.noticeView.createMany({
+        data: unseen
+          .slice(from, from + MARK_SEEN_BATCH)
+          .map(({ id }) => ({ noticeId: id, userId: user.userId, companyId: user.companyId })),
+        skipDuplicates: true,
+      });
+      count += created.count;
+    }
+    return { count };
   }
 
   async markSeen(id: string, user: AuthenticatedUser) {

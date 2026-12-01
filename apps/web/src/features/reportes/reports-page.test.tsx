@@ -1,5 +1,6 @@
-import { screen, within, waitFor, fireEvent } from '@testing-library/react';
+import { act, render, screen, within, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import { computeCompliance, type ComplianceReport } from '@garita/shared';
 import { apiGet } from '@/lib/api-client';
@@ -90,62 +91,54 @@ beforeEach(() => {
     return Promise.resolve(report);
   });
 });
-it('cada gráfico tiene título y tabla equivalente, aviso y pendientes con accesos', async () => {
-  const user = userEvent.setup();
+it('muestra indicadores, evolución, pendientes y puntos', async () => {
   renderWithQueryClient(
     <MemoryRouter>
       <ReportsPage />
     </MemoryRouter>,
   );
-  expect(await screen.findByText('2 en revisión · 0 sin sincronizar')).toBeInTheDocument();
-  // La aclaración para el cliente va al pie de los pendientes.
+  const kpi = (await screen.findByText('Cumplimiento', { selector: 'dt' })).parentElement;
+  if (!kpi) throw new Error('Falta el indicador de cumplimiento');
+  expect(within(kpi).getByText('90 %')).toBeInTheDocument();
   expect(
     await screen.findByText(/El cliente ve las rondas en revisión como en verificación/),
   ).toBeInTheDocument();
-  // El porcentaje del período va en la franja de indicadores, no en un gráfico de una sola barra.
-  const kpi = screen.getByText('Cumplimiento', { selector: 'dt' }).parentElement;
-  if (!kpi) throw new Error('Falta el indicador de cumplimiento');
-  expect(within(kpi).getByText('90 %')).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: 'Gráficos' }));
-  for (const title of [
-    'Rondas por estado',
-    'Evolución diaria del cumplimiento',
-    'Cumplimiento por predio',
-    'Cumplimiento por vigilador',
-  ]) {
-    expect(screen.getByRole('heading', { name: title })).toBeInTheDocument();
-    expect(screen.getByRole('table', { name: title })).toBeInTheDocument();
-  }
+  expect(screen.getByRole('region', { name: 'Evolución diaria' })).toBeInTheDocument();
+  // El gráfico va oculto para lectores de pantalla: su tabla es el texto alternativo.
+  expect(
+    screen.getByRole('table', { name: 'Evolución diaria del cumplimiento' }),
+  ).toBeInTheDocument();
   expect(await screen.findByText(/Repartidas entre 4 vigiladores/)).toBeInTheDocument();
   expect(screen.getByRole('link', { name: '1 turnos sin sincronizar' })).toHaveAttribute(
     'href',
     '/avisos?tipo=shift_unsynced',
   );
 });
-it('selecciona un segmento con teclado y muestra las ventanas y el enlace al turno', async () => {
+it('una cifra abre sus ventanas en un panel al costado, con teclado', async () => {
   const user = userEvent.setup();
   renderWithQueryClient(
     <MemoryRouter>
       <ReportsPage />
     </MemoryRouter>,
   );
-  await user.click(await screen.findByRole('button', { name: 'Gráficos' }));
-  const button = await screen.findByRole('button', { name: 'Ver ventanas: Completas sin demora' });
+  const button = await screen.findByRole('button', { name: '1 — ver no realizadas' });
   button.focus();
   await user.keyboard('{Enter}');
-  expect(await screen.findByRole('link', { name: 'Ver turno' })).toHaveAttribute(
-    'href',
-    '/supervision/turnos/s1',
-  );
-  // La lista de no realizadas pide solo ese estado y enlaza a la foja del turno.
-  expect(await screen.findByRole('link', { name: /Ver foja/ })).toHaveAttribute(
+  const panel = await screen.findByRole('dialog', { name: 'Ventanas · No realizadas' });
+  expect(await within(panel).findByRole('link', { name: 'Ver foja →' })).toHaveAttribute(
     'href',
     '/supervision/turnos/s1',
   );
   expect(apiGet).toHaveBeenCalledWith(
-    expect.stringContaining('estado=complete'),
+    expect.stringMatching(/estado=not_done&orden=desc&page=1&pageSize=10/),
     expect.anything(),
   );
+  // El estado ya lo dice el título: no se repite en cada fila.
+  expect(within(panel).queryByRole('columnheader', { name: 'Estado' })).not.toBeInTheDocument();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '2 en revisión' }));
+  expect(await screen.findByRole('dialog', { name: 'Ventanas · En revisión' })).toBeInTheDocument();
 });
 it('cada filtro consulta solo, sin botón, con el "hasta" incluido', async () => {
   const user = userEvent.setup();
@@ -176,6 +169,68 @@ it('cada filtro consulta solo, sin botón, con el "hasta" incluido', async () =>
     );
   });
 });
+it('limpiar con fechas propias y predio no pide puntos ni tiempos con el período viejo', async () => {
+  const user = userEvent.setup();
+  // Los informes responden con el período que pidieron; el de "limpiar" queda colgado hasta soltarlo.
+  let clearing = false;
+  let releaseCleared: (value: unknown) => void = () => undefined;
+  const base = jest.mocked(apiGet).getMockImplementation();
+  jest.mocked(apiGet).mockImplementation((path, schema) => {
+    if (clearing && path === '/reportes/rondas?')
+      return new Promise((resolve) => {
+        releaseCleared = resolve;
+      });
+    if (path.startsWith('/reportes/rondas?')) {
+      const params = new URLSearchParams(path.split('?')[1]);
+      return Promise.resolve({
+        ...report,
+        desde: params.get('desde') ?? report.desde,
+        hasta: params.get('hasta') ?? report.hasta,
+      });
+    }
+    return base ? base(path, schema) : Promise.resolve(report);
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <ReportsPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  await screen.findByText(/18 completas de 20/);
+  fireEvent.change(screen.getByLabelText('Hasta'), { target: { value: '2026-10-15' } });
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Predio' }), 'p1');
+  await waitFor(() => {
+    expect(apiGet).toHaveBeenCalledWith(
+      expect.stringContaining('desde=2026-10-01&hasta=2026-10-16&predio=p1'),
+      expect.anything(),
+    );
+  });
+  // El informe sin filtros ya no está en caché (pasó su tiempo de caché): al limpiar, espera la API.
+  client.removeQueries({ queryKey: ['reports', 'rounds', ''] });
+  jest.mocked(apiGet).mockClear();
+  clearing = true;
+  await user.click(screen.getByRole('button', { name: 'Limpiar filtros' }));
+  await waitFor(() => {
+    expect(apiGet).toHaveBeenCalledWith('/reportes/rondas?', expect.anything());
+  });
+  // Mientras llega el informe limpio, ningún pedido de período o predio sale con lo viejo.
+  const during = jest.mocked(apiGet).mock.calls.map(([path]) => path);
+  expect(during.filter((path) => /tiempos-de-respuesta|puntos-marcas/.test(path))).toEqual([]);
+  act(() => {
+    releaseCleared(report);
+  });
+  await waitFor(() => {
+    expect(apiGet).toHaveBeenCalledWith(
+      '/reportes/tiempos-de-respuesta?desde=2026-10-01&hasta=2026-11-01',
+      expect.anything(),
+    );
+  });
+  const calls = jest.mocked(apiGet).mock.calls.map(([path]) => path);
+  expect(calls.some((path) => path.includes('predio=') || path.includes('2026-10-16'))).toBe(false);
+});
+
 it('rechaza un período invertido antes de consultar la API', async () => {
   renderWithQueryClient(
     <MemoryRouter>
@@ -185,7 +240,7 @@ it('rechaza un período invertido antes de consultar la API', async () => {
   await screen.findByText(/18 completas de 20/);
   jest.mocked(apiGet).mockClear();
   fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2026-12-01' } });
-  expect(await screen.findByRole('alert')).toHaveTextContent('Ingresá un período válido');
+  expect(await screen.findByRole('alert')).toHaveTextContent('va antes');
   expect(apiGet).not.toHaveBeenCalled();
 });
 
@@ -213,10 +268,14 @@ describe('vistas del cumplimiento', () => {
       if (!found) throw new Error(`Falta la fila ${index}`);
       return found;
     };
-    expect(within(row(1)).queryByText('REVISAR')).not.toBeInTheDocument();
-    expect(within(row(2)).getByText('REVISAR')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Tabla' })).toHaveAttribute('aria-pressed', 'true');
-    await user_clickVer(row(2));
+    // Lo que peor anda, primero.
+    expect(within(row(1)).getByText('REVISAR')).toBeInTheDocument();
+    expect(within(row(2)).queryByText('REVISAR')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Por predio' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await user_clickVer(row(1));
   });
 
   async function user_clickVer(row: HTMLElement) {
@@ -224,15 +283,20 @@ describe('vistas del cumplimiento', () => {
     expect(apiGet).toHaveBeenCalledWith(expect.stringContaining('predio=p2'), expect.anything());
   }
 
-  it('muestra la grilla por día y recuerda la última vista', async () => {
+  it('cambia entre predio, vigilador y día, y recuerda la última vista', async () => {
     const user = userEvent.setup();
     const first = renderPage();
-    await user.click(await screen.findByRole('button', { name: 'Grilla' }));
-    expect(screen.getByRole('list', { name: 'Ventanas por día' })).toBeInTheDocument();
-    expect(localStorage.getItem('garita-cumplimiento-vista')).toBe('grilla');
+    await user.click(await screen.findByRole('button', { name: 'Por vigilador' }));
+    const guards = screen.getByRole('table', { name: 'Cumplimiento por vigilador' });
+    expect(within(guards).getByText('Pedro (desactivado)')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Por día' }));
+    expect(screen.getByRole('table', { name: 'Cumplimiento por día' })).toHaveTextContent(
+      '01/10/2026',
+    );
+    expect(localStorage.getItem('garita-cumplimiento-vista')).toBe('dia');
     first.unmount();
     renderPage();
-    expect(await screen.findByRole('list', { name: 'Ventanas por día' })).toBeInTheDocument();
+    expect(await screen.findByRole('table', { name: 'Cumplimiento por día' })).toBeInTheDocument();
   });
 
   it('sigue funcionando si el almacenamiento falla', async () => {
@@ -244,8 +308,8 @@ describe('vistas del cumplimiento', () => {
       throw new Error('bloqueado');
     });
     renderPage();
-    await user.click(await screen.findByRole('button', { name: 'Grilla' }));
-    expect(screen.getByRole('button', { name: 'Grilla' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(await screen.findByRole('button', { name: 'Por día' }));
+    expect(screen.getByRole('button', { name: 'Por día' })).toHaveAttribute('aria-pressed', 'true');
     jest.restoreAllMocks();
   });
 
@@ -266,4 +330,29 @@ describe('vistas del cumplimiento', () => {
     await user.click(screen.getByRole('button', { name: '7 días' }));
     expect(screen.getByRole('button', { name: '7 días' })).toHaveAttribute('aria-pressed', 'false');
   });
+});
+
+it('cambiar el predio pide cada informe una sola vez, con el período por defecto', async () => {
+  const user = userEvent.setup();
+  renderWithQueryClient(
+    <MemoryRouter>
+      <ReportsPage />
+    </MemoryRouter>,
+  );
+  await screen.findByText(/18 completas de 20/);
+  await screen.findByText(/Repartidas entre 4 vigiladores/);
+  jest.mocked(apiGet).mockClear();
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Predio' }), 'p1');
+  await waitFor(() => {
+    expect(apiGet).toHaveBeenCalledWith(
+      '/reportes/puntos-marcas-frecuentes?desde=2026-10-01&hasta=2026-11-01&predio=p1',
+      expect.anything(),
+    );
+  });
+  const calls = jest.mocked(apiGet).mock.calls.map(([path]) => path);
+  expect(calls.filter((path) => path.includes('tiempos-de-respuesta'))).toEqual([
+    '/reportes/tiempos-de-respuesta?desde=2026-10-01&hasta=2026-11-01&predio=p1',
+  ]);
+  expect(calls.filter((path) => path.includes('puntos-marcas'))).toHaveLength(1);
+  expect(calls.some((path) => path.includes('?&'))).toBe(false);
 });

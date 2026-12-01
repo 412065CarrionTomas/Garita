@@ -225,7 +225,7 @@ export const faqEntries: readonly FaqEntry[] = [
       'El aviso sigue apareciendo en **Avisos**. Los demás no se pueden silenciar porque indican un predio sin cobertura.',
     ],
     audiences: ['admin', 'supervisor'],
-    link: { path: '/avisos/preferencias', label: 'Preferencias de notificación' },
+    link: { path: '/preferencias', label: 'Preferencias de notificación' },
   },
   {
     id: 'review-round-records',

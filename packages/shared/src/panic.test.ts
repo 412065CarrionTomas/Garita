@@ -1,4 +1,4 @@
-import { buildPanicSms, panicShortId, parsePanicSms } from './panic';
+import { buildPanicSms, panicAlertsQuerySchema, panicShortId, parsePanicSms } from './panic';
 
 const alertId = 'a7c2e91f-3b4d-4e5f-8a6b-7c8d9e0f1a2b';
 
@@ -55,5 +55,16 @@ describe('SMS de pánico', () => {
       longitude: -64.18877,
     });
     expect(parsePanicSms('Hola, todo bien?')).toBeNull();
+  });
+});
+
+describe('filtros de la bandeja de pánico', () => {
+  it('rechaza un rango con "desde" posterior a "hasta" y acepta el de un solo día', () => {
+    expect(
+      panicAlertsQuerySchema.safeParse({ desde: '2026-05-10', hasta: '2026-05-01' }).success,
+    ).toBe(false);
+    expect(
+      panicAlertsQuerySchema.safeParse({ desde: '2026-05-10', hasta: '2026-05-10' }).success,
+    ).toBe(true);
   });
 });

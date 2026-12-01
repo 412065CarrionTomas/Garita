@@ -16,6 +16,7 @@ import { AddressSearch } from '../mapa/address-search';
 import { SiteLocation } from '../mapa/site-location';
 import { SitesMap } from '../mapa/sites-map';
 import { fetchStreetAddress } from '../mapa/photon';
+import { FloatingNotice } from '@/components/floating-notice';
 import { DataTable, type DataColumn } from '@/components/data-table';
 
 import { Alert } from '@/components/ui/alert';
@@ -161,6 +162,10 @@ function NumberField({
     />
   );
 }
+
+const SAVED = 'Punto guardado.';
+const QR_RENEWED = 'QR regenerado. Imprimí un sticker nuevo.';
+const SUCCESS_MESSAGES = new Set([SAVED, QR_RENEWED]);
 
 export function CheckpointsPanel({ site, actions }: SiteProps) {
   const { user } = useAuth();
@@ -316,7 +321,7 @@ export function CheckpointsPanel({ site, actions }: SiteProps) {
       setEditingId(undefined);
       setForm(emptyForm);
       setFormOpen(false);
-      setMessage('Punto guardado.');
+      setMessage(SAVED);
       await points.refetch();
     } catch (error) {
       if (errorCode(error) === 'CHECKPOINT_LOCATION_REQUIRES_CONFIRMATION') {
@@ -466,7 +471,7 @@ export function CheckpointsPanel({ site, actions }: SiteProps) {
             {point.name}
             {point.isIndoor ? ' · Interior' : ''}
           </span>
-          <span className="block truncate text-xs text-muted-foreground tabular-nums">
+          <span className="block truncate text-sm text-muted-foreground tabular-nums">
             {locationLabel(point)}
           </span>
         </>
@@ -543,7 +548,7 @@ export function CheckpointsPanel({ site, actions }: SiteProps) {
                               )
                                 .then(async () => {
                                   await points.refetch();
-                                  setMessage('QR regenerado. Imprimí un sticker nuevo.');
+                                  setMessage(QR_RENEWED);
                                 })
                                 .catch(() => {
                                   setMessage('No se pudo regenerar el QR. Intentá de nuevo.');
@@ -780,7 +785,16 @@ export function CheckpointsPanel({ site, actions }: SiteProps) {
               </form>
             </DialogContent>
           </Dialog>
-          {!formOpen && message && <p role="status">{message}</p>}
+          {!formOpen && message && (
+            <FloatingNotice
+              key={message}
+              text={message}
+              tone={SUCCESS_MESSAGES.has(message) ? 'info' : 'danger'}
+              onClose={() => {
+                setMessage('');
+              }}
+            />
+          )}
           {points.isPending ? (
             <p role="status">Cargando puntos…</p>
           ) : points.isError ? (
@@ -794,7 +808,7 @@ export function CheckpointsPanel({ site, actions }: SiteProps) {
                 >
                   {canArrange && (
                     // Apoyado en la línea de la cabecera, justo arriba del mapa.
-                    <p className="absolute bottom-full left-0 mb-1 text-xs text-muted-foreground">
+                    <p className="absolute bottom-full left-0 mb-1 text-sm text-muted-foreground">
                       {draft ? (
                         'Arrastrá los pines o tocá un número para cambiarlo.'
                       ) : (
