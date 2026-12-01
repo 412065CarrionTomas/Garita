@@ -89,7 +89,7 @@ export function GuardMenu({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Cerrar menú"
-          style={[styles.fill, styles.scrim, { backgroundColor: colors.foreground }]}
+          style={[styles.fill, styles.scrim, { backgroundColor: colors.bar }]}
           onPress={onClose}
         />
       </View>
@@ -100,6 +100,6 @@ export function GuardMenu({
 const styles = StyleSheet.create({
   root: { flex: 1, flexDirection: 'row' },
   fill: { flex: 1 },
-  scrim: { opacity: 0.4 },
+  scrim: { opacity: 0.7 },
   panel: { width: '82%', padding: space[5], gap: space[4], borderRightWidth: 1.5 },
 });
