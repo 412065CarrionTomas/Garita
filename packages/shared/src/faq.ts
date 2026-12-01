@@ -807,7 +807,7 @@ export const faqEntries: readonly FaqEntry[] = [
     topic: 'Turnos',
     question: '¿Cómo sé qué puntos me faltan en la ronda?',
     answer: [
-      'En **Ronda** ves cada ronda con su ventana activa y los puntos pendientes en orden. El bloque **Cierre de turno** muestra el estado de cada ventana (**A tiempo**, **Tarde**, **No realizada** y otros).',
+      'En **Ronda** ves cada ronda con su ventana activa y los puntos pendientes en orden. Al tocar **Cerrar turno** ves el estado de cada ventana (**A tiempo**, **Tarde**, **No realizada** y otros).',
       'Se actualiza sola cada minuto y después de cada escaneo, aun sin señal.',
     ],
     audiences: ['guard'],
@@ -817,7 +817,7 @@ export const faqEntries: readonly FaqEntry[] = [
     topic: 'Turnos',
     question: '¿Cómo cierro mi turno?',
     answer: [
-      'En **Ronda**, bajá hasta **Cierre de turno** y tocá **Cerrar turno**. Si todavía no es la hora de fin, escribí un **Motivo del cierre anticipado**.',
+      'En **Ronda**, bajá hasta el final y tocá **Cerrar turno**. Si todavía no es la hora de fin, escribí un **Motivo del cierre anticipado**. Después tocá **Confirmar cierre**.',
       'Podés cerrarlo sin señal: queda **Cerrado, pendiente de envío** hasta que vuelva la conexión.',
     ],
     audiences: ['guard'],

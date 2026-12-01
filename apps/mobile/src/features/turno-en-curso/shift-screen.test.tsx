@@ -5,7 +5,7 @@ import type { PendingFieldEvent, ShiftOfflineData } from '@garita/shared';
 import { createDefaultFieldRepository } from '@/lib/db/database';
 import { apiGet } from '@/lib/api-client';
 import { ShiftScreen } from './shift-screen';
-import { beginShift } from './actions';
+import { beginShift, finishShift } from './actions';
 
 jest.mock('@/lib/db/database', () => ({ createDefaultFieldRepository: jest.fn() }));
 jest.mock('@/lib/api-client', () => ({ apiGet: jest.fn() }));
@@ -106,16 +106,16 @@ describe('<ShiftScreen />', () => {
       await Promise.resolve();
     });
     expect(await screen.findByText('Predio A')).toBeOnTheScreen();
-    expect(
-      screen.getByText(/^0 de 2 puntos · Ventana [0-9]{2}:[0-9]{2}–[0-9]{2}:[0-9]{2}$/),
-    ).toBeOnTheScreen();
+    expect(screen.getByText('0 de 2 puntos')).toBeOnTheScreen();
+    expect(screen.getByText('Ventana activa')).toBeOnTheScreen();
+    expect(screen.getByText('Termina en 2 h')).toBeOnTheScreen();
     expect(
       screen.getAllByLabelText(/^Punto [0-9]/).map((item) => item.props.accessibilityLabel),
     ).toEqual(['Punto 1, Acceso, Ahora', 'Punto 2, Portón, Pendiente']);
     expect(apiGet).not.toHaveBeenCalled();
     expect(screen.getAllByText('En curso').length).toBeGreaterThan(0);
-    expect(screen.getByText('Cierre de turno')).toBeOnTheScreen();
-    expect(screen.getByText('0 de 1 ventanas completas')).toBeOnTheScreen();
+    expect(screen.queryByText('0 de 1 ventanas completas')).toBeNull();
+    expect(screen.queryByText(/pendientes? de envío/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Escanear Acceso' })).toHaveStyle({
       backgroundColor: colors.light.primary,
     });
@@ -318,7 +318,7 @@ describe('<ShiftScreen />', () => {
     await act(async () => {
       await fireEvent.press(screen.getByRole('button', { name: 'Recuperar turno' }));
     });
-    expect(await screen.findByText('Cierre de turno')).toBeOnTheScreen();
+    expect(await screen.findByRole('button', { name: 'Cerrar turno' })).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: 'Recuperar turno' })).toBeNull();
   });
   it('sends the guard to the supervisor when the shift to recover already ended', async () => {
@@ -346,8 +346,46 @@ describe('<ShiftScreen />', () => {
     await render(<ShiftScreen shiftId="shift-1" />);
     expect(await screen.findByText('Atrasada')).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Escanear Acceso' })).toBeOnTheScreen();
+    await act(async () => {
+      await fireEvent.press(screen.getByRole('button', { name: 'Cerrar turno' }));
+    });
     expect(screen.getByText('0 de 1 ventanas completas')).toBeOnTheScreen();
     expect(screen.queryByText('No realizada')).toBeNull();
+  });
+  it('tells when the next window starts if none is active', async () => {
+    repository.getShiftData.mockResolvedValue({
+      ...data,
+      windows: [{ ...data.windows[0]!, startUtc: new Date(Date.now() + 5 * 60_000).toISOString() }],
+    });
+    await render(<ShiftScreen shiftId="shift-1" />);
+    expect(await screen.findByText('Próxima ventana')).toBeOnTheScreen();
+    expect(screen.getByText(/^Empieza en [56] min\./)).toBeOnTheScreen();
+    expect(screen.getByLabelText('Punto 1, Acceso, Pendiente')).toBeOnTheScreen();
+  });
+  it('closes the shift from a sheet that asks for the reason and shows the error', async () => {
+    jest.mocked(finishShift).mockResolvedValueOnce({ status: 'error', message: 'Sin espacio' });
+    await render(<ShiftScreen shiftId="shift-1" />);
+    await act(async () => {
+      await fireEvent.press(await screen.findByRole('button', { name: 'Cerrar turno' }));
+    });
+    expect(screen.getByRole('button', { name: 'Confirmar cierre' })).toBeDisabled();
+    await act(async () => {
+      await fireEvent.changeText(
+        screen.getByLabelText('Motivo del cierre anticipado'),
+        'Relevo solicitado',
+      );
+    });
+    await act(async () => {
+      await fireEvent.press(screen.getByRole('button', { name: 'Confirmar cierre' }));
+    });
+    expect(finishShift).toHaveBeenCalledWith(data, 'Relevo solicitado');
+    expect(await screen.findByText('Sin espacio')).toBeOnTheScreen();
+    jest.mocked(finishShift).mockResolvedValueOnce({ status: 'closed_pending' });
+    await act(async () => {
+      await fireEvent.press(screen.getByRole('button', { name: 'Confirmar cierre' }));
+    });
+    expect(screen.queryByRole('button', { name: 'Confirmar cierre' })).toBeNull();
+    expect(screen.getByText('Turno cerrado, pendiente de envío.')).toBeOnTheScreen();
   });
   it('shows round complete when all rounds with a current window are complete', async () => {
     repository.getShiftData.mockResolvedValue({

@@ -13,10 +13,10 @@ import { useRouter } from 'expo-router';
 import type { ShiftOfflineData } from '@garita/shared';
 import { colors as palettes, radius, space, touch } from '@garita/tokens';
 import { Banner, Button, Card, Loading, Screen, Text } from '@/ui';
-import type { Tone } from '@/ui';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { createDefaultFieldRepository } from '@/lib/db/database';
 import { NfcReader } from './nfc-reader';
+import { resultTone } from './result-tone';
 import { processScan, type ScanActionResult } from './scan-action';
 
 export interface ScannerScreenProps {
@@ -287,13 +287,6 @@ export function ScannerScreen({ shiftData: initialShiftData, onScanComplete }: S
 
 // La cámara conserva la paleta oscura aunque la app use el tema claro.
 const cameraColors = palettes.dark;
-/** Éxito en verde, demora en ámbar, repetido en azul; lo rechazado o fallido, en rojo. */
-function resultTone(status: ScanActionResult['status']): Tone {
-  if (status === 'counted') return 'success';
-  if (status === 'out_of_window' || status === 'too_soon') return 'warning';
-  if (status === 'already_recorded') return 'info';
-  return 'danger';
-}
 
 const cameraControlStyle = {
   backgroundColor: `${cameraColors.background}D9`,
