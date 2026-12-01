@@ -167,6 +167,35 @@ describe('shift execution actions', () => {
     expect(reconcilePanicNotification).toHaveBeenCalledTimes(1);
   });
 
+  it('reports the stage that failed after the server started, without the token', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const cred = { token: 'tok-secret', expiresAt: '2030-01-08T22:00:00.000Z' };
+    const started = jest.fn(async () => ({
+      status: 'in_progress' as const,
+      startedAt: '2030-01-01T22:00:00.000Z',
+      lateStartMinutes: null,
+      data: shiftData,
+      credential: cred,
+    }));
+    const begin = () => beginShift('shift-1', shiftData.shift.startsAt, shiftData.shift.endsAt);
+    setup({
+      start: started,
+      saveCredential: jest.fn().mockRejectedValue(new Error('fallo con tok-secret')),
+    });
+    await expect(begin()).resolves.toMatchObject({ status: 'error', started: true });
+    expect(JSON.stringify(warn.mock.calls)).toContain('credencial');
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('tok-secret');
+    setup({ start: started });
+    warn.mockImplementation(() => undefined);
+    repo.saveShiftData.mockRejectedValueOnce(new Error('disk full'));
+    await expect(begin()).resolves.toMatchObject({ status: 'error', started: true });
+    expect(warn).toHaveBeenCalledWith(
+      'shift.start_failed',
+      expect.objectContaining({ stage: 'base_local', message: 'disk full' }),
+    );
+    warn.mockRestore();
+  });
+
   it('maps reassigned errors and keeps the local expired-end check', async () => {
     setup({
       start: jest

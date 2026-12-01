@@ -299,7 +299,7 @@ describe('<ShiftScreen />', () => {
       expect(screen.getAllByText('En curso')[0]).toHaveStyle({ color: palette.primaryForeground });
     }
   });
-  it('explains missing local data for an in-progress assignment without offering a second start', async () => {
+  it('recovers an in-progress shift whose local data is missing', async () => {
     repository.getShiftData.mockResolvedValue(null as never);
     jest.mocked(apiGet).mockResolvedValue([
       {
@@ -312,9 +312,30 @@ describe('<ShiftScreen />', () => {
       },
     ]);
     await render(<ShiftScreen shiftId="shift-1" />);
-    expect(await screen.findByText(/Contactá a tu supervisor/)).toBeOnTheScreen();
+    expect(await screen.findByText(/faltan sus datos en este celular/)).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: 'Iniciar turno' })).toBeNull();
-    expect(beginShift).not.toHaveBeenCalled();
+    jest.mocked(beginShift).mockResolvedValue({ status: 'started', data, late: false });
+    await act(async () => {
+      await fireEvent.press(screen.getByRole('button', { name: 'Recuperar turno' }));
+    });
+    expect(await screen.findByText('Cierre de turno')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Recuperar turno' })).toBeNull();
+  });
+  it('sends the guard to the supervisor when the shift to recover already ended', async () => {
+    repository.getShiftData.mockResolvedValue(null as never);
+    jest.mocked(apiGet).mockResolvedValue([
+      {
+        id: 'shift-1',
+        status: 'in_progress',
+        startsAt: windowStartUtc,
+        endsAt: new Date(Date.now() - 60_000).toISOString(),
+        site: { name: 'Predio A' },
+        assignments: [{ startsAt: windowStartUtc }],
+      },
+    ]);
+    await render(<ShiftScreen shiftId="shift-1" />);
+    expect(await screen.findByText(/Contactá a tu supervisor/)).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Recuperar turno' })).toBeNull();
   });
   it('keeps an incomplete grace window overdue, without counting it complete', async () => {
     const graceData = {

@@ -107,3 +107,41 @@ it.each([
     );
   },
 );
+
+it('cierra un turno en curso desde el panel, con motivo', async () => {
+  let status = 'in_progress';
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path) =>
+      Promise.resolve(
+        (path.startsWith('/avisos')
+          ? { items: [], openCount: 0, unseenOpenCount: 0 }
+          : path === '/predios'
+            ? []
+            : { ...detail, status }) as never,
+      ),
+    );
+  jest.mocked(apiPost).mockImplementation(() => {
+    status = 'closed';
+    return Promise.resolve({ shiftId: 's1' });
+  });
+  renderWithQueryClient(
+    <MemoryRouter>
+      <ShiftDetailPage />
+    </MemoryRouter>,
+  );
+  await userEvent.click(await screen.findByRole('button', { name: 'Cerrar turno' }));
+  const dialog = screen.getByRole('dialog');
+  await userEvent.type(screen.getByLabelText('Motivo del cierre'), 'Perdió el celular');
+  await userEvent.click(screen.getByLabelText('Confirmo el cierre de este turno'));
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Cerrar turno' }));
+  await waitFor(() => {
+    expect(screen.queryByRole('button', { name: 'Cerrar turno' })).not.toBeInTheDocument();
+  });
+  expect(apiPost).toHaveBeenCalledWith(
+    '/turnos/s1/cerrar-administrativo',
+    { reason: 'Perdió el celular' },
+    expect.anything(),
+    expect.anything(),
+  );
+});

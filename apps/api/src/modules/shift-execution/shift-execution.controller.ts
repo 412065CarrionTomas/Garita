@@ -89,4 +89,24 @@ export class ShiftExecutionController {
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     return this.execution.closeWithoutData(id, parsed.data.reason, user);
   }
+
+  @Post('cerrar-administrativo')
+  @Roles('admin', 'supervisor')
+  @ApiOperation({ summary: 'Cierra desde el panel un turno en curso, con motivo' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['reason'],
+      properties: { reason: { type: 'string', minLength: 5, maxLength: 500 } },
+    },
+  })
+  @ApiConflictResponse({ description: 'El turno no está en curso' })
+  closeFromPanel(
+    @Param('id') id: string,
+    @Body() raw: unknown,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const { reason } = parseOrBadRequest(closeWithoutDataRequestSchema, raw);
+    return this.execution.closeFromPanel(id, reason, user);
+  }
 }

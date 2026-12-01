@@ -163,9 +163,13 @@ export function ShiftScreen({ shiftId }: { shiftId: string }) {
       else if (result.status === 'started') {
         setData(result.data);
         setMessage(result.late ? 'Turno iniciado con demora.' : 'Turno iniciado.');
-      } else if (result.status === 'error') setMessage(result.message);
+      } else if (result.status === 'error') {
+        // Ya está en curso en el servidor: se actualiza para ofrecer recuperarlo.
+        if (result.started) await load();
+        setMessage(result.message);
+      }
     } catch {
-      setMessage('No pudimos guardar el turno en el celular. Volvé a intentar.');
+      setMessage('No pudimos iniciar el turno. Volvé a intentar.');
     } finally {
       setBusy(false);
     }
@@ -312,9 +316,16 @@ export function ShiftScreen({ shiftId }: { shiftId: string }) {
           )}
         </Card>
       )}
-      {!data && scheduled && scheduled.status !== 'in_progress' && (
+      {!data && scheduled?.status === 'in_progress' && (
+        <Banner tone="warning" role="text">
+          {startAllowed
+            ? 'Tu turno está en curso, pero faltan sus datos en este celular. Recuperalo para seguir. Si lo iniciaste en otro celular, seguí en ese.'
+            : 'Tu turno está en curso, pero faltan sus datos en este celular. Contactá a tu supervisor para cerrarlo.'}
+        </Banner>
+      )}
+      {!data && scheduled && (startAllowed || scheduled.status !== 'in_progress') && (
         <Button
-          label="Iniciar turno"
+          label={scheduled.status === 'in_progress' ? 'Recuperar turno' : 'Iniciar turno'}
           size="lg"
           disabled={busy || !startAllowed}
           onPress={() => void start()}
@@ -526,12 +537,6 @@ export function ShiftScreen({ shiftId }: { shiftId: string }) {
             </>
           )}
         </>
-      )}
-      {!data && scheduled?.status === 'in_progress' && (
-        <Banner tone="warning" role="text">
-          Tu turno está en curso, pero faltan sus datos en este celular. Contactá a tu supervisor
-          para continuar.
-        </Banner>
       )}
       {!!message && (
         <Text accessibilityLiveRegion="polite" accessibilityRole="alert">
