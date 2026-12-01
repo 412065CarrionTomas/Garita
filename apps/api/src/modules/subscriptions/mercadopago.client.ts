@@ -142,10 +142,10 @@ export class MercadoPagoClient {
   async searchAuthorizedPayments(preapprovalId: string): Promise<MercadoPagoAuthorizedPayment[]> {
     const payments: MercadoPagoAuthorizedPayment[] = [];
     for (let offset = 0; ;) {
+      // Sin limit: Mercado Pago rechaza con 400 el de 20 y usa su propio tamaño de página.
       const query = new URLSearchParams({
         preapproval_id: preapprovalId,
         offset: String(offset),
-        limit: '20',
       });
       const page = await this.request(
         'GET',
