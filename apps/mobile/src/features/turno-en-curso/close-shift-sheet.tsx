@@ -63,9 +63,7 @@ export function CloseShiftSheet({
   return (
     <Modal visible transparent animationType="slide" onRequestClose={dismiss}>
       <KeyboardAvoidingView style={styles.backdrop} behavior="padding">
-        <View
-          style={[StyleSheet.absoluteFill, styles.scrim, { backgroundColor: colors.foreground }]}
-        />
+        <View style={[StyleSheet.absoluteFill, styles.scrim, { backgroundColor: colors.bar }]} />
         <SafeAreaView
           edges={['bottom']}
           accessibilityViewIsModal
@@ -128,7 +126,7 @@ export function CloseShiftSheet({
 
 const styles = StyleSheet.create({
   backdrop: { flex: 1, justifyContent: 'flex-end' },
-  scrim: { opacity: 0.4 },
+  scrim: { opacity: 0.7 },
   sheet: {
     maxHeight: '90%',
     borderTopWidth: 1.5,
