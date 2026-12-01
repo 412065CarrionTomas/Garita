@@ -412,6 +412,21 @@ describe('SyncService (HU-13)', () => {
     expect(timersScheduled.map(({ ms }) => ms)).toEqual([0]);
   });
 
+  it('si el envío se corta con un error inesperado, tampoco pierde el pedido', async () => {
+    setSyncServiceForTesting({
+      online: async () => true,
+      repository: async () => {
+        await processSyncQueue();
+        throw new Error('base');
+      },
+      setTimeout: (fn, ms) => timersScheduled.push({ fn, ms }),
+      clearTimeout: () => {},
+    });
+    await expect(processSyncQueue()).rejects.toThrow('base');
+    await expect(processSyncQueue()).rejects.toThrow('base');
+    expect(timersScheduled.map(({ ms }) => ms)).toEqual([0, 0]);
+  });
+
   it('no envía una lectura que espera su ubicación ni lo que sigue', async () => {
     const ids = ['1', '2', '3'].map((n) => `00000000-0000-4000-8000-00000000000${n}`);
     for (const [index, id] of ids.entries())

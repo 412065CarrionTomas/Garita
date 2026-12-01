@@ -345,7 +345,10 @@ describe('scan-action: processScan', () => {
 
   it('si una lectura falla, la siguiente va por la cola y no la adelanta', async () => {
     const ids = ['0199c2c6-958d-7a4a-9f4f-f2ca1b852041', '0199c2c6-958d-7a4a-9f4f-f2ca1b852042'];
-    const triggerSync = jest.fn();
+    // Al avisarle a la cola, las lecturas ya están liberadas.
+    const triggerSync = jest.fn(() => {
+      expect(sendableEvents(mockRepo.pendingEvents)).toEqual(mockRepo.pendingEvents);
+    });
     setScanActionsForTesting({
       uuid: jest.fn().mockReturnValueOnce(ids[0]).mockReturnValueOnce(ids[1]),
       triggerSync,

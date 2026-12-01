@@ -390,11 +390,10 @@ export async function processSyncQueue(): Promise<{
   } finally {
     isSyncing = false;
     notifySyncState();
+    // Si falló el envío, ya quedó programado el reintento con su espera.
+    if (syncAgain && overallSuccess) scheduleRetry(0);
+    syncAgain = false;
   }
-
-  // Si falló, ya quedó programado el reintento con su espera.
-  if (syncAgain && overallSuccess) scheduleRetry(0);
-  syncAgain = false;
 
   void processIncidentPhotos();
 

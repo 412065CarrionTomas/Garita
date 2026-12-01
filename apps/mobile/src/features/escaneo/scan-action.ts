@@ -442,6 +442,11 @@ async function deliverScan(
   repository: FieldRepository,
   d: ScanActionsDependencies,
 ): Promise<CheckpointRecordResponse | null> {
+  // Se libera antes de avisar: si no, la cola podría correr con la lectura todavía retenida.
+  const resync = () => {
+    releaseEvent(request.recordId);
+    d.triggerSync();
+  };
   try {
     // Con algo anterior sin enviar, va todo por la cola, que respeta el orden.
     const [next] = await repository.listPendingEvents({ limit: 1 });
@@ -466,13 +471,13 @@ async function deliverScan(
       if (syncedUntil) await repository.setSyncMeta('synced_until', syncedUntil);
       await repository.setSyncMeta('last_sync_at', d.now().toISOString());
       notifySyncState();
-      if (pending.length > 0) d.triggerSync();
+      if (pending.length > 0) resync();
       return response;
     }
   } catch {
     // El evento persiste hasta que la cola confirme la entrega.
   }
-  d.triggerSync();
+  resync();
   return null;
 }
 
