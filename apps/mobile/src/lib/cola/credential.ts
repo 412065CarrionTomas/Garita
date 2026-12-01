@@ -1,7 +1,8 @@
 import * as SecureStore from 'expo-secure-store';
 import { shiftCredentialSchema, type ShiftCredential } from '@garita/shared';
 
-const SHIFT_CREDENTIAL_KEY = 'garita:shift-credential';
+// SecureStore solo admite letras, números, ".", "-" y "_" en las claves.
+const SHIFT_CREDENTIAL_KEY = 'garita.shift-credential';
 
 interface CredentialStoreDependencies {
   setItem(key: string, value: string): Promise<void>;
