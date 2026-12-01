@@ -97,7 +97,7 @@ function evidence(record: ReviewRecord, flag: ReviewRecord['flags'][number]): st
     const distance = num(d.distanceMeters) ?? record.distanceMeters;
     const radius = num(d.toleranceRadiusMeters) ?? record.radiusMeters;
     const accuracy = num(d.accuracyMeters) ?? num(record.accuracyMeters);
-    if (distance === null) return ['Sin ubicación en la lectura'];
+    if (distance === null) return ['Sin coordenadas en la lectura'];
     return [
       `${meters(distance)} del punto`,
       `radio ${String(radius)} m`,
@@ -193,7 +193,7 @@ function RecordCard({
       </div>
       <ul className="mt-2.5 space-y-2 pl-11">
         {flags.map((flag) => {
-          const { label, meaning } = flagLabel(flag.type);
+          const { label, meaning } = flagLabel(flag.type, flag.reason);
           const facts = evidence(record, flag);
           return (
             <li key={flag.type} className="space-y-1">

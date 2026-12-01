@@ -107,6 +107,31 @@ it('abre la primera ventana con el vigilador, la evidencia y los antecedentes', 
   expect(screen.getAllByText('Juan Gómez').length).toBeGreaterThan(0);
 });
 
+it('distingue la falta de señal GPS de una posición imprecisa', async () => {
+  const unverifiable = (reason: string) => ({
+    type: 'location_unverifiable',
+    severity: 'leve',
+    reason,
+    details: null,
+  });
+  renderPage('w1', {
+    ...detail,
+    records: [
+      {
+        ...record,
+        accuracyMeters: null,
+        distanceMeters: null,
+        flags: [unverifiable('no_gps_fix')],
+      },
+      { ...record, id: 'r2', accuracyMeters: 150, flags: [unverifiable('low_accuracy')] },
+    ],
+  });
+  expect(await screen.findByText('Sin señal GPS')).toBeVisible();
+  expect(screen.getByText('Sin coordenadas en la lectura')).toBeVisible();
+  expect(screen.getByText('GPS impreciso')).toBeVisible();
+  expect(screen.getByText('precisión ± 150 m')).toBeVisible();
+});
+
 it('filtra la bandeja con la búsqueda', async () => {
   const user = userEvent.setup();
   renderPage();
