@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { compareValues, isEmpty, type DataColumnType, type SortValue } from '@/lib/compare-values';
+import { Pagination } from '@/components/pagination';
+import { DEFAULT_PAGE_SIZE, lastPage, type PageSize } from '@/lib/page-items';
 import {
   Table,
   TableBody,
@@ -71,6 +73,7 @@ export function DataTable<T>({
   sortable = true,
   sort: serverSort,
   onSortChange,
+  paginated,
 }: {
   columns: DataColumn<T>[];
   rows: T[];
@@ -86,7 +89,14 @@ export function DataTable<T>({
    */
   sort?: DataSort;
   onSortChange?: (sort: DataSort) => void;
+  /**
+   * Nombre de lo que se lista ("predios"): pagina acá mismo las filas que ya llegaron todas, después
+   * de ordenarlas. Las listas paginadas en el servidor usan `Pagination` por su cuenta.
+   */
+  paginated?: string;
 }) {
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
   const [order, setOrder] = useState(() => columns.map((column) => column.id));
   // Solo los anchos que eligió el usuario; el inicial sale de cada columna (ver `fixedWidth`).
   const [widths, setWidths] = useState<Record<string, number>>({});
@@ -125,6 +135,10 @@ export function DataTable<T>({
       return sign * compareValues(x, y, column.type);
     });
   })();
+
+  // Si quedan menos filas (un filtro), se muestra la última página que existe.
+  const current = Math.min(page, lastPage(sorted.length, pageSize));
+  const shown = paginated ? sorted.slice((current - 1) * pageSize, current * pageSize) : sorted;
 
   const move = (id: string, to: number) => {
     const ids = visible.map((c) => c.id).filter((other) => other !== id);
@@ -301,7 +315,7 @@ export function DataTable<T>({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {sorted.map((row) => (
+          {shown.map((row) => (
             <TableRow key={getRowId(row)} className={rowClassName?.(row)}>
               {visible.map((column) => (
                 <TableCell
@@ -320,6 +334,21 @@ export function DataTable<T>({
           ))}
         </TableBody>
       </Table>
+      {paginated && sorted.length > DEFAULT_PAGE_SIZE && (
+        <Pagination
+          className="border-t border-border px-3 py-2"
+          page={current}
+          pageSize={pageSize}
+          total={sorted.length}
+          shown={shown.length}
+          label={paginated}
+          onPage={setPage}
+          onPageSize={(size) => {
+            setPageSize(size);
+            setPage(1);
+          }}
+        />
+      )}
       <p role="status" aria-live="polite" className="sr-only">
         {announcement}
       </p>

@@ -1,8 +1,6 @@
 import type { ComplianceReport } from '@garita/shared';
 import { cn } from '@/lib/utils';
-import { Stamp } from '@/components/stamp';
 import { WindowBar, type WindowStatus } from '@/components/window-bar';
-import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/empty-state';
 import { DataTable, type DataColumn } from '@/components/data-table';
 import { COMPLIANCE_THRESHOLD } from './charts/compliance-tone';
@@ -53,21 +51,38 @@ export function SiteComplianceTable({
   const percent = (value: number) =>
     `${value.toLocaleString('es-AR', { maximumFractionDigits: 1 })} %`;
   const columns: DataColumn<Site>[] = [
-    { id: 'name', header: 'Predio', value: (s) => s.name, className: 'font-semibold' },
+    {
+      id: 'name',
+      header: 'Predio',
+      value: (s) => s.name,
+      cell: (s) => (
+        <button
+          type="button"
+          aria-label={`Ver ventanas: ${s.name}`}
+          title={`Ver las ventanas de ${s.name}`}
+          onClick={() => {
+            onSelect(s.id);
+          }}
+          className="block max-w-full truncate text-left font-semibold underline decoration-input underline-offset-4 hover:decoration-current"
+        >
+          {s.name}
+        </button>
+      ),
+    },
     ...(
       [
-        ['evaluated', 'Programadas', (t: Totals) => t.evaluated],
-        ['ontime', 'A tiempo', (t: Totals) => t.complete - t.complete_late],
-        ['late', 'Tardías', (t: Totals) => t.complete_late],
-        ['incomplete', 'Incompletas', (t: Totals) => t.incomplete],
-        ['not_done', 'No realizadas', (t: Totals) => t.not_done],
+        ['evaluated', 'Programadas', 112, (t: Totals) => t.evaluated],
+        ['ontime', 'A tiempo', 96, (t: Totals) => t.complete - t.complete_late],
+        ['late', 'Tardías', 96, (t: Totals) => t.complete_late],
+        ['incomplete', 'Incompletas', 112, (t: Totals) => t.incomplete],
+        ['not_done', 'No realizadas', 128, (t: Totals) => t.not_done],
       ] as const
-    ).map(([id, header, read]): DataColumn<Site> => ({
+    ).map(([id, header, width, read]): DataColumn<Site> => ({
       id,
       header,
       type: 'number',
       align: 'right',
-      width: 112,
+      width,
       value: (s) => read(s.totals),
       className: 't-numeral',
     })),
@@ -75,7 +90,7 @@ export function SiteComplianceTable({
       id: 'percentage',
       header: 'Cumplimiento',
       type: 'number',
-      width: 248,
+      width: 180,
       value: (s) => s.totals.percentage,
       cell: ({ totals: { percentage } }) =>
         percentage === null ? (
@@ -86,37 +101,15 @@ export function SiteComplianceTable({
             <span className={cn('t-numeral', percentage < COMPLIANCE_THRESHOLD && 'text-danger')}>
               {percent(percentage)}
             </span>
-            {percentage < COMPLIANCE_THRESHOLD && (
-              <Stamp variant="fail" className="m-0 rotate-0 px-1.5 py-0">
-                REVISAR
-              </Stamp>
-            )}
+            {percentage < COMPLIANCE_THRESHOLD && <span className="sr-only">REVISAR</span>}
           </span>
         ),
-    },
-    {
-      id: 'detail',
-      header: 'Detalle',
-      hideHeader: true,
-      width: 128,
-      align: 'right',
-      cell: (s) => (
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            onSelect(s.id);
-          }}
-          aria-label={`Ver ventanas: ${s.name}`}
-        >
-          Ver ventanas
-        </Button>
-      ),
     },
   ];
   return (
     <DataTable
       label="Cumplimiento por predio"
+      paginated="predios"
       rows={sites}
       columns={columns}
       getRowId={(s) => s.id}

@@ -7,20 +7,19 @@ import {
   type ReportQuery,
 } from '@garita/shared';
 import { apiGet } from '@/lib/api-client';
+import { DateRangeFilter, type DateRange } from '@/components/date-range-filter';
+import { FilterBar, FilterSelect } from '@/components/filter-bar';
 import { PageHeader } from '@/components/page-header';
 import { SegmentedFilter } from '@/components/segmented-filter';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ComplianceChart } from './charts/compliance-chart';
 import { COMPLIANCE_THRESHOLD, percentageTone } from './charts/compliance-tone';
 import { SiteComplianceTable, WindowGrid } from './compliance-views';
 import { NotDoneList } from './not-done-list';
 import { ReportDetail } from './report-detail';
-import { ReportPending } from './report-pending';
+import { FrequentPoints, SupervisorPending } from './report-pending';
 import { ExportPdfButton } from './export-pdf-button';
 import { Panel } from './panel';
 import { Kpi } from '@/components/kpi';
@@ -60,12 +59,8 @@ function addDays(day: string, days: number): string {
 
 export function ReportsPage() {
   const [filters, setFilters] = useState<ReportQuery>({});
-  const [error, setError] = useState('');
   const [segment, setSegment] = useState<Record<string, string> | null>(null);
-  const [page, setPage] = useState(1);
   const [view, setView] = useState<View>(readView);
-  // Fechas tal como las escribió el usuario (el "hasta" incluido) mientras no formen un período válido.
-  const [draft, setDraft] = useState<{ desde?: string; hasta?: string }>({});
   const query = new URLSearchParams(
     Object.entries(filters).filter((entry): entry is [string, string] => Boolean(entry[1])),
   ).toString();
@@ -88,17 +83,14 @@ export function ReportsPage() {
   const apply = (next: ReportQuery) => {
     // Sin claves vacías: las consultas de detalle las mandarían como "undefined".
     setFilters(Object.fromEntries(Object.entries(next).filter(([, value]) => value)));
-    setDraft({});
-    setError('');
     setSegment(null);
-    setPage(1);
   };
   const timezone = data?.timezone ?? 'America/Argentina/Buenos_Aires';
   const today = localReportDay(new Date(), timezone);
   const from = filters.desde ?? data?.desde;
   const to = filters.hasta ?? data?.hasta;
-  const shownFrom = draft.desde ?? from ?? '';
-  const shownTo = draft.hasta ?? (to ? addDays(to, -1) : '');
+  const shownFrom = from ?? '';
+  const shownTo = to ? addDays(to, -1) : '';
   // El atajo marcado sale de las fechas: si se cambian a mano, deja de estar marcado.
   const period: Period =
     periods.find(
@@ -114,23 +106,13 @@ export function ReportsPage() {
     const days = periods.find((item) => item.value === next)?.days ?? 1;
     apply({ ...filters, desde: addDays(today, 1 - days), hasta: addDays(today, 1) });
   };
-  const changeDate = (name: 'desde' | 'hasta', value: string) => {
-    const dates = { desde: shownFrom, hasta: shownTo, [name]: value };
-    setDraft(dates);
-    const result = reportQuerySchema.safeParse({
-      ...filters,
-      desde: dates.desde || undefined,
-      hasta: dates.hasta ? addDays(dates.hasta, 1) : undefined,
-    });
-    if (result.success) apply(result.data);
-    else
-      setError(
-        'Ingresá un período válido: el inicio no puede ser posterior al fin y hasta 12 meses.',
-      );
-  };
+  const toQuery = (range: DateRange): ReportQuery => ({
+    ...filters,
+    desde: range.desde,
+    hasta: addDays(range.hasta, 1),
+  });
   const select = (value: Record<string, string>) => {
     setSegment(value);
-    setPage(1);
   };
   // Mientras llega el informe de otros filtros, `data` es del anterior: sus fechas no valen.
   const loadedPeriod: Record<string, string> =
@@ -151,112 +133,86 @@ export function ReportsPage() {
   }).toString();
   const percent = (value: number) =>
     `${value.toLocaleString('es-AR', { maximumFractionDigits: 1 })} %`;
+  const segmentTitle = () => {
+    if (!segment) return '';
+    const named = (rows: { id: string | null; name: string }[], id?: string) =>
+      rows.find((row) => (row.id ?? 'unassigned') === id)?.name;
+    const name =
+      (segment.predio && named(data?.bySite ?? [], segment.predio)) ??
+      (segment.vigilador && named(data?.byGuard ?? [], segment.vigilador)) ??
+      (segment.dia && dateLabel(segment.dia)) ??
+      (segment.estado && segmentStates[segment.estado]);
+    return name ? `Ventanas · ${name}` : 'Ventanas del segmento';
+  };
   return (
     <section aria-labelledby="reports-title" className="space-y-4">
       <PageHeader
         id="reports-title"
         title="Cumplimiento"
-        description="Ventanas cumplidas sobre las programadas. Una ventana tardía cuenta como cumplida y se marca aparte."
+        description={
+          from && to
+            ? `Rondas del ${dateLabel(from)} al ${dateLabel(shownTo)}, ambos incluidos${period === 'custom' && !filters.desde ? ' (período por defecto)' : ''}${report.isFetching ? ' · Actualizando…' : ''}`
+            : 'Rondas cumplidas sobre las programadas.'
+        }
       />
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-        }}
-        aria-label="Filtros de cumplimiento"
-        className="space-y-2 rounded-md border border-border bg-card p-3"
+      <FilterBar
+        label="Filtros de cumplimiento"
+        onClear={
+          Object.keys(filters).length > 0
+            ? () => {
+                apply({});
+              }
+            : undefined
+        }
+        counters={
+          <ExportPdfButton
+            iconOnly
+            endpoint="/reportes/rondas/pdf"
+            filters={{ ...filters, ...(data ? { desde: data.desde, hasta: data.hasta } : {}) }}
+            disabled={!data || report.isFetching}
+          />
+        }
       >
-        <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-[repeat(5,minmax(0,1fr))_auto] 2xl:grid-cols-[repeat(3,auto)_repeat(3,minmax(0,1fr))_auto]">
-          <div className="space-y-1.5 sm:col-span-2 lg:col-span-6 2xl:col-span-1">
-            <span className="t-label block text-foreground">Período</span>
-            <SegmentedFilter
-              ariaLabel="Período"
-              options={periods}
-              value={period}
-              onChange={choosePeriod}
-              className="[&>button]:h-10"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="report-from">Desde</Label>
-            <Input
-              id="report-from"
-              name="desde"
-              type="date"
-              className="2xl:w-40"
-              value={shownFrom}
-              onChange={(event) => {
-                changeDate('desde', event.target.value);
-              }}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="report-to">Hasta</Label>
-            <Input
-              id="report-to"
-              name="hasta"
-              type="date"
-              className="2xl:w-40"
-              min={shownFrom || undefined}
-              value={shownTo}
-              onChange={(event) => {
-                changeDate('hasta', event.target.value);
-              }}
-            />
-          </div>
-          {(['predio', 'cliente', 'vigilador'] as const).map((key) => (
-            <div className="space-y-1.5" key={key}>
-              <Label htmlFor={`report-${key}`}>
-                {key === 'predio' ? 'Predio' : key === 'cliente' ? 'Cliente' : 'Vigilador'}
-              </Label>
-              <NativeSelect
-                id={`report-${key}`}
-                name={key}
-                className="w-full"
-                value={filters[key] ?? ''}
-                onChange={(event) => {
-                  apply({ ...filters, [key]: event.target.value || undefined });
-                }}
-              >
-                <NativeSelectOption value="">Todos</NativeSelectOption>
-                {(key === 'predio'
-                  ? data?.filters.sites
-                  : key === 'cliente'
-                    ? data?.filters.clients
-                    : data?.filters.guards
-                )?.map((item) => (
-                  <NativeSelectOption key={item.id} value={item.id}>
-                    {item.name}
-                  </NativeSelectOption>
-                ))}
-                {key === 'vigilador' && (
-                  <NativeSelectOption value="unassigned">Sin vigilador</NativeSelectOption>
-                )}
-              </NativeSelect>
-            </div>
-          ))}
-          <div className="lg:ml-2">
-            <ExportPdfButton
-              iconOnly
-              endpoint="/reportes/rondas/pdf"
-              filters={{ ...filters, ...(data ? { desde: data.desde, hasta: data.hasta } : {}) }}
-              disabled={!data || report.isFetching}
-            />
-          </div>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          {from && to
-            ? `Del ${dateLabel(from)} al ${dateLabel(addDays(to, -1))}, ambos incluidos`
-            : 'Último mes hasta ayer'}
-          {period === 'custom' && !filters.desde && ' (período por defecto)'}
-          {' · '}
-          {filters.predio || filters.cliente || filters.vigilador
-            ? 'con los filtros elegidos'
-            : 'todos los predios, clientes y vigiladores'}
-          {' · '}hora de {timezone}
-          {report.isFetching && ' · Actualizando…'}
-        </p>
-        {error && <Alert role="alert">{error}</Alert>}
-      </form>
+        <SegmentedFilter
+          ariaLabel="Período"
+          options={periods}
+          value={period}
+          onChange={choosePeriod}
+          className="shrink-0 [&>button]:h-10"
+        />
+        <DateRangeFilter
+          required
+          desde={shownFrom}
+          hasta={shownTo}
+          max={today}
+          validate={(range) =>
+            reportQuerySchema.safeParse(toQuery(range)).success ? undefined : 'Hasta 12 meses.'
+          }
+          onChange={(range) => {
+            apply(toQuery(range));
+          }}
+        />
+        {(['predio', 'cliente', 'vigilador'] as const).map((key) => (
+          <FilterSelect
+            key={key}
+            label={filterLabels[key]}
+            value={filters[key] ?? ''}
+            options={[
+              ...(
+                {
+                  predio: data?.filters.sites,
+                  cliente: data?.filters.clients,
+                  vigilador: data?.filters.guards,
+                }[key] ?? []
+              ).map((item) => [item.id, item.name] as const),
+              ...(key === 'vigilador' ? [['unassigned', 'Sin vigilador'] as const] : []),
+            ]}
+            onChange={(value) => {
+              apply({ ...filters, [key]: value || undefined });
+            }}
+          />
+        ))}
+      </FilterBar>
       {report.isPending && (
         <div role="status" aria-label="Cargando cumplimiento" className="space-y-2">
           <Skeleton className="h-24 w-full" />
@@ -319,143 +275,148 @@ export function ReportsPage() {
               observaciones medias · {data.totals.leve} leves · {data.totals.validated} validadas
             </p>
           </div>
-          <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_--spacing(88)] 2xl:grid-cols-[minmax(0,1fr)_--spacing(104)]">
-            <div className="min-w-0 space-y-4">
-              <Panel
-                title={viewTitles[view]}
-                actions={
-                  <SegmentedFilter
-                    ariaLabel="Vista"
-                    options={views}
-                    value={view}
-                    onChange={chooseView}
+          {/* Dos filas parejas: lo que pasó a la izquierda y lo que hay que atender a la derecha. */}
+          <div
+            aria-busy={report.isPlaceholderData}
+            className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_--spacing(88)] 2xl:grid-cols-[minmax(0,1fr)_--spacing(104)]"
+          >
+            <Panel
+              title={viewTitles[view]}
+              actions={
+                <SegmentedFilter
+                  ariaLabel="Vista"
+                  options={views}
+                  value={view}
+                  onChange={chooseView}
+                />
+              }
+              bodyClassName={view === 'grilla' ? 'max-h-112' : undefined}
+            >
+              {view === 'tabla' && (
+                <SiteComplianceTable
+                  sites={data.bySite}
+                  onSelect={(predio) => {
+                    select({ predio });
+                  }}
+                />
+              )}
+              {view === 'grilla' && <WindowGrid days={data.daily} />}
+              {view === 'graficos' && (
+                <div className="grid divide-y divide-border lg:grid-cols-2">
+                  <ComplianceChart
+                    title="Evolución diaria del cumplimiento"
+                    percentage
+                    evolution
+                    className="lg:col-span-2"
+                    rows={data.daily.map((day) => ({
+                      id: day.id,
+                      name: day.name,
+                      value: day.totals.percentage,
+                    }))}
+                    onSelect={(dia) => {
+                      select({ dia });
+                    }}
                   />
-                }
-                bodyClassName={view === 'graficos' ? undefined : 'max-h-112'}
-              >
-                {view === 'tabla' && (
-                  <SiteComplianceTable
-                    sites={data.bySite}
+                  <ComplianceChart
+                    title="Rondas por estado"
+                    fill
+                    className="lg:border-r lg:border-border"
+                    rows={[
+                      {
+                        id: 'complete',
+                        name: 'Completas sin demora',
+                        value: data.totals.complete - data.totals.complete_late,
+                      },
+                      {
+                        id: 'complete_late',
+                        name: 'Completas con demora',
+                        value: data.totals.complete_late,
+                        tone: 'delay',
+                      },
+                      {
+                        id: 'incomplete',
+                        name: 'Incompletas',
+                        value: data.totals.incomplete,
+                        tone: 'failure',
+                      },
+                      {
+                        id: 'not_done',
+                        name: 'No realizadas',
+                        value: data.totals.not_done,
+                        tone: 'failure',
+                      },
+                      {
+                        id: 'in_review',
+                        name: 'En revisión',
+                        description: 'Fuera del porcentaje',
+                        value: data.totals.in_review,
+                        tone: 'muted',
+                      },
+                      {
+                        id: 'pending_sync',
+                        name: 'Sin sincronizar',
+                        description: 'Fuera del porcentaje',
+                        value: data.totals.pending_sync,
+                        tone: 'muted',
+                      },
+                    ]}
+                    onSelect={(estado) => {
+                      select({ estado });
+                    }}
+                  />
+                  <ComplianceChart
+                    title="Cumplimiento por predio"
+                    percentage
+                    rows={data.bySite.map((site) => ({
+                      id: site.id,
+                      name: site.name,
+                      value: site.totals.percentage,
+                      tone: percentageTone(site.totals.percentage),
+                    }))}
                     onSelect={(predio) => {
                       select({ predio });
                     }}
                   />
-                )}
-                {view === 'grilla' && <WindowGrid days={data.daily} />}
-                {view === 'graficos' && (
-                  <div className="grid divide-y divide-border lg:grid-cols-2">
-                    <ComplianceChart
-                      title="Evolución diaria del cumplimiento"
-                      percentage
-                      evolution
-                      className="lg:col-span-2"
-                      rows={data.daily.map((day) => ({
-                        id: day.id,
-                        name: day.name,
-                        value: day.totals.percentage,
-                      }))}
-                      onSelect={(dia) => {
-                        select({ dia });
-                      }}
-                    />
-                    <ComplianceChart
-                      title="Rondas por estado"
-                      fill
-                      className="lg:border-r lg:border-border"
-                      rows={[
-                        {
-                          id: 'complete',
-                          name: 'Completas sin demora',
-                          value: data.totals.complete - data.totals.complete_late,
-                        },
-                        {
-                          id: 'complete_late',
-                          name: 'Completas con demora',
-                          value: data.totals.complete_late,
-                          tone: 'delay',
-                        },
-                        {
-                          id: 'incomplete',
-                          name: 'Incompletas',
-                          value: data.totals.incomplete,
-                          tone: 'failure',
-                        },
-                        {
-                          id: 'not_done',
-                          name: 'No realizadas',
-                          value: data.totals.not_done,
-                          tone: 'failure',
-                        },
-                        {
-                          id: 'in_review',
-                          name: 'En revisión',
-                          description: 'Fuera del porcentaje',
-                          value: data.totals.in_review,
-                          tone: 'muted',
-                        },
-                        {
-                          id: 'pending_sync',
-                          name: 'Sin sincronizar',
-                          description: 'Fuera del porcentaje',
-                          value: data.totals.pending_sync,
-                          tone: 'muted',
-                        },
-                      ]}
-                      onSelect={(estado) => {
-                        select({ estado });
-                      }}
-                    />
-                    <ComplianceChart
-                      title="Cumplimiento por predio"
-                      percentage
-                      rows={data.bySite.map((site) => ({
-                        id: site.id,
-                        name: site.name,
-                        value: site.totals.percentage,
-                        tone: percentageTone(site.totals.percentage),
-                      }))}
-                      onSelect={(predio) => {
-                        select({ predio });
-                      }}
-                    />
-                    <ComplianceChart
-                      title="Cumplimiento por vigilador"
-                      percentage
-                      className="lg:col-span-2"
-                      rows={data.byGuard.map((guard) => ({
-                        id: guard.id ?? 'unassigned',
-                        name: `${guard.name}${guard.deactivated ? ' (desactivado)' : ''}`,
-                        value: guard.totals.percentage,
-                        tone: percentageTone(guard.totals.percentage),
-                      }))}
-                      onSelect={(vigilador) => {
-                        select({ vigilador });
-                      }}
-                    />
-                  </div>
-                )}
-              </Panel>
-              {segment && (
+                  <ComplianceChart
+                    title="Cumplimiento por vigilador"
+                    percentage
+                    className="lg:col-span-2"
+                    rows={data.byGuard.map((guard) => ({
+                      id: guard.id ?? 'unassigned',
+                      name: `${guard.name}${guard.deactivated ? ' (desactivado)' : ''}`,
+                      value: guard.totals.percentage,
+                      tone: percentageTone(guard.totals.percentage),
+                    }))}
+                    onSelect={(vigilador) => {
+                      select({ vigilador });
+                    }}
+                  />
+                </div>
+              )}
+            </Panel>
+            <SupervisorPending
+              period={periodQuery}
+              predio={filters.predio}
+              timezone={data.timezone}
+            />
+            {segment && (
+              <div className="min-w-0 xl:col-span-full">
                 <ReportDetail
                   key={detailQuery}
+                  title={segmentTitle()}
                   query={detailQuery}
-                  page={page}
-                  onPage={setPage}
                   timezone={data.timezone}
                   onClose={() => {
                     setSegment(null);
                   }}
                 />
-              )}
-              <NotDoneList query={notDoneQuery} timezone={data.timezone} />
+              </div>
+            )}
+            <NotDoneList query={notDoneQuery} timezone={data.timezone} />
+            {/* Toma el alto de las no realizadas: las dos filas terminan a la misma altura. */}
+            <div className="relative min-w-0 xl:min-h-112">
+              <FrequentPoints period={periodQuery} predio={filters.predio} />
             </div>
-            <aside aria-label="Pendientes y puntos" className="min-w-0 space-y-4">
-              <ReportPending
-                period={periodQuery}
-                predio={filters.predio}
-                timezone={data.timezone}
-              />
-            </aside>
           </div>
         </>
       )}
@@ -463,6 +424,15 @@ export function ReportsPage() {
   );
 }
 
+const filterLabels = { predio: 'Predio', cliente: 'Cliente', vigilador: 'Vigilador' } as const;
+const segmentStates: Record<string, string> = {
+  complete: 'Completas sin demora',
+  complete_late: 'Completas con demora',
+  incomplete: 'Incompletas',
+  not_done: 'No realizadas',
+  in_review: 'En revisión',
+  pending_sync: 'Sin sincronizar',
+};
 const viewTitles: Record<View, string> = {
   tabla: 'Por predio',
   grilla: 'Ventanas por día',

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { reportDetailResponseSchema } from '@garita/shared';
@@ -8,30 +9,31 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Panel } from './panel';
 import { DataTable } from '@/components/data-table';
+import { Pagination } from '@/components/pagination';
+import { clockTime } from '@/lib/format-date';
+import { DEFAULT_PAGE_SIZE, type PageSize } from '@/lib/page-items';
 
-const SHOWN = 8;
-
-/** Las ventanas no realizadas más recientes del período, siempre visibles debajo de la vista elegida. */
+/** Las ventanas no realizadas del período, la más reciente primero, siempre debajo de la vista elegida. */
 export function NotDoneList({ query, timezone }: { query: string; timezone: string }) {
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
+  // Otros filtros: vuelve a la primera página.
+  const [shownQuery, setShownQuery] = useState(query);
+  if (shownQuery !== query) {
+    setShownQuery(query);
+    setPage(1);
+  }
   const result = useQuery({
-    queryKey: ['reports', 'not-done', query],
+    queryKey: ['reports', 'not-done', query, page, pageSize],
     queryFn: () =>
       apiGet(
-        `/reportes/rondas/detalle?${query}&estado=not_done&pageSize=${SHOWN}&orden=desc`,
+        `/reportes/rondas/detalle?${query}&estado=not_done&orden=desc&page=${String(page)}&pageSize=${String(pageSize)}`,
         reportDetailResponseSchema,
       ),
     placeholderData: keepPreviousData,
   });
-  const items = [...(result.data?.items ?? [])]
-    .sort((a, b) => Date.parse(b.startsAt) - Date.parse(a.startsAt))
-    .slice(0, SHOWN);
-  const hour = (value: string) =>
-    new Date(value).toLocaleTimeString('es-AR', {
-      timeZone: timezone,
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    });
+  const items = result.data?.items ?? [];
+  const hour = (value: string) => clockTime(value, timezone);
   return (
     <Panel
       title={
@@ -39,14 +41,12 @@ export function NotDoneList({ query, timezone }: { query: string; timezone: stri
           No realizadas
           {result.data && result.data.total > 0 && (
             <span className="ml-2 font-sans text-sm font-normal tracking-normal normal-case text-muted-foreground">
-              {items.length < result.data.total
-                ? `las ${items.length} más recientes de ${result.data.total}`
-                : `${result.data.total} en el período`}
+              {result.data.total} en el período, la más reciente primero
             </span>
           )}
         </>
       }
-      bodyClassName="max-h-80"
+      className="h-full"
     >
       {result.isPending && (
         <div role="status" aria-label="Cargando no realizadas" className="space-y-2 p-4">
@@ -71,6 +71,7 @@ export function NotDoneList({ query, timezone }: { query: string; timezone: stri
       {items.length > 0 && (
         <DataTable
           label="No realizadas"
+          sortable={false}
           rows={items}
           getRowId={(item) => item.id}
           columns={[
@@ -135,6 +136,21 @@ export function NotDoneList({ query, timezone }: { query: string; timezone: stri
               ),
             },
           ]}
+        />
+      )}
+      {result.data && items.length > 0 && (
+        <Pagination
+          className="border-t border-border px-3 py-2"
+          page={page}
+          pageSize={pageSize}
+          total={result.data.total}
+          shown={items.length}
+          label="no realizadas"
+          onPage={setPage}
+          onPageSize={(size) => {
+            setPageSize(size);
+            setPage(1);
+          }}
         />
       )}
     </Panel>

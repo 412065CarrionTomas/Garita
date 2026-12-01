@@ -133,12 +133,13 @@ it('selecciona un segmento con teclado y muestra las ventanas y el enlace al tur
   const button = await screen.findByRole('button', { name: 'Ver ventanas: Completas sin demora' });
   button.focus();
   await user.keyboard('{Enter}');
-  expect(await screen.findByRole('link', { name: 'Ver turno' })).toHaveAttribute(
+  const windows = await screen.findByRole('region', { name: 'Ventanas · Completas sin demora' });
+  expect(await within(windows).findByRole('link', { name: 'Ver foja →' })).toHaveAttribute(
     'href',
     '/supervision/turnos/s1',
   );
   // La lista de no realizadas pide solo ese estado y enlaza a la foja del turno.
-  expect(await screen.findByRole('link', { name: /Ver foja/ })).toHaveAttribute(
+  expect(await screen.findByRole('link', { name: /Ver foja:/ })).toHaveAttribute(
     'href',
     '/supervision/turnos/s1',
   );
@@ -185,7 +186,7 @@ it('rechaza un período invertido antes de consultar la API', async () => {
   await screen.findByText(/18 completas de 20/);
   jest.mocked(apiGet).mockClear();
   fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2026-12-01' } });
-  expect(await screen.findByRole('alert')).toHaveTextContent('Ingresá un período válido');
+  expect(await screen.findByRole('alert')).toHaveTextContent('va antes');
   expect(apiGet).not.toHaveBeenCalled();
 });
 
