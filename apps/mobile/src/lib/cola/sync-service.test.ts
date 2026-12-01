@@ -425,6 +425,11 @@ describe('SyncService (HU-13)', () => {
     await expect(processSyncQueue()).rejects.toThrow('base');
     await expect(processSyncQueue()).rejects.toThrow('base');
     expect(timersScheduled.map(({ ms }) => ms)).toEqual([0, 0]);
+
+    // El reintento también falla: no queda un rechazo sin manejar y espera antes del próximo.
+    timersScheduled.at(-1)?.fn();
+    await new Promise<void>((resolve) => setImmediate(() => resolve()));
+    expect(timersScheduled.at(-1)?.ms).toBeGreaterThan(0);
   });
 
   it('no envía una lectura que espera su ubicación ni lo que sigue', async () => {

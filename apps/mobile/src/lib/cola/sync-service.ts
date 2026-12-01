@@ -400,6 +400,11 @@ export async function processSyncQueue(): Promise<{
   return { processed: totalProcessed, batchesSent, success: overallSuccess };
 }
 
+/** Sin nadie que espere el resultado: un error inesperado se reintenta con espera creciente. */
+function syncInBackground(): void {
+  processSyncQueue().catch(() => scheduleRetry(computeSyncBackoff(consecutiveFailures++)));
+}
+
 export function scheduleSyncRetry(): void {
   notifySyncState();
   scheduleRetry(0);
@@ -412,7 +417,7 @@ function scheduleRetry(seconds: number): void {
   }
   retryTimerId = d.setTimeout(() => {
     retryTimerId = null;
-    void processSyncQueue();
+    syncInBackground();
   }, seconds * 1000);
 }
 
@@ -478,7 +483,7 @@ export function initSyncService(): () => void {
       if (state.isConnected && state.isInternetReachable !== false) {
         isOffline = false;
         notifySyncState();
-        void processSyncQueue();
+        syncInBackground();
       } else {
         isOffline = true;
         notifySyncState();
@@ -490,7 +495,7 @@ export function initSyncService(): () => void {
     appStateSubscribed = true;
     AppState.addEventListener('change', (state) => {
       if (state === 'active') {
-        void processSyncQueue();
+        syncInBackground();
         void sendConnectionNoticeIfNeeded();
       }
     });
