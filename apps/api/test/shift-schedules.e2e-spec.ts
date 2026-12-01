@@ -288,7 +288,10 @@ describe('HU-32 programaciones semanales por HTTP', () => {
       expect(result.generated).toHaveLength(17);
       // V10 H4: el vigilador recibe solo el resumen, no un aviso por cada turno reemplazado.
       expect(notifyUsers).toHaveBeenCalledTimes(1);
-      const listed = await http().get(`/api/v1/turnos?predio=${siteId}`).set(auth()).expect(200);
+      const listed = await http()
+        .get(`/api/v1/turnos?predio=${siteId}&porPagina=50`)
+        .set(auth())
+        .expect(200);
       expect((listed.body as { items: unknown[] }).items).toHaveLength(20);
       expect(
         (await db.shift.findUniqueOrThrow({ where: { id: edited.id } })).startsAt.getTime(),

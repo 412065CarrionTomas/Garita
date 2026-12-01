@@ -213,7 +213,7 @@ Cada color de estado tiene un fondo tenue (`*Soft`) derivado de mezclarlo con la
 
 - **Display** (600, 32 px, 1, +0.04em, mayúsculas): título de cada pantalla del panel. Una vez por pantalla.
 - **Headline** (600, 24 a 28 px, 1.1, +0.04em, mayúsculas): título de panel, de foja y de diálogo; en la app, 26 px y peso 700 para el título de pantalla.
-- **Title** (600, 15 px, 1.25): nombre del predio o punto en una fila; en la app, 17 px.
+- **Title** (600, 20 px, 1.2, +0.04em, condensada): título de una sección o dato principal dentro de una hoja (`t-title`). El nombre del predio o punto en una fila va en Body con peso 600; en la app, 17 px.
 - **Body** (400, 14 px, 1.45): texto corrido y celdas. Largo de línea 65 a 75 caracteres. En la app, 16 px como mínimo.
 - **Label** (600, 13 px, +0.08em, mayúsculas): encabezados de tabla, rótulos de campo y de metadato.
 - **Stamp** (600, 13 px, +0.07em, mayúsculas, tabulares): sellos de hora y de estado.
