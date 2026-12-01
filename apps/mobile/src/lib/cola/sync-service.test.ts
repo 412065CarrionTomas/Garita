@@ -20,6 +20,7 @@ import {
   setSyncServiceForTesting,
   initSyncService,
 } from './sync-service';
+import { holdEvent, releaseEvent } from './held-events';
 import { dispatchPanicAlert } from '@/features/panico/transport';
 import * as Network from 'expo-network';
 import { AppState } from 'react-native';
@@ -396,6 +397,23 @@ describe('SyncService (HU-13)', () => {
     stop();
     network.mockRestore();
     foreground.mockRestore();
+  });
+
+  it('no envía una lectura que espera su ubicación ni lo que sigue', async () => {
+    const ids = ['1', '2', '3'].map((n) => `00000000-0000-4000-8000-00000000000${n}`);
+    for (const [index, id] of ids.entries())
+      await addCheckpointEvent(id, `2026-10-14T08:00:0${index}.000Z`);
+    const sent = () =>
+      sendBatchMock.mock.calls.flatMap(([request]) =>
+        request.events.map((event) => (event.payload as { recordId: string }).recordId),
+      );
+    holdEvent(ids[1]!);
+    await processSyncQueue();
+    expect(sent()).toEqual([ids[0]]);
+    expect(await repo.countPendingEvents()).toBe(2);
+    releaseEvent(ids[1]!);
+    await processSyncQueue();
+    expect(sent()).toEqual(ids);
   });
 
   it('sends pending events in batches of up to 100 in order of occurredAtDevice (CA1, CA2)', async () => {

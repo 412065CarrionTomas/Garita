@@ -7,6 +7,7 @@ import type {
 import { readClock } from '@/lib/clock/clock';
 import type { LocalCheckpointRecord } from '@/lib/db/database';
 import { parseAndValidateQr } from './qr-parser';
+import { sendableEvents } from '@/lib/cola/held-events';
 import { processScan, resetScanActionsForTesting, setScanActionsForTesting } from './scan-action';
 jest.mock('@/lib/clock/clock', () => ({
   readClock: jest.fn(async (_repository: unknown, deviceTime: string) => ({
@@ -131,6 +132,10 @@ function createMockRepository() {
     clearShiftData: jest.fn(async () => undefined),
     addPendingEvent: jest.fn(async (event: PendingFieldEvent) => {
       pendingEvents.push(event);
+    }),
+    updatePendingEventPayload: jest.fn(async (id: string, payload: unknown) => {
+      const found = pendingEvents.find((event) => event.id === id);
+      if (found) found.payload = payload;
     }),
     listPendingEvents: jest.fn(async () => pendingEvents.filter((e) => !sentEvents.has(e.id))),
     markPendingEventSent: jest.fn(async (id: string) => {
@@ -275,7 +280,6 @@ describe('scan-action: processScan', () => {
     });
     for (let index = 0; index < 30 && !saved; index++) await Promise.resolve();
     expect(saved).toBe(true);
-    expect(location).toHaveBeenCalledWith(1500);
     expect(mockRepo.pendingEvents[0]?.payload).toMatchObject({
       location: { status: 'unverifiable' },
     });
@@ -287,6 +291,63 @@ describe('scan-action: processScan', () => {
       outOfWindow: false,
     });
     await operation;
+  });
+
+  it('confirma antes de tener la ubicación, no la envía sin ella y respeta el orden', async () => {
+    const data = {
+      ...shiftData,
+      checkpoints: shiftData.checkpoints.map((p) => ({
+        ...p,
+        nfcUid: { 'cp-porton': '04AABB01', 'cp-galpon': '04AABB02' }[p.id] ?? null,
+      })),
+    };
+    const at = (latitude: number) => ({
+      status: 'ok' as const,
+      latitude,
+      longitude: -64,
+      accuracyMeters: 12,
+      simulation: 'not_simulated' as const,
+      takenAt: '2026-10-14T22:30:00.000Z',
+    });
+    let resolveFirst!: (value: ReturnType<typeof at>) => void;
+    const ids = ['0199c2c6-958d-7a4a-9f4f-f2ca1b852041', '0199c2c6-958d-7a4a-9f4f-f2ca1b852042'];
+    setScanActionsForTesting({
+      uuid: jest.fn().mockReturnValueOnce(ids[0]).mockReturnValueOnce(ids[1]),
+      location: jest
+        .fn()
+        .mockImplementationOnce(() => new Promise((resolve) => (resolveFirst = resolve)))
+        .mockResolvedValueOnce(at(-31.2)),
+    });
+    const savedFirst = jest.fn();
+    const savedSecond = jest.fn();
+    const first = processScan('04AABB01', data, 'nfc', savedFirst);
+    for (let index = 0; index < 30; index++) await Promise.resolve();
+    const second = processScan('04AABB02', data, 'nfc', savedSecond);
+    for (let index = 0; index < 30; index++) await Promise.resolve();
+
+    // Las dos ya están guardadas y confirmadas; ninguna puede salir sin la ubicación de la primera.
+    expect(savedFirst).toHaveBeenCalledTimes(1);
+    expect(savedSecond).toHaveBeenCalledTimes(1);
+    expect(mockRepo.pendingEvents).toHaveLength(2);
+    expect(sendableEvents(mockRepo.pendingEvents)).toEqual([]);
+    expect(sendMock).not.toHaveBeenCalled();
+
+    resolveFirst(at(-31.1));
+    await Promise.all([first, second]);
+    expect(
+      sendMock.mock.calls.map(([request]) => [request.recordId, request.location.latitude]),
+    ).toEqual([
+      [ids[0], -31.1],
+      [ids[1], -31.2],
+    ]);
+    expect(sendableEvents(mockRepo.pendingEvents)).toHaveLength(2);
+  });
+
+  it('si no se puede completar la ubicación, envía lo mismo que quedó guardado', async () => {
+    mockRepo.updatePendingEventPayload.mockRejectedValueOnce(new Error('disco lleno'));
+    await processScan('GQR1.cp-porton.1.validSignature123456789012345678901234567890', shiftData);
+    expect(sendMock.mock.calls[0]?.[0]).toEqual(mockRepo.pendingEvents[0]?.payload);
+    expect(sendMock.mock.calls[0]?.[0].location.status).toBe('unverifiable');
   });
 
   it('HU-12: informa reemplazo que confirma la API y no crea un registro local', async () => {
@@ -352,10 +413,10 @@ describe('scan-action: processScan', () => {
         payload: expect.objectContaining({
           method: 'qr',
           shiftId: 'shift-deposito',
-          location: expect.objectContaining({ status: 'ok' }),
         }),
       }),
     );
+    expect(mockRepo.pendingEvents[0]?.payload).toMatchObject({ location: { status: 'ok' } });
 
     // Verified saved in local checkpoint records
     expect(mockRepo.saveCheckpointRecord).toHaveBeenCalledWith(
@@ -474,13 +535,7 @@ describe('scan-action: processScan', () => {
       shiftData,
     );
     expect(result.status).toBe('counted');
-    expect(mockRepo.addPendingEvent).toHaveBeenCalledWith(
-      expect.objectContaining({
-        payload: expect.objectContaining({
-          location: expect.objectContaining({ status: 'disabled' }),
-        }),
-      }),
-    );
+    expect(mockRepo.pendingEvents[0]?.payload).toMatchObject({ location: { status: 'disabled' } });
   });
 
   // CA4, BDD 4

@@ -88,9 +88,17 @@ La app normaliza el UID y lo compara con `nfcUid` de los puntos descargados por
 `GET /turnos/:id/datos`. Reutiliza `processScan(uid, data, 'nfc', onSaved)` para
 imputación, persistencia y envío: no construye otro cuerpo ni otra cola. La
 confirmación NFC (vibración, sonido y texto accesible) sucede después de guardar el
-evento y antes de esperar HTTP. Para NFC se limita la búsqueda de ubicación a
-1500 ms; si no se obtiene, el evento conserva `location.status = 'unverifiable'`
-y el servidor aplica las marcas existentes. QR conserva su límite de 5 segundos.
+evento y antes de esperar la ubicación y HTTP.
+
+La ubicación se busca hasta 5 segundos, por NFC y por QR, y completa el evento ya guardado
+(`updatePendingEventPayload`) antes de enviarlo. Mientras tanto el evento queda retenido en memoria
+(`held-events.ts`): la sincronización no lo envía, ni tampoco lo que sigue, para conservar el orden.
+Si no hay posición, o la app se cierra antes, se envía con `location.status = 'unverifiable'`.
+
+En Android, con la pantalla del turno o de escaneo a la vista, `useLocationUpdates` mantiene lista la
+última posición de satélite y de red. Vive solo en la memoria del celular: no se guarda ni se envía
+hasta que se registra un punto, y se detiene al salir de la pantalla o de la app. Solo sirve con
+menos de 15 segundos, medidos con el reloj monótono.
 La meta de menos de 3 segundos requiere medir el flujo completo en dispositivos
 reales: Jest verifica que una respuesta HTTP lenta no demora el aviso local.
 

@@ -22,6 +22,7 @@ import { prepareEventClocks, saveTimeReference } from '@/lib/clock/clock';
 import { sendConnectionNotice, sendSyncBatch } from './api';
 import { computeSyncBackoff } from './backoff';
 import { deleteShiftCredential, getShiftCredentialToken } from './credential';
+import { sendableEvents } from './held-events';
 import { processIncidentPhotos } from '@/lib/fotos/photo-queue';
 import { dispatchPanicAlert } from '@/features/panico/transport';
 import { blockPanicAfterClose, isPanicAfterLocalClose } from '@/features/panico/running-shift';
@@ -207,7 +208,9 @@ export async function processSyncQueue(): Promise<{
       }
 
       // Read pending events in order (occurredAtDevice / createdAt)
-      const allPending = await repo.listPendingEvents({ limit: SYNC_BATCH_MAX_EVENTS });
+      const allPending = sendableEvents(
+        await repo.listPendingEvents({ limit: SYNC_BATCH_MAX_EVENTS }),
+      );
       // Photo bytes use their own queue; incident metadata travels through batch sync.
       const syncableEvents = allPending.filter(
         (e) => e.type === 'checkpoint_record' || e.type === 'shift_close' || e.type === 'incident',
