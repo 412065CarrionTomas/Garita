@@ -47,7 +47,7 @@ function setup() {
     nfcTag: { updateMany: jest.fn() },
   };
   let inTransaction = false;
-  const systemUser = { findUnique: jest.fn().mockResolvedValue(null) };
+  const systemUser = { findFirst: jest.fn().mockResolvedValue(null) };
   const prisma = {
     systemPrisma: { user: systemUser },
     tenantPrisma: {
@@ -274,9 +274,12 @@ describe('contacto único del cliente', () => {
   it('rechaza un correo en uso y restaura Firebase si falla la base', async () => {
     const { service, db, firebase, systemUser } = setup();
     db.user.findFirst.mockResolvedValue(contact);
-    systemUser.findUnique.mockResolvedValueOnce({ id: 'otro' });
+    systemUser.findFirst.mockResolvedValueOnce({ id: 'otro' });
     await expect(service.updateClient('client', input, 'admin')).rejects.toMatchObject({
       status: 409,
+    });
+    expect(systemUser.findFirst).toHaveBeenCalledWith({
+      where: { email: { in: [input.email], mode: 'insensitive' } },
     });
     expect(firebase.setEmail).not.toHaveBeenCalled();
     db.client.update.mockRejectedValueOnce(

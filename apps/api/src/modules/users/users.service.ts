@@ -12,6 +12,7 @@ import { Prisma } from '../../generated/prisma/client';
 import { createHash, randomBytes } from 'node:crypto';
 import type { CreateClientUserRequest, CreateUserRequest, UpdateUserRequest } from '@garita/shared';
 import { LEGAL_VERSION, searchTerms } from '@garita/shared';
+import { sameEmail } from '../../common/same-email';
 import { PrismaService } from '../prisma/prisma.service';
 import { TenantResourceService } from '../auth/tenant-resource.service';
 import { FIREBASE_IDENTITY_PROVIDER } from '../auth/auth.types';
@@ -182,7 +183,7 @@ export class UsersService {
         'El rol cliente requiere un cliente y los demás roles no lo admiten',
       );
     // Email uniqueness spans companies, so this is a justified system-level lookup.
-    if (await this.prisma.systemPrisma.user.findUnique({ where: { email: input.email } }))
+    if (await this.prisma.systemPrisma.user.findFirst({ where: { email: sameEmail(input.email) } }))
       throw new ConflictException('Ese correo ya está en uso');
     let identity: { uid: string };
     try {

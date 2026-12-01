@@ -23,6 +23,7 @@ import { FIREBASE_IDENTITY_PROVIDER, type FirebaseIdentityProvider } from '../au
 import { ShiftExecutionService } from '../shift-execution/shift-execution.service';
 import { UsersService } from '../users/users.service';
 import { isPrismaError } from '../../common/prisma-errors';
+import { sameEmail } from '../../common/same-email';
 
 /** Datos mínimos de un supervisor visibles en las respuestas de predios. */
 const SUPERVISOR_FIELDS = { id: true, firstName: true, lastName: true, status: true } as const;
@@ -177,7 +178,7 @@ export class SitesService {
       where: {
         clientId: client.id,
         role: 'client',
-        email: { equals: client.email, mode: 'insensitive' },
+        email: sameEmail(client.email),
       },
     });
   }
@@ -191,7 +192,9 @@ export class SitesService {
       contact !== null && contact.email.toLowerCase() !== input.email.toLowerCase();
     if (emailChanged) {
       // El correo es único entre empresas: la consulta de sistema es necesaria.
-      if (await this.prisma.systemPrisma.user.findUnique({ where: { email: input.email } }))
+      if (
+        await this.prisma.systemPrisma.user.findFirst({ where: { email: sameEmail(input.email) } })
+      )
         throw new ConflictException('Ese correo ya está en uso');
       try {
         await this.firebase.setEmail(contact.firebaseUid, input.email);
