@@ -1,11 +1,18 @@
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import type { clientListItemSchema } from '@garita/shared';
-import { clientInputSchema, clientsPageSchema, clientResponseSchema } from '@garita/shared';
+import type { ClientAccess, clientListItemSchema } from '@garita/shared';
+import {
+  clientAccessSchema,
+  clientInputSchema,
+  clientsPageSchema,
+  clientResponseSchema,
+  emptyRequestSchema,
+  formatCuit,
+} from '@garita/shared';
 import { EllipsisVertical, Search } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { lastPage } from '@/lib/page-items';
-import { apiGet, apiPost, apiPatch, ApiError } from '@/lib/api-client';
+import { apiGet, apiPost, apiPatch } from '@/lib/api-client';
 import { useAuth } from '../auth/auth-context';
 import { ClientUsersPanel } from './client-users-panel';
 import { SitesMap } from '../mapa/sites-map';
@@ -59,17 +66,90 @@ import {
   TableCell,
 } from '@/components/ui/table';
 
-const response = z.looseObject({ id: z.string() });
+const response = z.looseObject({
+  id: z.string(),
+  invitationStatus: z.enum(['pending', 'sent', 'failed']).nullish(),
+});
+function invitationNotice(status?: 'pending' | 'sent' | 'failed' | null) {
+  if (status === 'sent') return 'Cliente guardado. Enviamos la invitación a su correo.';
+  if (status === 'failed')
+    return 'Cliente guardado, pero no pudimos enviar la invitación. Reenviala desde la ficha.';
+  return 'Cliente guardado.';
+}
 const SUMMARY = [
   { value: 'active', label: 'Activos' },
   { value: 'inactive', label: 'Inactivos' },
 ] as const;
 
+const EMPTY_FORM = {
+  name: '',
+  firstName: '',
+  lastName: '',
+  position: '',
+  email: '',
+  phone: '',
+  taxId: '',
+};
+type ClientForm = typeof EMPTY_FORM;
+const FIELDS: { key: keyof ClientForm; label: string; optional?: true }[] = [
+  { key: 'name', label: 'Empresa o razón social' },
+  { key: 'taxId', label: 'CUIT (opcional)', optional: true },
+  { key: 'firstName', label: 'Nombre' },
+  { key: 'lastName', label: 'Apellido' },
+  { key: 'position', label: 'Cargo (opcional)', optional: true },
+  { key: 'phone', label: 'Teléfono' },
+  { key: 'email', label: 'Correo' },
+];
+
+function ClientFields({
+  idPrefix,
+  form,
+  onChange,
+  emailHint,
+}: {
+  idPrefix: string;
+  form: ClientForm;
+  onChange: (form: ClientForm) => void;
+  emailHint: string;
+}) {
+  return FIELDS.map(({ key, label, optional }) => {
+    const id = `${idPrefix}-${key}`;
+    return (
+      <div key={key} className={cn('grid gap-2', key === 'email' && 'sm:col-span-2')}>
+        <Label htmlFor={id}>{label}</Label>
+        <Input
+          id={id}
+          required={!optional}
+          type={key === 'email' ? 'email' : 'text'}
+          aria-describedby={key === 'email' ? `${id}-hint` : undefined}
+          value={form[key]}
+          onChange={(event) => {
+            onChange({ ...form, [key]: event.target.value });
+          }}
+        />
+        {key === 'email' && (
+          <p id={`${id}-hint`} className="text-sm text-muted-foreground">
+            {emailHint}
+          </p>
+        )}
+      </div>
+    );
+  });
+}
+
+const ACCESS_NOTICE: Record<ClientAccess, string> = {
+  restored: 'Cliente reactivado. Su contacto ya puede volver a ingresar.',
+  invited: 'Cliente reactivado. Enviamos una invitación nueva a su contacto.',
+  failed:
+    'Cliente reactivado, pero no pudimos restablecer el acceso de su contacto. Revisalo en la ficha.',
+  none: 'Cliente reactivado. No tiene un contacto con acceso al portal.',
+};
+
 export function ClientsPage() {
   const queryClient = useQueryClient();
   const [creating, setCreating] = useState(false);
   const { busy, run } = useBusy();
-  const [form, setForm] = useState({ name: '', contactName: '', phone: '', email: '', taxId: '' });
+  const [form, setForm] = useState(EMPTY_FORM);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [status, setStatus] = useState('');
@@ -104,23 +184,34 @@ export function ClientsPage() {
   };
   const create = useMutation({
     mutationFn: () => apiPost('/clientes', form, clientInputSchema, response),
-    onSuccess: () => {
+    onSuccess: (client) => {
       void queryClient.invalidateQueries({ queryKey: ['clientes'] });
-      setForm({ name: '', contactName: '', phone: '', email: '', taxId: '' });
+      setForm(EMPTY_FORM);
+      setNotice(invitationNotice(client.invitationStatus));
       setCreating(false);
     },
   });
   const [error, setError] = useState('');
   const [editError, setEditError] = useState('');
   const [actionError, setActionError] = useState('');
-  const [editing, setEditing] = useState<z.infer<typeof clientListItemSchema> | null>(null);
-  const [editForm, setEditForm] = useState({
-    name: '',
-    contactName: '',
-    phone: '',
-    email: '',
-    taxId: '',
+  const [notice, setNotice] = useState('');
+  const [reactivating, setReactivating] = useState<{ id: string; name: string } | null>(null);
+  const reactivate = useMutation({
+    mutationFn: (id: string) =>
+      apiPost(
+        `/clientes/${id}/reactivar`,
+        {},
+        emptyRequestSchema,
+        z.looseObject({ access: clientAccessSchema }),
+      ),
+    onSuccess: ({ access }) => {
+      setReactivating(null);
+      setNotice(ACCESS_NOTICE[access]);
+      return queryClient.invalidateQueries({ queryKey: ['clientes'] });
+    },
   });
+  const [editing, setEditing] = useState<z.infer<typeof clientListItemSchema> | null>(null);
+  const [editForm, setEditForm] = useState(EMPTY_FORM);
   const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
   const impact = useQuery({
     queryKey: ['cliente-impacto-baja', deleting?.id],
@@ -154,7 +245,9 @@ export function ClientsPage() {
         />
         <DialogContent className="space-y-4">
           <DialogTitle className="text-lg font-semibold">Nuevo cliente</DialogTitle>
-          <DialogDescription>Ingresá los datos del cliente y su contacto.</DialogDescription>
+          <DialogDescription>
+            Al registrarlo enviamos la invitación al portal, válida durante 72 horas.
+          </DialogDescription>
           <form
             className="grid gap-4 sm:grid-cols-2"
             onSubmit={(event) => {
@@ -168,37 +261,19 @@ export function ClientsPage() {
               create.mutate();
             }}
           >
-            {(['name', 'contactName', 'phone', 'email', 'taxId'] as const).map((key) => (
-              <div key={key} className="grid gap-2">
-                <Label htmlFor={`client-create-${key}`}>
-                  {
-                    {
-                      name: 'Nombre o razón social',
-                      contactName: 'Persona de contacto',
-                      phone: 'Teléfono',
-                      email: 'Correo',
-                      taxId: 'CUIT (opcional)',
-                    }[key]
-                  }
-                </Label>
-                <Input
-                  id={`client-create-${key}`}
-                  required={key !== 'taxId'}
-                  type={key === 'email' ? 'email' : 'text'}
-                  value={form[key]}
-                  onChange={(event) => {
-                    setForm({ ...form, [key]: event.target.value });
-                  }}
-                />
-              </div>
-            ))}
+            <ClientFields
+              idPrefix="client-create"
+              form={form}
+              onChange={setForm}
+              emailHint="Le enviamos la invitación y lo usa para iniciar sesión."
+            />
             <div className="flex flex-wrap justify-end gap-2 sm:col-span-2">
               <DialogClose asChild>
                 <Button type="button" variant="outline">
                   Cancelar
                 </Button>
               </DialogClose>
-              <Button disabled={create.isPending}>Registrar cliente</Button>
+              <Button disabled={create.isPending}>Registrar y enviar invitación</Button>
             </div>
             {error && (
               <Alert variant="destructive" className="sm:col-span-2">
@@ -206,15 +281,10 @@ export function ClientsPage() {
               </Alert>
             )}
           </form>
-          {create.error && (
-            <Alert variant="destructive">
-              {create.error instanceof ApiError && create.error.status === 409
-                ? 'Ya existe un cliente con ese nombre'
-                : create.error.message}
-            </Alert>
-          )}
+          {create.error && <Alert variant="destructive">{errorMessage(create.error)}</Alert>}
         </DialogContent>
       </Dialog>
+      {notice && <p role="status">{notice}</p>}
       {actionError && <Alert variant="destructive">{actionError}</Alert>}
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative w-full sm:w-80">
@@ -309,18 +379,20 @@ export function ClientsPage() {
                           {client.name}
                         </Link>
                         <span className="block truncate text-sm text-muted-foreground tabular-nums">
-                          {client.taxId ? `CUIT ${client.taxId}` : 'Sin CUIT'}
+                          {client.taxId ? `CUIT ${formatCuit(client.taxId)}` : 'Sin CUIT'}
                         </span>
                       </>
                     ),
                   },
                   {
                     id: 'contacto',
-                    value: (client) => client.contactName,
+                    value: (client) => `${client.firstName} ${client.lastName}`,
                     header: 'Contacto',
                     cell: (client) => (
                       <>
-                        <span className="block truncate">{client.contactName}</span>
+                        <span className="block truncate">
+                          {client.firstName} {client.lastName}
+                        </span>
                         <span className="block truncate text-sm text-muted-foreground">
                           {client.email}
                         </span>
@@ -387,7 +459,7 @@ export function ClientsPage() {
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end" className="w-auto">
                           <DropdownMenuItem asChild>
-                            <Link to={`/clientes/${client.id}`}>Ver predios</Link>
+                            <Link to={`/clientes/${client.id}`}>Ver ficha</Link>
                           </DropdownMenuItem>
                           <DropdownMenuItem
                             onSelect={() => {
@@ -395,15 +467,27 @@ export function ClientsPage() {
                               setEditing(client);
                               setEditForm({
                                 name: client.name,
-                                contactName: client.contactName,
+                                firstName: client.firstName,
+                                lastName: client.lastName,
+                                position: client.position ?? '',
                                 phone: client.phone,
                                 email: client.email,
-                                taxId: client.taxId ?? '',
+                                taxId: client.taxId ? formatCuit(client.taxId) : '',
                               });
                             }}
                           >
                             Editar
                           </DropdownMenuItem>
+                          {client.status === 'inactive' && (
+                            <DropdownMenuItem
+                              onSelect={() => {
+                                reactivate.reset();
+                                setReactivating({ id: client.id, name: client.name });
+                              }}
+                            >
+                              Reactivar
+                            </DropdownMenuItem>
+                          )}
                           {client.status === 'active' && (
                             <>
                               <DropdownMenuSeparator />
@@ -485,41 +569,24 @@ export function ClientsPage() {
               if (!editing) return;
               void run(() =>
                 apiPatch(`/clientes/${editing.id}`, parsed.data, clientInputSchema, response)
-                  .then(() => {
+                  .then((client) => {
                     setEditing(null);
                     setEditError('');
+                    setNotice(invitationNotice(client.invitationStatus));
                     return queryClient.invalidateQueries({ queryKey: ['clientes'] });
                   })
                   .catch((caught: unknown) => {
-                    setEditError(errorMessage(caught, 'Ya existe un cliente con ese nombre'));
+                    setEditError(errorMessage(caught));
                   }),
               );
             }}
           >
-            {(['name', 'contactName', 'phone', 'email', 'taxId'] as const).map((key) => (
-              <div key={key} className="grid gap-2">
-                <Label htmlFor={`client-edit-${key}`}>
-                  {
-                    {
-                      name: 'Nombre o razón social',
-                      contactName: 'Persona de contacto',
-                      phone: 'Teléfono',
-                      email: 'Correo',
-                      taxId: 'CUIT (opcional)',
-                    }[key]
-                  }
-                </Label>
-                <Input
-                  id={`client-edit-${key}`}
-                  required={key !== 'taxId'}
-                  type={key === 'email' ? 'email' : 'text'}
-                  value={editForm[key]}
-                  onChange={(event) => {
-                    setEditForm({ ...editForm, [key]: event.target.value });
-                  }}
-                />
-              </div>
-            ))}
+            <ClientFields
+              idPrefix="client-edit"
+              form={editForm}
+              onChange={setEditForm}
+              emailHint="Si tiene acceso al portal, cambia también su inicio de sesión. Con la invitación pendiente, la reenviamos al correo nuevo."
+            />
             {editError && (
               <Alert variant="destructive" className="sm:col-span-2">
                 {editError}
@@ -608,6 +675,40 @@ export function ClientsPage() {
           </div>
         </AlertDialogContent>
       </AlertDialog>
+      <AlertDialog
+        open={reactivating !== null}
+        onOpenChange={(open) => {
+          if (!open && !reactivate.isPending) setReactivating(null);
+        }}
+      >
+        <AlertDialogContent className="space-y-4">
+          <AlertDialogTitle className="text-lg font-semibold">Reactivar cliente</AlertDialogTitle>
+          <AlertDialogDescription className="text-sm text-muted-foreground">
+            {reactivating?.name} vuelve a estar activo con todos sus predios, incluso los que ya
+            estaban inactivos antes de la baja, y el acceso de su contacto. No se recuperan turnos,
+            programaciones, supervisores asignados ni etiquetas NFC. Los demás usuarios del portal
+            se reactivan desde la ficha.
+          </AlertDialogDescription>
+          {reactivate.error && (
+            <Alert variant="destructive">{errorMessage(reactivate.error)}</Alert>
+          )}
+          <div className="flex flex-wrap justify-end gap-2">
+            <AlertDialogCancel asChild>
+              <Button variant="outline" disabled={reactivate.isPending}>
+                Cancelar
+              </Button>
+            </AlertDialogCancel>
+            <Button
+              disabled={reactivate.isPending}
+              onClick={() => {
+                if (reactivating) reactivate.mutate(reactivating.id);
+              }}
+            >
+              Reactivar
+            </Button>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }
@@ -645,14 +746,20 @@ export function ClientDetailPage() {
         <CardContent>
           <dl className="grid gap-4 sm:grid-cols-2">
             <div>
-              <dt className="text-muted-foreground">Persona de contacto</dt>
-              <dd>{client.data.contactName}</dd>
+              <dt className="text-muted-foreground">Nombre y apellido</dt>
+              <dd>
+                {client.data.firstName} {client.data.lastName}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Cargo</dt>
+              <dd>{client.data.position ?? '—'}</dd>
             </div>
             <div>
               <dt className="text-muted-foreground">Teléfono</dt>
               <dd className="tabular-nums">{client.data.phone}</dd>
             </div>
-            <div className="sm:col-span-2">
+            <div>
               <dt className="text-muted-foreground">Correo</dt>
               <dd className="break-all">{client.data.email}</dd>
             </div>

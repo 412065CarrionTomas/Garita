@@ -55,15 +55,23 @@ export class SitesController {
   @Post('clientes')
   @Roles('admin')
   createClient(@Body() body: unknown, @CurrentUser() user: AuthenticatedUser) {
-    return this.sites.createClient({
-      ...parse(clientInputSchema, body),
-      companyId: user.companyId,
-    });
+    return this.sites.createClient(parse(clientInputSchema, body), user.userId, user.companyId);
   }
   @Patch('clientes/:id')
   @Roles('admin')
-  updateClient(@Param('id') id: string, @Body() body: unknown) {
-    return this.sites.updateClient(id, parse(clientInputSchema, body));
+  updateClient(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.sites.updateClient(id, parse(clientInputSchema, body), user.userId);
+  }
+  @Post('clientes/:id/reactivar')
+  @Roles('admin')
+  @ApiOperation({ summary: 'Reactiva un cliente, sus predios y el acceso de su contacto' })
+  @ApiConflictResponse({ description: 'El cliente ya está activo' })
+  reactivateClient(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.sites.reactivateClient(id, user.userId);
   }
   @Post('clientes/:id/baja')
   @Roles('admin')

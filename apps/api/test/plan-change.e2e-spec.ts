@@ -91,6 +91,7 @@ describe('HU-42 por HTTP, sin servicios externos', () => {
         verifyIdToken: (uid: string) => Promise.resolve({ uid }),
         createDisabledUser: (email: string) => Promise.resolve({ uid: email }),
         deleteUser: jest.fn().mockResolvedValue(undefined),
+        setEmail: () => Promise.resolve(),
         setDisabled: jest.fn().mockResolvedValue(undefined),
         revokeRefreshTokens: jest.fn().mockResolvedValue(undefined),
       })

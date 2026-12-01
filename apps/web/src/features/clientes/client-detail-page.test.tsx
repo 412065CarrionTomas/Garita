@@ -21,7 +21,9 @@ beforeEach(() => {
 const client = {
   id: 'client-1',
   name: 'Cliente Norte',
-  contactName: 'Ana',
+  firstName: 'Ana',
+  lastName: 'Prueba',
+  position: null,
   phone: '+541112345678',
   email: 'ana@example.invalid',
   taxId: null,
@@ -52,7 +54,7 @@ describe('ClientDetailPage', () => {
     renderWithQueryClient(<ClientDetailPage />);
     expect(await screen.findByRole('heading', { name: 'Cliente Norte' })).toBeInTheDocument();
     expect(screen.getByText('Activo')).toBeInTheDocument();
-    expect(screen.getByText('Ana')).toBeInTheDocument();
+    expect(screen.getByText('Ana Prueba')).toBeInTheDocument();
     expect(screen.getByText('ana@example.invalid')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Volver a Clientes' })).toHaveAttribute(
       'href',

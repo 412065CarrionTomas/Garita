@@ -170,12 +170,14 @@ export class UsersService {
   }
 
   async create(
-    input: CreateUserRequest | (CreateClientUserRequest & { role: 'client'; clientId: string }),
+    input: CreateUserRequest | (CreateClientUserRequest & { role: 'client'; clientId?: string }),
     adminId: string,
     companyId: string,
+    /** Alta de cliente: crea el cliente en la misma transacción que su primer usuario. */
+    createClient?: (tx: Prisma.TransactionClient) => Promise<string>,
   ) {
-    const clientId = 'clientId' in input ? input.clientId : null;
-    if ((input.role === 'client') !== Boolean(clientId))
+    const existingClientId = 'clientId' in input ? (input.clientId ?? null) : null;
+    if ((input.role === 'client') !== Boolean(existingClientId ?? createClient))
       throw new BadRequestException(
         'El rol cliente requiere un cliente y los demás roles no lo admiten',
       );
@@ -195,10 +197,13 @@ export class UsersService {
       .$transaction(async (tx) => {
         if (input.role === 'guard')
           await this.account.assertGuardSlot(companyId, tx as unknown as Prisma.TransactionClient);
-        if (clientId) {
+        const clientId = createClient
+          ? await createClient(tx as unknown as Prisma.TransactionClient)
+          : existingClientId;
+        if (existingClientId) {
           // Serializa el alta con la baja del cliente para no dejar accesos activos tras la baja.
           const locked = await tx.client.updateMany({
-            where: { id: clientId, status: 'active' },
+            where: { id: existingClientId, status: 'active' },
             data: { status: 'active' },
           });
           if (!locked.count) throw new ConflictException('El cliente está dado de baja');

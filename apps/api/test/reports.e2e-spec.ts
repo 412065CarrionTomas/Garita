@@ -73,7 +73,8 @@ describe('HU-25 cumplimiento por HTTP', () => {
         data: {
           companyId: 'norte-company',
           name: prefix,
-          contactName: 'Ana',
+          firstName: 'Ana',
+          lastName: 'Prueba',
           phone: '+541112345678',
           email: `${prefix}@example.invalid`,
         },
@@ -102,7 +103,8 @@ describe('HU-25 cumplimiento por HTTP', () => {
         data: {
           companyId: 'norte-company',
           name: `${prefix}-hidden`,
-          contactName: 'Ana',
+          firstName: 'Ana',
+          lastName: 'Prueba',
           phone: '+541112345678',
           email: `${prefix}-hidden@example.invalid`,
         },

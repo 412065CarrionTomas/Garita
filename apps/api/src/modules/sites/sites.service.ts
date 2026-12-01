@@ -4,7 +4,13 @@ import { PrismaService } from '../prisma/prisma.service';
 import { TenantResourceService } from '../auth/tenant-resource.service';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { CLOCK, type Clock } from '../../common/clock';
-import { GUARD_SITES_LOOKBACK_DAYS, searchTerms, type GuardSite } from '@garita/shared';
+import {
+  GUARD_SITES_LOOKBACK_DAYS,
+  searchTerms,
+  type ClientAccess,
+  type ClientInput,
+  type GuardSite,
+} from '@garita/shared';
 import {
   IN_PROGRESS_SHIFT_CLOSURE_PORT,
   WEEKLY_SCHEDULE_TERMINATION_PORT,
@@ -15,9 +21,27 @@ import type {
 } from './deactivation-ports';
 import { FIREBASE_IDENTITY_PROVIDER, type FirebaseIdentityProvider } from '../auth/auth.types';
 import { ShiftExecutionService } from '../shift-execution/shift-execution.service';
+import { UsersService } from '../users/users.service';
+import { isPrismaError } from '../../common/prisma-errors';
 
 /** Datos mínimos de un supervisor visibles en las respuestas de predios. */
 const SUPERVISOR_FIELDS = { id: true, firstName: true, lastName: true, status: true } as const;
+
+function clientData(input: ClientInput) {
+  return {
+    ...input,
+    position: input.position?.length ? input.position : null,
+    taxId: input.taxId?.length ? input.taxId : null,
+  };
+}
+
+function clientConflict(error: unknown): unknown {
+  if (!isPrismaError(error, 'P2002')) return error;
+  const fields = JSON.stringify((error as Prisma.PrismaClientKnownRequestError).meta ?? {});
+  if (fields.includes('taxId')) return new ConflictException('Ya existe un cliente con ese CUIT');
+  if (fields.includes('email')) return new ConflictException('Ese correo ya está en uso');
+  return new ConflictException('Ya existe un cliente con ese nombre');
+}
 
 @Injectable()
 export class SitesService {
@@ -32,6 +56,7 @@ export class SitesService {
     private readonly inProgress: InProgressShiftClosurePort,
     private readonly shiftExecution: ShiftExecutionService,
     @Inject(FIREBASE_IDENTITY_PROVIDER) private readonly firebase: FirebaseIdentityProvider,
+    private readonly users: UsersService,
   ) {}
 
   async listClients(
@@ -50,9 +75,15 @@ export class SitesService {
     const terms = searchTerms(query.buscar);
     const base = {
       AND: terms.map((term) => ({
-        OR: (['name', 'contactName', 'email', 'taxId'] as const).map((field) => ({
-          [field]: { contains: term, mode: 'insensitive' as const },
-        })),
+        OR: [
+          ...(['name', 'firstName', 'lastName', 'email'] as const).map((field) => ({
+            [field]: { contains: term, mode: 'insensitive' as const },
+          })),
+          // El CUIT se guarda sin guiones: "30-7142" tiene que encontrarlo igual.
+          ...(/^[\d.-]*\d[\d.-]*$/.test(term)
+            ? [{ taxId: { contains: term.replace(/\D/g, '') } }]
+            : []),
+        ],
       })),
     };
     const where = { ...base, status: query.estado };
@@ -66,7 +97,7 @@ export class SitesService {
         : query.orden === 'predios' && !supervisor
           ? [{ sites: { _count: dir } }, ...byName]
           : query.orden === 'contacto'
-            ? [{ contactName: dir }, ...byName]
+            ? [{ firstName: dir }, { lastName: dir }, ...byName]
             : query.orden === 'telefono'
               ? [{ phone: dir }, ...byName]
               : query.orden === 'estado'
@@ -110,24 +141,131 @@ export class SitesService {
     };
   }
 
-  async createClient(data: Prisma.ClientUncheckedCreateInput) {
-    try {
-      return await this.prisma.tenantPrisma.client.create({ data });
-    } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')
-        throw new ConflictException('Ya existe un cliente con ese nombre');
-      throw error;
-    }
+  /** Da de alta el cliente y, en la misma transacción, la persona que recibe la invitación. */
+  async createClient(input: ClientInput, adminId: string, companyId: string) {
+    const { firstName, lastName, email, position } = input;
+    let clientId = '';
+    const user = await this.users.create(
+      { firstName, lastName, email, position, role: 'client' },
+      adminId,
+      companyId,
+      async (tx) => {
+        try {
+          const client = await tx.client.create({ data: { ...clientData(input), companyId } });
+          clientId = client.id;
+          return client.id;
+        } catch (error) {
+          throw clientConflict(error);
+        }
+      },
+    );
+    const client = await this.prisma.tenantPrisma.client.findUniqueOrThrow({
+      where: { id: clientId },
+    });
+    return { ...client, invitationStatus: user.invitationStatus };
   }
 
-  async updateClient(id: string, data: Prisma.ClientUpdateInput) {
+  /** El contacto del cliente es el usuario del portal con su mismo correo. */
+  private findContact(client: { id: string; email: string }) {
+    return this.prisma.tenantPrisma.user.findFirst({
+      where: { clientId: client.id, role: 'client', email: client.email },
+    });
+  }
+
+  async updateClient(id: string, input: ClientInput, adminId: string) {
     await this.resources.findOwnedOrThrow('Client', id);
+    const current = await this.prisma.tenantPrisma.client.findUniqueOrThrow({ where: { id } });
+    const contact = await this.findContact(current);
+    const emailChanged = contact !== null && contact.email !== input.email;
+    if (emailChanged) {
+      // El correo es único entre empresas: la consulta de sistema es necesaria.
+      if (await this.prisma.systemPrisma.user.findUnique({ where: { email: input.email } }))
+        throw new ConflictException('Ese correo ya está en uso');
+      try {
+        await this.firebase.setEmail(contact.firebaseUid, input.email);
+      } catch (error) {
+        if ((error as { code?: string }).code === 'auth/email-already-exists')
+          throw new ConflictException('Ese correo ya está en uso');
+        throw error;
+      }
+    }
+    const client = await this.prisma.tenantPrisma
+      .$transaction(async (tx) => {
+        if (contact)
+          await tx.user.update({
+            where: { id: contact.id },
+            data: {
+              firstName: input.firstName,
+              lastName: input.lastName,
+              email: input.email,
+              position: clientData(input).position,
+            },
+          });
+        // El enlace que salió al correo anterior deja de servir.
+        if (emailChanged)
+          await tx.invitation.updateMany({
+            where: { userId: contact.id, usedAt: null, replacedAt: null },
+            data: { replacedAt: this.clock.now() },
+          });
+        return tx.client.update({ where: { id }, data: clientData(input) });
+      })
+      .catch(async (error: unknown) => {
+        // Compensación: sin esto la persona entraría con un correo que Garita no conoce.
+        if (emailChanged)
+          await this.firebase
+            .setEmail(contact.firebaseUid, contact.email)
+            .catch((cleanupError: unknown) => {
+              this.logger.error({
+                event: 'client_email_rollback_failed',
+                userId: contact.id,
+                error: cleanupError instanceof Error ? cleanupError.message : 'unknown',
+              });
+            });
+        throw clientConflict(error);
+      });
+    this.logger.log({ event: 'client_updated', actorUserId: adminId, clientId: id, emailChanged });
+    const resent =
+      emailChanged && contact.status === 'invitation_pending'
+        ? await this.users.resend(contact.id, adminId)
+        : null;
+    return { ...client, invitationStatus: resent?.invitationStatus ?? null };
+  }
+
+  /** Vuelven el cliente, todos sus predios y su contacto; no los turnos, supervisores ni etiquetas. */
+  async reactivateClient(id: string, adminId: string) {
+    await this.resources.findOwnedOrThrow('Client', id);
+    const client = await this.prisma.tenantPrisma.$transaction(async (tx) => {
+      const updated = await tx.client.updateMany({
+        where: { id, status: 'inactive' },
+        data: { status: 'active' },
+      });
+      if (!updated.count) throw new ConflictException('El cliente ya está activo');
+      await tx.site.updateMany({ where: { clientId: id }, data: { status: 'active' } });
+      return tx.client.findUniqueOrThrow({ where: { id } });
+    });
+    this.logger.log({ event: 'client_reactivated', actorUserId: adminId, clientId: id });
+    return { ...client, access: await this.restoreAccess(client, adminId) };
+  }
+
+  /** El cliente ya quedó activo: si falla el acceso se informa y se reactiva desde la ficha. */
+  private async restoreAccess(
+    client: { id: string; email: string },
+    adminId: string,
+  ): Promise<ClientAccess> {
     try {
-      return await this.prisma.tenantPrisma.client.update({ where: { id }, data });
+      const contact = await this.findContact(client);
+      if (!contact) return 'none';
+      await this.users.reactivate(contact.id, adminId);
+      if ((await this.users.detail(contact.id)).status === 'active') return 'restored';
+      const invited = await this.users.resend(contact.id, adminId);
+      return invited.invitationStatus === 'sent' ? 'invited' : 'failed';
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')
-        throw new ConflictException('Ya existe un cliente con ese nombre');
-      throw error;
+      this.logger.error({
+        event: 'client_access_restore_failed',
+        clientId: client.id,
+        error: error instanceof Error ? error.message : 'unknown',
+      });
+      return 'failed';
     }
   }
 

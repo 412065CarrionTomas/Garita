@@ -1,15 +1,17 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithQueryClient } from '@/test/render';
-import { apiGet, apiPost } from '@/lib/api-client';
+import { apiGet, apiPatch, apiPost, ApiError } from '@/lib/api-client';
 import { ClientsPage } from './clients-page';
 
 jest.mock('@/lib/api-client', () => {
   class ApiError extends Error {
     readonly status: number | undefined;
-    constructor(message: string, status?: number) {
+    readonly body: unknown;
+    constructor(message: string, status?: number, body?: unknown) {
       super(message);
       this.status = status;
+      this.body = body;
     }
   }
   return {
@@ -28,7 +30,9 @@ jest.mock('@/lib/api-client', () => {
               {
                 id: 'client-1',
                 name: 'Cliente Norte',
-                contactName: 'Ana',
+                firstName: 'Ana',
+                lastName: 'Prueba',
+                position: null,
                 phone: '+541112345678',
                 email: 'ana@example.invalid',
                 taxId: null,
@@ -42,7 +46,11 @@ jest.mock('@/lib/api-client', () => {
             resumen: { active: 1, inactive: 2 },
           }),
     ),
-    apiPost: jest.fn(() => Promise.reject(new ApiError('HTTP 409', 409))),
+    apiPost: jest.fn(() =>
+      Promise.reject(
+        new ApiError('HTTP 409', 409, { message: 'Ya existe un cliente con ese CUIT' }),
+      ),
+    ),
     apiPatch: jest.fn(() => Promise.resolve({ id: 'client' })),
     ApiError,
   };
@@ -86,7 +94,7 @@ describe('ClientsPage', () => {
   it('abre el alta desde el encabezado y permite cancelar sin enviar', async () => {
     const user = userEvent.setup();
     renderWithQueryClient(<ClientsPage />);
-    expect(screen.queryByLabelText('Nombre o razón social')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Empresa o razón social')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Nuevo cliente' }));
     expect(screen.getByRole('dialog', { name: 'Nuevo cliente' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Cancelar' }));
@@ -97,35 +105,39 @@ describe('ClientsPage', () => {
   it('valida los campos obligatorios antes de enviar', async () => {
     renderWithQueryClient(<ClientsPage />);
     fireEvent.click(screen.getByRole('button', { name: 'Nuevo cliente' }));
-    fireEvent.change(screen.getByLabelText('Nombre o razón social'), {
+    fireEvent.change(screen.getByLabelText('Empresa o razón social'), {
       target: { value: 'Cliente' },
     });
-    fireEvent.change(screen.getByLabelText('Persona de contacto'), { target: { value: 'Ana' } });
+    fireEvent.change(screen.getByLabelText('Nombre'), { target: { value: 'Ana' } });
+    fireEvent.change(screen.getByLabelText('Apellido'), { target: { value: 'Paz' } });
     fireEvent.change(screen.getByLabelText('Teléfono'), { target: { value: '123' } });
     fireEvent.change(screen.getByLabelText('Correo'), { target: { value: 'correo-inválido' } });
-    const form = screen.getByRole('button', { name: 'Registrar cliente' }).closest('form');
+    const form = screen
+      .getByRole('button', { name: 'Registrar y enviar invitación' })
+      .closest('form');
     if (!form) throw new Error('No se encontró el formulario de clientes');
     fireEvent.submit(form);
     expect(await screen.findByRole('alert')).toBeInTheDocument();
   });
 
-  it('muestra el conflicto de nombre duplicado enviado por la API', async () => {
+  it('muestra el conflicto enviado por la API', async () => {
     renderWithQueryClient(<ClientsPage />);
     fireEvent.click(screen.getByRole('button', { name: 'Nuevo cliente' }));
     for (const [label, value] of [
-      ['Nombre o razón social', 'Cliente'],
-      ['Persona de contacto', 'Ana'],
+      ['Empresa o razón social', 'Cliente'],
+      ['Nombre', 'Ana'],
+      ['Apellido', 'Paz'],
       ['Teléfono', '12345678'],
       ['Correo', 'ana@example.invalid'],
     ] as const) {
       fireEvent.change(screen.getByLabelText(label), { target: { value } });
     }
-    const form = screen.getByRole('button', { name: 'Registrar cliente' }).closest('form');
+    const form = screen
+      .getByRole('button', { name: 'Registrar y enviar invitación' })
+      .closest('form');
     if (!form) throw new Error('No se encontró el formulario de clientes');
     fireEvent.submit(form);
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Ya existe un cliente con ese nombre',
-    );
+    expect(await screen.findByRole('alert')).toHaveTextContent('Ya existe un cliente con ese CUIT');
   });
 
   it('abre la edición completa y permite validar, guardar, cancelar y cerrar con Escape', async () => {
@@ -177,5 +189,58 @@ describe('ClientsPage', () => {
     await waitFor(() => {
       expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     });
+  });
+
+  it.each([
+    ['sent', 'Enviamos la invitación a su correo'],
+    ['failed', 'no pudimos enviar la invitación'],
+  ])('avisa el resultado del envío al registrar (%s)', async (invitationStatus, text) => {
+    jest.mocked(apiPost).mockResolvedValueOnce({ id: 'c', invitationStatus });
+    renderWithQueryClient(<ClientsPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Nuevo cliente' }));
+    for (const [label, value] of [
+      ['Empresa o razón social', 'Cliente'],
+      ['Nombre', 'Ana'],
+      ['Apellido', 'Paz'],
+      ['Teléfono', '12345678'],
+      ['Correo', 'ana@example.invalid'],
+    ] as const)
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar y enviar invitación' }));
+    expect(await screen.findByText(new RegExp(text))).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('reactiva un cliente dado de baja tras confirmar e informa el acceso', async () => {
+    const user = userEvent.setup();
+    renderWithQueryClient(<ClientsPage />);
+    const summary = await screen.findByRole('group', { name: 'Resumen de clientes' });
+    await user.click(within(summary).getByRole('button', { name: /Inactivos/ }));
+    expect(await screen.findByRole('cell', { name: 'Inactivo' })).toBeInTheDocument();
+    await rowAction(user, 'Reactivar');
+    const dialog = screen.getByRole('alertdialog', { name: 'Reactivar cliente' });
+    expect(dialog).toHaveTextContent('todos sus predios');
+    jest.mocked(apiPost).mockResolvedValueOnce({ access: 'invited' });
+    await user.click(within(dialog).getByRole('button', { name: 'Reactivar' }));
+    expect(await screen.findByText(/Enviamos una invitación nueva/)).toBeInTheDocument();
+    expect(apiPost).toHaveBeenLastCalledWith(
+      '/clientes/client-1/reactivar',
+      {},
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  it('muestra el conflicto de la API al editar', async () => {
+    const user = userEvent.setup();
+    jest
+      .mocked(apiPatch)
+      .mockRejectedValueOnce(
+        new ApiError('HTTP 409', 409, { message: 'Ese correo ya está en uso' }),
+      );
+    renderWithQueryClient(<ClientsPage />);
+    await rowAction(user, 'Editar');
+    await user.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Ese correo ya está en uso');
   });
 });

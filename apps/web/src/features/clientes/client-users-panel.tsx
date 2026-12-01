@@ -47,6 +47,12 @@ const actions = {
   'reenviar-invitacion': 'Reenviar invitación',
 };
 
+function sendNotice(user: ClientUser) {
+  return user.invitationStatus === 'failed'
+    ? 'No pudimos enviar la invitación. Revisá el correo e intentá reenviarla.'
+    : `Invitación enviada a ${user.email}.`;
+}
+
 export function ClientUsersPanel({ clientId, active }: { clientId: string; active: boolean }) {
   const queryClient = useQueryClient();
   const [creating, setCreating] = useState(false);
@@ -71,25 +77,26 @@ export function ClientUsersPanel({ clientId, active }: { clientId: string; activ
         createClientUserRequestSchema,
         clientUserSchema,
       ),
-    onSuccess: async () => {
+    onSuccess: async (created) => {
       await refresh();
       setForm(initialForm);
       setCreating(false);
-      setNotice('Usuario registrado. Revisá el estado del envío en el listado.');
+      setNotice(sendNotice(created));
     },
   });
   const action = useMutation({
     mutationFn: async () => {
-      if (!confirmation) return;
+      if (!confirmation) return null;
       const path = `/usuarios/${confirmation.user.id}/${confirmation.action}`;
       if (confirmation.action === 'reenviar-invitacion')
-        await apiPost(path, {}, emptyRequestSchema, clientUserSchema);
-      else await apiPost(path, {}, emptyRequestSchema, emptyResponseSchema);
+        return apiPost(path, {}, emptyRequestSchema, clientUserSchema);
+      await apiPost(path, {}, emptyRequestSchema, emptyResponseSchema);
+      return null;
     },
-    onSuccess: async () => {
+    onSuccess: async (resent) => {
       await refresh();
       setConfirmation(null);
-      setNotice('Acceso actualizado.');
+      setNotice(resent ? sendNotice(resent) : 'Acceso actualizado.');
     },
   });
   return (
@@ -99,7 +106,7 @@ export function ClientUsersPanel({ clientId, active }: { clientId: string; activ
           Usuarios del portal
         </h2>
         <Button
-          variant="outline"
+          variant="ghost"
           disabled={!active}
           onClick={() => {
             setErrors({});
@@ -107,7 +114,7 @@ export function ClientUsersPanel({ clientId, active }: { clientId: string; activ
             setCreating(true);
           }}
         >
-          Dar acceso
+          Agregar otra persona
         </Button>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -120,7 +127,7 @@ export function ClientUsersPanel({ clientId, active }: { clientId: string; activ
         ) : users.data.length === 0 ? (
           <EmptyState
             title="Sin usuarios del portal"
-            description="Dale acceso a las personas que designe este cliente."
+            description="Agregá a las personas que designe este cliente."
           />
         ) : (
           <div className="overflow-x-auto">
@@ -145,24 +152,26 @@ export function ClientUsersPanel({ clientId, active }: { clientId: string; activ
                     </TableCell>
                     <TableCell>{user.position?.trim() ? user.position : '—'}</TableCell>
                     <TableCell>
-                      <StatusBadge
-                        tone={
-                          user.status === 'active'
-                            ? 'success'
+                      <div className="flex flex-wrap gap-2">
+                        <StatusBadge
+                          tone={
+                            user.status === 'active'
+                              ? 'success'
+                              : user.status === 'invitation_pending'
+                                ? 'warning'
+                                : 'neutral'
+                          }
+                        >
+                          {user.status === 'active'
+                            ? 'Activo'
                             : user.status === 'invitation_pending'
-                              ? 'warning'
-                              : 'neutral'
-                        }
-                      >
-                        {user.status === 'active'
-                          ? 'Activo'
-                          : user.status === 'invitation_pending'
-                            ? 'Invitación pendiente'
-                            : 'Desactivado'}
-                      </StatusBadge>
-                      {user.invitationStatus === 'failed' && (
-                        <StatusBadge tone="danger">Envío fallido</StatusBadge>
-                      )}
+                              ? 'Invitación pendiente'
+                              : 'Desactivado'}
+                        </StatusBadge>
+                        {user.invitationStatus === 'failed' && (
+                          <StatusBadge tone="danger">Envío fallido</StatusBadge>
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell className="tabular-nums">
                       {user.lastLoginAt
@@ -206,9 +215,10 @@ export function ClientUsersPanel({ clientId, active }: { clientId: string; activ
       </CardContent>
       <Dialog open={creating} onOpenChange={setCreating}>
         <DialogContent>
-          <DialogTitle>Dar acceso al portal</DialogTitle>
+          <DialogTitle>Agregar otra persona al portal</DialogTitle>
           <DialogDescription>
-            La invitación es válida durante 72 horas y para este cliente.
+            El contacto del cliente ya recibió su invitación. Sumá acá a otra persona; su invitación
+            vale 72 horas.
           </DialogDescription>
           <form
             aria-label="Alta de usuario de cliente"

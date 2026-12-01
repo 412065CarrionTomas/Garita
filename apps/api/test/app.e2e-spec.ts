@@ -231,6 +231,7 @@ class TestOnlyUserController {
 })
 class TestOnlyModule {}
 
+import { ResendInvitationMailer } from '../src/modules/users/email.service';
 import { AppModule } from '../src/app.module';
 import { setupApp } from '../src/setup-app';
 import { FIREBASE_IDENTITY_PROVIDER } from '../src/modules/auth/auth.types';
@@ -668,6 +669,8 @@ describe('Aplicación (e2e)', () => {
       .useValue({})
       .overrideProvider(MercadoPagoReconciliationProcessor)
       .useValue({})
+      .overrideProvider(ResendInvitationMailer)
+      .useValue({ sendInvitation: () => Promise.resolve({ id: 'mail' }) })
       .overrideProvider(FIREBASE_IDENTITY_PROVIDER)
       .useValue({
         verifyIdToken: (token: string) => {
@@ -691,6 +694,7 @@ describe('Aplicación (e2e)', () => {
           if (token === 'token-south-admin') return Promise.resolve({ uid: 'seed-sur-admin' });
           return Promise.reject(new Error('Token inválido'));
         },
+        setEmail: () => Promise.resolve(),
         setDisabled: jest.fn(() => Promise.resolve()),
         revokeRefreshTokens: jest.fn(() => Promise.resolve()),
         createDisabledUser: jest.fn((email: string) => Promise.resolve({ uid: email })),
@@ -2598,6 +2602,7 @@ describe('Aplicación (e2e)', () => {
         '/api/v1/predios/{id}/baja',
         '/api/v1/clientes/{id}/impacto-baja',
         '/api/v1/clientes/{id}/baja',
+        '/api/v1/clientes/{id}/reactivar',
       ]),
     );
     expect(z.record(z.string(), z.unknown()).parse(swaggerPaths['/api/v1/turnos'])).toHaveProperty(
@@ -3099,12 +3104,24 @@ describe('Aplicación (e2e)', () => {
     await request(app.getHttpServer())
       .post('/api/v1/clientes')
       .set('Authorization', 'Bearer token-guard')
-      .send({ name: 'No', contactName: 'No', phone: '123', email: 'n@example.invalid' })
+      .send({
+        name: 'No',
+        firstName: 'No',
+        lastName: 'Prueba',
+        phone: '123',
+        email: 'n@example.invalid',
+      })
       .expect(403);
     await request(app.getHttpServer())
       .post('/api/v1/clientes')
       .set('Authorization', 'Bearer token-client')
-      .send({ name: 'No', contactName: 'No', phone: '123', email: 'n@example.invalid' })
+      .send({
+        name: 'No',
+        firstName: 'No',
+        lastName: 'Prueba',
+        phone: '123',
+        email: 'n@example.invalid',
+      })
       .expect(403);
     await request(app.getHttpServer())
       .put(`/api/v1/predios/${northAssignedSiteId}/supervisores`)
@@ -3358,7 +3375,8 @@ describe('Aplicación (e2e)', () => {
       });
       const body = {
         name: 'Sin permiso',
-        contactName: 'Nadie',
+        firstName: 'Nadie',
+        lastName: 'Prueba',
         phone: '12345678',
         email: 'n@example.invalid',
       };
@@ -3456,9 +3474,10 @@ describe('Aplicación (e2e)', () => {
     const name = `Cliente e2e ${randomUUID()}`;
     const body = {
       name,
-      contactName: 'Contacto E2E',
+      firstName: 'Contacto E2E',
+      lastName: 'Prueba',
       phone: '+541112345678',
-      email: 'e2e@example.invalid',
+      email: `e2e-${randomUUID()}@example.invalid`,
     };
     const createdClient = await request(app.getHttpServer())
       .post('/api/v1/clientes')
@@ -3473,7 +3492,7 @@ describe('Aplicación (e2e)', () => {
     await request(app.getHttpServer())
       .post('/api/v1/clientes')
       .set('Authorization', 'Bearer token-south-admin')
-      .send(body)
+      .send({ ...body, email: `e2e-${randomUUID()}@example.invalid` })
       .expect(201);
     const clientId = z.object({ id: z.string() }).parse(createdClient.body).id;
     const siteBody = {
@@ -3502,6 +3521,7 @@ describe('Aplicación (e2e)', () => {
     await request(app.getHttpServer())
       .post(`/api/v1/clientes/${clientId}/baja`)
       .set('Authorization', 'Bearer token-admin')
+      .send({ confirm: true })
       .expect(201);
     const prisma = app.get(PrismaService).systemPrisma;
     await expect(prisma.site.findUniqueOrThrow({ where: { id: siteId } })).resolves.toMatchObject({

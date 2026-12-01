@@ -86,6 +86,7 @@ describe('HU-29 por HTTP (Mercado Pago simulado)', () => {
       .overrideProvider(FIREBASE_IDENTITY_PROVIDER)
       .useValue({
         verifyIdToken: (token: string) => Promise.resolve({ uid: token }),
+        setEmail: () => Promise.resolve(),
         setDisabled: jest.fn(),
         revokeRefreshTokens: jest.fn(),
       })
@@ -158,7 +159,8 @@ describe('HU-29 por HTTP (Mercado Pago simulado)', () => {
       data: {
         companyId,
         name: 'HU29',
-        contactName: 'Contacto',
+        firstName: 'Contacto',
+        lastName: 'Prueba',
         phone: '+541112345678',
         email: `${prefix}@example.invalid`,
       },
