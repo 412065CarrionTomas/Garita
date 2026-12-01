@@ -27,7 +27,6 @@ export function Kpi({
         {onOpen ? (
           <button
             type="button"
-            aria-label={`Ver ${label.toLocaleLowerCase('es')}`}
             onClick={onOpen}
             className={cn(
               't-numeral text-3xl leading-none underline decoration-input decoration-2 underline-offset-4 hover:decoration-current',
@@ -35,6 +34,7 @@ export function Kpi({
             )}
           >
             {value}
+            <span className="sr-only"> — ver {label.toLocaleLowerCase('es')}</span>
           </button>
         ) : (
           <span className={cn('t-numeral text-3xl leading-none', tone)}>{value}</span>

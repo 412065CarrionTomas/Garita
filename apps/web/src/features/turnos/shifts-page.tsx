@@ -33,7 +33,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ApiError, apiGet, apiPost } from '@/lib/api-client';
 import { errorMessage } from '@/lib/error-message';
-import { parsePageSize } from '@/lib/page-items';
+import { lastPage, parsePageSize } from '@/lib/page-items';
 import { useFloatingNotice } from '@/lib/use-floating-notice';
 import { useSearchDraft } from '@/lib/use-search-draft';
 import { loadAvailableGuards } from '../personal/available-guards';
@@ -148,7 +148,10 @@ export function ShiftsPage() {
   // Las fechas de los filtros son de la empresa, no del navegador.
   const timezone =
     board.data?.timezone ?? sites.data?.[0]?.company.timezone ?? 'America/Argentina/Buenos_Aires';
+  // Un rango invertido escrito a mano en la URL no filtra: se ignora, como en Incidentes.
   const invertedDates = Boolean(date('desde') && date('hasta') && date('desde') > date('hasta'));
+  const rangeFrom = invertedDates ? '' : date('desde');
+  const rangeTo = invertedDates ? '' : date('hasta');
   const listQuery = new URLSearchParams({
     pagina: String(page),
     porPagina: String(pageSize),
@@ -157,22 +160,28 @@ export function ShiftsPage() {
   for (const key of ['predio', 'vigilador', 'q'] as const)
     if (value(key)) listQuery.set(key, value(key));
   if (estado) listQuery.set('estado', estado);
-  if (date('desde'))
-    listQuery.set('desde', localDateTimeToUtc(date('desde'), 0, timezone).toISOString());
-  if (date('hasta'))
+  if (rangeFrom) listQuery.set('desde', localDateTimeToUtc(rangeFrom, 0, timezone).toISOString());
+  if (rangeTo)
     // Hasta el último instante del día: el comienzo del siguiente menos un milisegundo.
     listQuery.set(
       'hasta',
-      new Date(
-        localDateTimeToUtc(addDays(date('hasta'), 1), 0, timezone).getTime() - 1,
-      ).toISOString(),
+      new Date(localDateTimeToUtc(addDays(rangeTo, 1), 0, timezone).getTime() - 1).toISOString(),
     );
   const list = useQuery({
     queryKey: ['turnos', 'lista', listQuery.toString()],
     queryFn: () => apiGet(`/turnos?${listQuery.toString()}`, shiftPageSchema),
     placeholderData: keepPreviousData,
-    enabled: view === 'lista' && !invertedDates,
+    enabled: view === 'lista',
   });
+  // Quedó la página de un turno que se canceló o reasignó: volver a la última que tenga turnos.
+  const last = lastPage(list.data?.total ?? 0, pageSize);
+  const outOfRange =
+    view === 'lista' && Boolean(list.data) && !list.isPlaceholderData && page > last;
+  useEffect(() => {
+    if (outOfRange) update({ pagina: last > 1 ? String(last) : null }, false);
+    // `update` cambia en cada render; alcanza con reaccionar al rango.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [outOfRange, last]);
   const [sortField, sortDir] = orden.split(':');
   const sortId = Object.entries(LIST_SORT_IDS).find(([, field]) => field === sortField)?.[0];
   const sort: DataSort = sortId ? { id: sortId, dir: sortDir === 'asc' ? 'asc' : 'desc' } : null;
@@ -245,8 +254,8 @@ export function ShiftsPage() {
     estado,
     foco: focus ?? '',
     q: value('q'),
-    desde: date('desde'),
-    hasta: date('hasta'),
+    desde: rangeFrom,
+    hasta: rangeTo,
   };
   const hasFilters = viewKeys.some((key) => effective[key]);
 
@@ -367,8 +376,8 @@ export function ShiftsPage() {
           </div>
         ) : (
           <DateRangeFilter
-            desde={invertedDates ? '' : date('desde')}
-            hasta={invertedDates ? '' : date('hasta')}
+            desde={rangeFrom}
+            hasta={rangeTo}
             onChange={(range) => {
               update({ ...range });
             }}
@@ -412,13 +421,11 @@ export function ShiftsPage() {
             }}
           />
         )
-      ) : invertedDates ? (
-        <Alert role="alert">La fecha “desde” tiene que ser anterior o igual a “hasta”.</Alert>
       ) : list.isPending ? (
         <BoardSkeleton />
       ) : list.isError ? (
         <LoadError what="los turnos" retry={() => void list.refetch()} />
-      ) : list.data.items.length === 0 ? (
+      ) : list.data.total === 0 ? (
         <EmptyState
           title={hasFilters ? 'Ningún turno coincide con los filtros' : 'Todavía no hay turnos'}
           description={
@@ -432,8 +439,13 @@ export function ShiftsPage() {
             now={now}
             sort={sort}
             onSortChange={(next) => {
+              // Quitar el orden de Fecha vuelve a "desc" por defecto: ese paso va a "asc" para poder elegirlo.
               update({
-                orden: next ? `${LIST_SORT_IDS[next.id] ?? 'inicio'}:${next.dir}` : null,
+                orden: next
+                  ? `${LIST_SORT_IDS[next.id] ?? 'inicio'}:${next.dir}`
+                  : orden === 'inicio:desc'
+                    ? 'inicio:asc'
+                    : null,
               });
             }}
             onEdit={(shift) => {

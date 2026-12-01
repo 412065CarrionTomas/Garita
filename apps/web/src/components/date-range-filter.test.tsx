@@ -47,3 +47,26 @@ it('con las dos obligatorias no aplica un rango incompleto', () => {
   expect(onChange).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: 'Quitar fechas' })).not.toBeInTheDocument();
 });
+
+it('avisa un año completo fuera de 2000–2100 sin aplicarlo', () => {
+  const onChange = jest.fn();
+  render(<DateRangeFilter desde="" hasta="" onChange={onChange} />);
+  type('Hasta', '2150-01-01');
+  expect(screen.getByRole('alert')).toHaveTextContent('Revisá el año.');
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+it('con las dos obligatorias avisa si se borra una', () => {
+  const onChange = jest.fn();
+  render(<DateRangeFilter required desde="2026-11-01" hasta="2026-11-05" onChange={onChange} />);
+  type('Hasta', '');
+  expect(screen.getByRole('alert')).toHaveTextContent('Completá las dos fechas.');
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+it('"desde" no deja elegir después de "hasta" ni del máximo', () => {
+  render(
+    <DateRangeFilter desde="2026-11-01" hasta="2026-12-15" max="2026-12-01" onChange={jest.fn()} />,
+  );
+  expect(screen.getByLabelText('Desde')).toHaveAttribute('max', '2026-12-01');
+});

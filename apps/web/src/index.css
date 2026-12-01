@@ -132,10 +132,15 @@
       text-overflow: ellipsis;
       white-space: nowrap;
       text-align: start;
-      /* `base-select` mide lo elegido, no la opción más larga: sin mínimo, la barra se movería. */
+    }
+    /*
+     * `base-select` mide lo elegido, no la opción más larga: sin mínimo, la barra se movería. Va en
+     * el contenedor: un `min-w-*` de quien lo usa (capa de utilidades) tiene que poder ganarle.
+     */
+    [data-slot='native-select-wrapper'] {
       min-inline-size: 8rem;
     }
-    [data-slot='native-select'][data-size='sm'] {
+    [data-slot='native-select-wrapper'][data-size='sm'] {
       min-inline-size: 4.5rem;
     }
     [data-slot='native-select']::picker-icon {

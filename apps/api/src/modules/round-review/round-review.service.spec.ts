@@ -245,6 +245,16 @@ it('pages the resolved windows by their last decision', async () => {
   expect(queue.items.map((row) => row.id)).toEqual(['w2', 'w1']);
 });
 
+it('no busca ventanas resueltas cuando la página no tiene decisiones', async () => {
+  const { service, db } = setup();
+  db.roundReviewDecision.groupBy.mockResolvedValue([]);
+  const queue = await service.queue(user, { estado: 'resueltas', pagina: 5, porPagina: 10 });
+  expect(queue.items).toEqual([]);
+  expect(db.roundWindowState.findMany).not.toHaveBeenCalledWith(
+    expect.objectContaining({ where: { id: { in: [] } } }),
+  );
+});
+
 it('searches round, site and guard, and filters by severity', async () => {
   const { service, db } = setup();
   db.roundWindowState.findMany.mockResolvedValue([]);

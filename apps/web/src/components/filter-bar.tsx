@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { Search, SlidersHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -7,7 +7,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { cn } from '@/lib/utils';
 
 /**
- * Todos los filtros de una pantalla en una sola línea (desde 1280 px; más angosto, envuelve): a la
+ * Todos los filtros de una pantalla en una sola línea (desde 1440 px; más angosto, envuelve): a la
  * izquierda los filtros, a la derecha los contadores. Lo que no entra va en `MoreFilters`.
  */
 export function FilterBar({
@@ -24,20 +24,30 @@ export function FilterBar({
   onClear?: () => void;
   className?: string;
 }) {
+  // Limpiar vuelve a montar los filtros: los borradores de fecha a medio escribir se descartan.
+  const [clears, setClears] = useState(0);
   return (
     <div
       role="search"
       aria-label={label}
-      className={cn('flex flex-wrap items-center gap-2 xl:flex-nowrap', className)}
+      className={cn('flex flex-wrap items-center gap-2 min-[90rem]:flex-nowrap', className)}
     >
-      {children}
+      <Fragment key={clears}>{children}</Fragment>
       {onClear && (
-        <Button type="button" variant="ghost" className="shrink-0" onClick={onClear}>
+        <Button
+          type="button"
+          variant="ghost"
+          className="shrink-0"
+          onClick={() => {
+            setClears((n) => n + 1);
+            onClear();
+          }}
+        >
           Limpiar filtros
         </Button>
       )}
       {counters && (
-        <div className="flex shrink-0 flex-wrap items-center gap-2 xl:ml-auto xl:flex-nowrap">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 xl:ml-auto min-[90rem]:flex-nowrap">
           {counters}
         </div>
       )}
@@ -69,6 +79,7 @@ export function SearchField({
         aria-label={label}
         placeholder={placeholder}
         title={placeholder}
+        maxLength={100}
         className="pl-9 text-ellipsis"
         value={value}
         onChange={(event) => {

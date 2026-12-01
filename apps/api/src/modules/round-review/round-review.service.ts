@@ -203,6 +203,7 @@ export class RoundReviewService {
         ...paging,
       });
       const ids = order.map((row) => row.windowStateId);
+      if (ids.length === 0) return [];
       const found = await db.roundWindowState.findMany({ where: { id: { in: ids } }, include });
       return found.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
     };

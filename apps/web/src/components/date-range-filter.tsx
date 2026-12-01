@@ -53,13 +53,20 @@ export function DateRangeFilter({
   }
   const change = (next: DateRange, incomplete: boolean) => {
     setDraft(next);
-    if (incomplete || (required && (!next.desde || !next.hasta))) {
+    if (incomplete) {
       setError('');
+      return;
+    }
+    if (required && (!next.desde || !next.hasta)) {
+      setError('Completá las dos fechas.');
       return;
     }
     const dates = [next.desde, next.hasta].filter(Boolean);
     if (!dates.every(isUsable)) {
-      setError('');
+      // Un año completo fuera de 2000–2100 se avisa; uno a medio escribir ("0002") no.
+      setError(
+        dates.some((date) => date >= '1000' && isCalendarDate(date)) ? 'Revisá el año.' : '',
+      );
       return;
     }
     const problem =
@@ -80,7 +87,7 @@ export function DateRangeFilter({
       aria-describedby={error ? errorId : undefined}
       className="w-auto"
       min={key === 'hasta' ? draft.desde || undefined : undefined}
-      max={key === 'desde' ? draft.hasta || max : max}
+      max={key === 'desde' ? [draft.hasta, max].filter(Boolean).sort()[0] : max}
       value={draft[key]}
       onChange={(event) => {
         // A medio borrar el valor es "" pero el campo no está vacío: no es "sin fecha".

@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { compareValues } from '@/lib/compare-values';
 import { DataTable, type DataColumn } from './data-table';
@@ -182,4 +182,22 @@ it('pagina las filas después de ordenarlas todas', async () => {
   expect(screen.getByRole('cell', { name: '11' })).toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: 'Página 2' }));
   expect(screen.getAllByRole('row')).toHaveLength(3);
+});
+
+it('con 3 por página sigue mostrando el paginador si el filtro deja 8 filas', () => {
+  const table = (count: number) => (
+    <DataTable
+      label="Números"
+      paginated="números"
+      rows={Array.from({ length: count }, (_, i) => ({ id: String(i), n: i }))}
+      getRowId={(row) => row.id}
+      columns={[{ id: 'n', header: 'Número', type: 'number', value: (row) => row.n }]}
+    />
+  );
+  const { rerender } = render(table(20));
+  fireEvent.change(screen.getByLabelText('Por página'), { target: { value: '3' } });
+  rerender(table(8));
+  // Con 8 filas de a 3 hay 3 páginas: el paginador tiene que seguir ahí.
+  expect(screen.getAllByRole('row')).toHaveLength(4);
+  expect(screen.getByRole('navigation', { name: 'Páginas de números' })).toBeInTheDocument();
 });

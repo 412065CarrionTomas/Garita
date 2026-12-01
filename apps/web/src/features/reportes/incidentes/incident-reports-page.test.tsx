@@ -163,7 +163,7 @@ it('resume lo abierto por antigüedad y enlaza a la lista completa', async () =>
   expect(
     await screen.findByRole('table', { name: 'Incidentes con seguimiento abierto' }),
   ).toBeInTheDocument();
-  expect(screen.getByText('menos de 7 días').previousSibling).toHaveTextContent('1');
+  expect(screen.getByText('menos de 7 días').nextSibling).toHaveTextContent('1');
   expect(screen.getByText('Se pidió presupuesto del cerco')).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Ver los 1 →' })).toHaveAttribute(
     'href',
@@ -211,4 +211,75 @@ it('una fecha mal escrita en la URL no rompe la pantalla', async () => {
   window.history.pushState({}, '', '/incidentes-y-respuesta?desde=2026-10-01&hasta=nada');
   renderPage();
   expect(await screen.findByRole('alert')).toHaveTextContent('El período no es válido');
+});
+
+it('no muestra predios ni supervisores que solo tuvieron rondas incumplidas', async () => {
+  const user = userEvent.setup();
+  const base = jest.mocked(apiGet).getMockImplementation();
+  if (!base) throw new Error('Falta el mock de la API');
+  // Una ronda incumplida no tiene pánicos ni clasificaciones: esas filas serían solo ceros.
+  const missedOnly = computeResponseTimes(
+    [],
+    [
+      {
+        site: { id: 'q', name: 'Galpón' },
+        startedAt: '2026-10-01T03:00:00Z',
+        responses: [{ at: '2026-10-01T03:20:00Z', by: { id: 'l', name: 'Luis' } }],
+      },
+    ],
+    [],
+  );
+  jest.mocked(apiGet).mockImplementation((path, schema) =>
+    path.includes('/tiempos-de-respuesta')
+      ? Promise.resolve(
+          schema.parse({
+            ...period,
+            ...response,
+            bySite: [...response.bySite, ...missedOnly.bySite],
+            bySupervisor: [...response.bySupervisor, ...missedOnly.bySupervisor],
+            previousTotals: emptyTimes,
+          }),
+        )
+      : base(path, schema),
+  );
+  renderPage();
+  const table = await screen.findByRole('table', { name: 'Incidentes y respuesta por predio' });
+  expect(within(table).getByText('Depósito')).toBeInTheDocument();
+  expect(within(table).queryByText('Galpón')).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Por supervisor' }));
+  expect(screen.getByText('Ana')).toBeInTheDocument();
+  expect(screen.queryByText('Luis')).not.toBeInTheDocument();
+});
+
+it('un error de carga no deja el esqueleto de espera', async () => {
+  const base = jest.mocked(apiGet).getMockImplementation();
+  if (!base) throw new Error('Falta el mock de la API');
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path, schema) =>
+      path.includes('/panico') ? Promise.reject(new Error('sin red')) : base(path, schema),
+    );
+  renderPage();
+  expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos cargar todo el reporte');
+  expect(screen.queryByText('Cargando reporte…')).not.toBeInTheDocument();
+});
+
+it('avisa cuántos seguimientos abiertos quedan fuera de los más antiguos', async () => {
+  const base = jest.mocked(apiGet).getMockImplementation();
+  if (!base) throw new Error('Falta el mock de la API');
+  const many = Array.from({ length: 11 }, (_, index) => ({
+    ...incidentReport.openFollowUps[0],
+    id: `i${String(index)}`,
+  }));
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path, schema) =>
+      path.startsWith('/reportes/incidentes?')
+        ? Promise.resolve(
+            schema.parse({ ...incidentReport, openFollowUpsTotal: 11, openFollowUps: many }),
+          )
+        : base(path, schema),
+    );
+  renderPage();
+  expect(await screen.findByText('Los 10 más antiguos de 11.')).toBeInTheDocument();
 });

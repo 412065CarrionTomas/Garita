@@ -6,6 +6,10 @@ import { auth } from '@/lib/firebase';
 
 const deletedSchema = z.object({ ok: z.literal(true) });
 const DEVICE_ID_KEY = 'garita-notification-device-id';
+/** Cuenta (uid de Firebase) que registró el navegador: otra que entre no hereda ese registro. */
+const DEVICE_OWNER_KEY = 'garita-notification-device-owner';
+/** Alcance del service worker de notificaciones: no el de la PWA. */
+const FCM_SCOPE = '/firebase-messaging-scope/';
 
 /** Avisa a quien muestra el estado que cambió por una acción del panel (no del navegador). */
 export const STATUS_EVENT = 'garita:notificaciones';
@@ -25,9 +29,12 @@ export function isInstalledPwa(): boolean {
   return standalone.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
 }
 
-/** Id con que este navegador quedó registrado; null si no lo está o no se puede leer. */
+/** Id con que este navegador quedó registrado; null si no lo está, no se puede leer o es de otra cuenta. */
 export function currentDeviceId(): string | null {
   try {
+    const owner = localStorage.getItem(DEVICE_OWNER_KEY);
+    // Un registro sin dueño (anterior a este control) se acepta como antes.
+    if (owner && owner !== auth.currentUser?.uid) return null;
     return localStorage.getItem(DEVICE_ID_KEY);
   } catch {
     return null;
@@ -38,6 +45,7 @@ export function currentDeviceId(): string | null {
 export function forgetCurrentDevice() {
   try {
     localStorage.removeItem(DEVICE_ID_KEY);
+    localStorage.removeItem(DEVICE_OWNER_KEY);
   } catch {
     // Sin almacenamiento no había nada guardado.
   }
@@ -110,9 +118,10 @@ export function describeStatus(status: NotificationStatus): { summary: string; h
 }
 
 const BROWSERS: [RegExp, string][] = [
-  [/Edg\//, 'Edge'],
+  // Edge en Android (EdgA/) y en iPhone (EdgiOS/); Firefox en iPhone (FxiOS/).
+  [/Edg(A|iOS)?\//, 'Edge'],
   [/OPR\//, 'Opera'],
-  [/Firefox\//, 'Firefox'],
+  [/Firefox\/|FxiOS\//, 'Firefox'],
   [/Chrome\/|CriOS\//, 'Chrome'],
   [/Safari\//, 'Safari'],
 ];
@@ -129,13 +138,39 @@ const SYSTEMS: [RegExp, string][] = [
 /** Nombre con que se reconoce este equipo en la lista de dispositivos, ej. "Chrome en Windows". */
 export function deviceLabel(userAgent = navigator.userAgent): string {
   const find = (list: [RegExp, string][]) => list.find(([test]) => test.test(userAgent))?.[1];
-  const system = find(SYSTEMS);
+  // iPadOS 13+ se presenta como Mac: lo delata la pantalla táctil.
+  const ipad = userAgent.includes('Macintosh') && navigator.maxTouchPoints > 1;
+  const system = ipad ? 'iPad' : find(SYSTEMS);
   const browser = find(BROWSERS) ?? 'Navegador';
   return system ? `${browser} en ${system}` : browser;
 }
 
 /** Un problema que el usuario puede entender; cualquier otro no se muestra tal cual. */
 export class NotificationSetupError extends Error {}
+
+/** getToken falla mientras el service worker se instala: espera a que quede activo. */
+function whenActive(registration: ServiceWorkerRegistration): Promise<void> {
+  const worker = registration.installing ?? registration.waiting;
+  if (registration.active || !worker) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const settle = () => {
+      if (worker.state === 'activated') resolve();
+      else if (worker.state === 'redundant')
+        reject(
+          new NotificationSetupError('No pudimos preparar las notificaciones. Volvé a intentar.'),
+        );
+    };
+    worker.addEventListener('statechange', settle);
+    settle();
+  });
+}
+
+/** Corta la suscripción push del service worker de notificaciones (tras recargar, deleteToken no lo encuentra). */
+async function unsubscribePush(): Promise<void> {
+  const registration = await navigator.serviceWorker.getRegistration(FCM_SCOPE);
+  const subscription = await registration?.pushManager.getSubscription();
+  await subscription?.unsubscribe();
+}
 
 /** Pide permiso (si falta) y registra este navegador. Solo en `prompt` y `unregistered`. */
 export async function activateNotifications(): Promise<void> {
@@ -149,8 +184,9 @@ export async function activateNotifications(): Promise<void> {
   if (!(await isSupported()))
     throw new NotificationSetupError('Este navegador no admite notificaciones web.');
   const registration = await navigator.serviceWorker.register('/firebase-messaging-sw.js', {
-    scope: '/firebase-messaging-scope/',
+    scope: FCM_SCOPE,
   });
+  await whenActive(registration);
   const token = await getToken(getMessaging(auth.app), {
     vapidKey: env.VITE_FIREBASE_VAPID_KEY,
     serviceWorkerRegistration: registration,
@@ -167,6 +203,7 @@ export async function activateNotifications(): Promise<void> {
     deviceSchema,
   );
   try {
+    localStorage.setItem(DEVICE_OWNER_KEY, auth.currentUser?.uid ?? '');
     localStorage.setItem(DEVICE_ID_KEY, device.id);
   } catch {
     // El backend aún controla la vida útil si el almacenamiento local está bloqueado.
@@ -184,7 +221,13 @@ export async function unregisterCurrentDevice(): Promise<void> {
     if (env.VITE_FIREBASE_MESSAGING_SENDER_ID && env.VITE_FIREBASE_VAPID_KEY) {
       try {
         const { deleteToken, getMessaging, isSupported } = await import('firebase/messaging');
-        if (await isSupported()) await deleteToken(getMessaging(auth.app));
+        if (await isSupported()) {
+          try {
+            await deleteToken(getMessaging(auth.app));
+          } finally {
+            await unsubscribePush();
+          }
+        }
       } catch {
         // El dispositivo ya se eliminó de la API; un token local fallido quedará inválido en FCM.
       }

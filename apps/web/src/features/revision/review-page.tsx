@@ -36,6 +36,7 @@ import {
 type Estado = 'pendientes' | 'resueltas';
 const SEVERITIES = ['grave', 'media', 'leve'] as const;
 const DEFAULT_TIMEZONE = 'America/Argentina/Buenos_Aires';
+const MAX_QUERY_TEXT = 100;
 
 function useReviewQueue(filters: Record<string, string> & { estado: Estado }) {
   const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value));
@@ -157,8 +158,9 @@ export function ReviewPage() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const estado: Estado = params.get('estado') === 'resueltas' ? 'resueltas' : 'pendientes';
-  const search = params.get('q') ?? '';
-  const site = params.get('predio') ?? '';
+  // La API rechaza con 400 un texto de más de 100 caracteres (también en la URL editada a mano).
+  const search = (params.get('q') ?? '').slice(0, MAX_QUERY_TEXT);
+  const site = (params.get('predio') ?? '').slice(0, MAX_QUERY_TEXT);
   const severity = SEVERITIES.find((value) => value === params.get('gravedad')) ?? '';
   // Una fecha mal escrita en la URL se ignora, igual que un rango invertido.
   const date = (key: string) => {
@@ -222,13 +224,16 @@ export function ReviewPage() {
   const last = lastPage(data?.total ?? 0, DEFAULT_PAGE_SIZE);
   const outOfRange = Boolean(data) && !queue.isPlaceholderData && page > last;
   useEffect(() => {
-    if (outOfRange) update({ pagina: last > 1 ? String(last) : '' });
-    // `update` cambia en cada render; alcanza con reaccionar al rango.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [outOfRange, last]);
+    if (!outOfRange) return;
+    // Solo la página: no navega, así la ventana abierta (:id) y una decisión en curso se conservan.
+    const next = new URLSearchParams(params);
+    if (last > 1) next.set('pagina', String(last));
+    else next.delete('pagina');
+    setParams(next, { replace: true });
+  }, [outOfRange, last, params, setParams]);
   // Sin ventana en la URL se abre la primera; una de la URL (un aviso) se respeta aunque no esté
-  // en la lista.
-  const selectedId = id ?? items[0]?.id;
+  // en la lista. Mientras se pide otro filtro, la bandeja vieja no elige nada.
+  const selectedId = id ?? (queue.isPlaceholderData ? undefined : items[0]?.id);
 
   return (
     <section className="space-y-4" aria-labelledby="review-title">
@@ -324,7 +329,7 @@ export function ReviewPage() {
           </Button>
         </Alert>
       )}
-      {data && !selectedId && (
+      {data && !selectedId && !queue.isPlaceholderData && (
         <EmptyState
           action={
             hasFilters ? (
@@ -347,7 +352,7 @@ export function ReviewPage() {
           }
         />
       )}
-      {data && selectedId && (
+      {data && (Boolean(selectedId) || queue.isPlaceholderData) && (
         <div
           ref={measure}
           aria-busy={queue.isPlaceholderData}
@@ -399,24 +404,31 @@ export function ReviewPage() {
             )}
           </div>
           <div className="flex min-h-0 flex-col">
-            <ReviewDetail
-              key={selectedId}
-              id={selectedId}
-              onNotice={(text) => {
-                notify(text);
-              }}
-              onDeciding={() => {
-                // Sin :id, la ventana elegida depende de la bandeja, que se refresca sola.
-                if (!id) select(selectedId);
-              }}
-              onClosed={(text) => {
-                notify(text);
-                // Pasa a la que seguía en la lista (o a la anterior si era la última).
-                const index = items.findIndex((item) => item.id === selectedId);
-                const rest = items.filter((item) => item.id !== selectedId);
-                select(rest[Math.min(Math.max(index, 0), rest.length - 1)]?.id);
-              }}
-            />
+            {selectedId ? (
+              <ReviewDetail
+                key={selectedId}
+                id={selectedId}
+                onNotice={(text) => {
+                  notify(text);
+                }}
+                onDeciding={() => {
+                  // Sin :id, la ventana elegida depende de la bandeja, que se refresca sola.
+                  if (!id) select(selectedId);
+                }}
+                onClosed={(text) => {
+                  notify(text);
+                  // Pasa a la que seguía en la lista (o a la anterior si era la última).
+                  const index = items.findIndex((item) => item.id === selectedId);
+                  const rest = items.filter((item) => item.id !== selectedId);
+                  select(rest[Math.min(Math.max(index, 0), rest.length - 1)]?.id);
+                }}
+              />
+            ) : (
+              <div aria-hidden="true" className="space-y-3 p-5">
+                <Skeleton className="h-8 w-2/3" />
+                <Skeleton className="h-24 w-full" />
+              </div>
+            )}
           </div>
         </div>
       )}

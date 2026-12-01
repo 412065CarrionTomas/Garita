@@ -32,7 +32,12 @@ export function SmsInboundPage() {
   // Orden elegido en el encabezado; sin elegir, lo más nuevo primero.
   const [sort, setSort] = useState<DataSort>(null);
   // Busca solo cuando se deja de tipear, sin botón de buscar.
-  const { input: searchInput, setInput: setSearchInput, search } = useDebouncedSearch(setPage);
+  const {
+    input: searchInput,
+    setInput: setSearchInput,
+    search,
+    clear: clearSearch,
+  } = useDebouncedSearch(setPage);
   const params = new URLSearchParams({ pagina: String(page), porPagina: String(pageSize) });
   if (estado) params.set('estado', estado);
   if (search) params.set('buscar', search);
@@ -64,9 +69,9 @@ export function SmsInboundPage() {
       <FilterBar
         label="Filtrar SMS"
         onClear={
-          estado || search
+          estado || searchInput
             ? () => {
-                setSearchInput('');
+                clearSearch();
                 changeEstado('');
               }
             : undefined

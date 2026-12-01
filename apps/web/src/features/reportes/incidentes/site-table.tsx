@@ -76,6 +76,14 @@ const escalatedColumn = <T extends Row>(): DataColumn<T> => ({
   cell: (row) => <PendingCell value={row.times?.panic.escalated ?? 0} />,
 });
 
+/** Una ronda incumplida sola no tiene pánicos ni clasificaciones que mostrar: esas filas quedan afuera. */
+const hasResponses = (times: Times) =>
+  times.panic.count +
+    times.panic.unanswered +
+    times.classification.count +
+    times.classification.unanswered >
+  0;
+
 function siteRows(report: IncidentReportData, times: ResponseTimesReport): SiteRow[] {
   const rows = new Map<string, SiteRow>(
     report.bySite.map((site) => [
@@ -87,7 +95,7 @@ function siteRows(report: IncidentReportData, times: ResponseTimesReport): SiteR
     const row = rows.get(site.id);
     // Un predio sin incidentes puede tener pánicos: igual hay que ver cómo se respondió.
     if (row) row.times = site.times;
-    else
+    else if (hasResponses(site.times))
       rows.set(site.id, {
         id: site.id,
         name: site.name,
@@ -118,7 +126,9 @@ export function SiteTable({
 }) {
   const [view, setView] = useState<'predios' | 'supervisores'>('predios');
   const sites = siteRows(report, times);
-  const people: Row[] = 'bySupervisor' in times ? times.bySupervisor : [times.own];
+  const people: Row[] = ('bySupervisor' in times ? times.bySupervisor : [times.own]).filter(
+    (person) => hasResponses(person.times),
+  );
   const max = Math.max(1, ...sites.map((site) => site.incidents));
   const empty = <EmptyState className="m-4" title="Sin datos en el período" />;
   return (

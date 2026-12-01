@@ -36,6 +36,7 @@ import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { apiGet, apiPost } from '@/lib/api-client';
 import { errorMessage } from '@/lib/error-message';
+import { useFloatingNotice } from '@/lib/use-floating-notice';
 import { useSearchDraft } from '@/lib/use-search-draft';
 import { cn } from '@/lib/utils';
 import { loadAvailableGuards } from '../../personal/available-guards';
@@ -160,7 +161,7 @@ export function SchedulesPage() {
     null,
   );
   const [extensionEnd, setExtensionEnd] = useState('');
-  const [result, setResult] = useState<{ id: number; operation: ScheduleOperation } | null>(null);
+  const { notice, notify, close } = useFloatingNotice();
 
   const query = new URLSearchParams();
   for (const key of FILTER_KEYS) if (value(key)) query.set(key, value(key));
@@ -197,7 +198,8 @@ export function SchedulesPage() {
   const guards = useQuery({ queryKey: ['personal', 'vigiladores'], queryFn: loadAvailableGuards });
 
   const refresh = async (operation: ScheduleOperation) => {
-    setResult((previous) => ({ id: (previous?.id ?? 0) + 1, operation }));
+    // Con conflictos, la generación fue parcial: se avisa como error.
+    notify(scheduleResultText(operation), operation.conflicts.length > 0 ? 'danger' : 'info');
     await client.invalidateQueries({ queryKey: ['programaciones-turnos'] });
     await client.invalidateQueries({ queryKey: ['turnos'] });
   };
@@ -231,7 +233,7 @@ export function SchedulesPage() {
         actions={
           <Button
             onClick={() => {
-              setResult(null);
+              close();
               setFormTarget({ editing: null });
             }}
           >
@@ -296,14 +298,8 @@ export function SchedulesPage() {
           }}
         />
       </FilterBar>
-      {result && (
-        <FloatingNotice
-          key={result.id}
-          text={scheduleResultText(result.operation)}
-          onClose={() => {
-            setResult(null);
-          }}
-        />
+      {notice && (
+        <FloatingNotice key={notice.id} text={notice.text} tone={notice.tone} onClose={close} />
       )}
       {schedules.isPending ? (
         <div role="status" aria-label="Cargando programaciones" className="space-y-2">
@@ -437,7 +433,7 @@ export function SchedulesPage() {
                         <DropdownMenuContent align="end" className="w-auto">
                           <DropdownMenuItem
                             onSelect={() => {
-                              setResult(null);
+                              close();
                               setFormTarget({ editing: row });
                             }}
                           >

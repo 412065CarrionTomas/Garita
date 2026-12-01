@@ -71,7 +71,10 @@ export const panicAlertsQuerySchema = z
     pagina: z.coerce.number().int().min(1).max(100000).default(1),
     porPagina: pageSizeSchema,
   })
-  .strict();
+  .strict()
+  .refine((q) => !q.desde || !q.hasta || q.desde <= q.hasta, {
+    message: 'La fecha inicial debe ser anterior o igual a la final',
+  });
 
 export const panicAlertSummarySchema = z.object({
   id: z.uuid(),

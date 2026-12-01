@@ -117,16 +117,22 @@ export function SupervisionPage() {
         : [],
     ),
   );
+  // Una elección que ya no está en la lista no filtra ni se muestra, pero no se borra: vuelve si reaparece.
+  const siteFilter = isPending || siteOptions.some(([id]) => id === siteId) ? siteId : '';
+  const guardFilter =
+    isPending || guardId === NO_GUARD || guardOptions.some(([id]) => id === guardId) ? guardId : '';
   const scoped = useMemo(() => {
     const term = search.trim().toLocaleLowerCase('es');
     return rows.filter(
       (row) =>
-        (!siteId || row.site.id === siteId) &&
-        (!guardId ||
-          (guardId === NO_GUARD ? !row.assignment?.guard : row.assignment?.guardId === guardId)) &&
+        (!siteFilter || row.site.id === siteFilter) &&
+        (!guardFilter ||
+          (guardFilter === NO_GUARD
+            ? !row.assignment?.guard
+            : row.assignment?.guardId === guardFilter)) &&
         (!term || `${row.site.name} ${guardName(row)}`.toLocaleLowerCase('es').includes(term)),
     );
-  }, [rows, siteId, guardId, search]);
+  }, [rows, siteFilter, guardFilter, search]);
   const visible = useMemo(
     () =>
       scoped
@@ -134,7 +140,7 @@ export function SupervisionPage() {
         .sort((a, b) => compareByUrgency(a, b, now)),
     [scoped, filter, now],
   );
-  const filtered = Boolean(siteId || guardId || search.trim());
+  const filtered = Boolean(siteFilter || guardFilter || search.trim());
   const clear = () => {
     setSiteId('');
     setGuardId('');
@@ -180,7 +186,7 @@ export function SupervisionPage() {
           id="supervision-title"
           title="En vivo"
           description={
-            isPending
+            isPending || isError
               ? undefined
               : `${String(visible.length)} de ${String(rows.length)} turnos de hoy · se actualiza solo`
           }
@@ -207,10 +213,15 @@ export function SupervisionPage() {
             value={search}
             onChange={setSearch}
           />
-          <FilterSelect label="Predio" value={siteId} options={siteOptions} onChange={setSiteId} />
+          <FilterSelect
+            label="Predio"
+            value={siteFilter}
+            options={siteOptions}
+            onChange={setSiteId}
+          />
           <FilterSelect
             label="Vigilador"
-            value={guardId}
+            value={guardFilter}
             options={[...guardOptions, [NO_GUARD, 'Sin vigilador']]}
             onChange={setGuardId}
           />
@@ -321,11 +332,15 @@ export function SupervisionPage() {
                 width: 176,
                 cell: (row) => {
                   const badge = liveBadge(row, now);
-                  const sync = shortSyncLabel(row.syncStatus);
+                  // Si el sello no dice "Sin contacto" (lo tapa "Tardía"), el texto completo lo dice.
+                  const sync =
+                    row.syncStatus?.status === 'sin_contacto' && badge.label !== 'Sin contacto'
+                      ? syncLabel(row.syncStatus)
+                      : shortSyncLabel(row.syncStatus);
                   return (
                     <>
                       <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
-                      {sync && (
+                      {sync && sync !== badge.label && (
                         <span
                           className="block truncate text-muted-foreground"
                           title={syncLabel(row.syncStatus) ?? undefined}

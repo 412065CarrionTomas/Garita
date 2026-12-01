@@ -99,7 +99,12 @@ export function PersonalPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
   // Busca solo cuando se deja de tipear, sin botón de buscar.
-  const { input: searchInput, setInput: setSearchInput, search } = useDebouncedSearch(setPage);
+  const {
+    input: searchInput,
+    setInput: setSearchInput,
+    search,
+    clear: clearSearch,
+  } = useDebouncedSearch(setPage);
   // Orden elegido en el encabezado; sin elegir, el de la API por defecto.
   const [sort, setSort] = useState<DataSort>(null);
   const [creating, setCreating] = useState(false);
@@ -367,7 +372,7 @@ export function PersonalPage() {
           role || status || search
             ? () => {
                 setRole('');
-                setSearchInput('');
+                clearSearch();
                 changeStatus('');
               }
             : undefined

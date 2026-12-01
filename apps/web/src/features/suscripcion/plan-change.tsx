@@ -87,6 +87,8 @@ export function PlanChange({
   const canChange = subscription.status === 'authorized' && !subscription.cancelAt;
   const pending = history.data?.payments.find((payment) => payment.status === 'pending');
   const updating = history.data?.payments.some((payment) => payment.amountUpdatePending);
+  if (!canChange && !history.isError && !pending && !updating && !history.data?.pendingPlan)
+    return null;
   return (
     <Panel title="Cambiar de plan">
       <div className="space-y-4 p-4">

@@ -1,5 +1,12 @@
 import type { ShiftRow } from './contracts';
-import { compareByUrgency, isCritical, liveBadge, liveStage, matchesFilter } from './live-shifts';
+import {
+  compareByUrgency,
+  isCritical,
+  isOff,
+  liveBadge,
+  liveStage,
+  matchesFilter,
+} from './live-shifts';
 
 const now = Date.parse('2030-01-01T12:00:00Z');
 const row = (change: Partial<ShiftRow>): ShiftRow => ({
@@ -73,4 +80,32 @@ it('un turno que todavía no empezó no figura como no iniciado', () => {
     'Programado',
   );
   expect(liveBadge(row({ status: 'scheduled' }), now).label).toBe('No iniciado');
+});
+
+it('un programado que ya pasó su horario es no presentado, como tras recargar', () => {
+  const missed = row({
+    status: 'scheduled',
+    startsAt: '2030-01-01T06:00:00Z',
+    endsAt: '2030-01-01T11:00:00Z',
+  });
+  expect(matchesFilter(missed, 'problems', now)).toBe(true);
+  expect(liveBadge(missed, now).label).toBe('No presentado');
+});
+
+it('una cobertura perdida que ya terminó figura cerrada, como tras recargar', () => {
+  const ended = row({ status: 'uncovered', endsAt: '2030-01-01T11:00:00Z' });
+  expect(liveStage(ended, now)).toBe('finished');
+  expect(matchesFilter(ended, 'problems', now)).toBe(false);
+  expect(liveBadge(ended, now).label).toBe('Cerrado');
+});
+
+it('un turno en curso que nunca sincronizó figura como sin sincronizar', () => {
+  const unsynced = row({ syncStatus: { status: 'sin_sincronizar' } });
+  expect(matchesFilter(unsynced, 'problems', now)).toBe(true);
+  expect(liveBadge(unsynced, now).label).toBe('Sin sincronizar');
+  expect(isOff(unsynced)).toBe(true);
+  // Un turno ya cerrado automáticamente queda en Terminados con su estado.
+  const autoClosed = row({ status: 'auto_closed', syncStatus: { status: 'sin_sincronizar' } });
+  expect(matchesFilter(autoClosed, 'problems', now)).toBe(false);
+  expect(liveBadge(autoClosed, now).label).toBe('Cierre automático');
 });

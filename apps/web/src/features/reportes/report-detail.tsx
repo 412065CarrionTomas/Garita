@@ -117,7 +117,7 @@ export function ReportDetail({
           <SheetTitle className="t-headline">{title}</SheetTitle>
           <SheetDescription className="text-base">
             {result.data
-              ? `${result.data.total.toLocaleString('es-AR')} ventanas del período elegido, la más reciente primero.`
+              ? `${result.data.total.toLocaleString('es-AR')} ${result.data.total === 1 ? 'ventana' : 'ventanas'} del período elegido, la más reciente primero.`
               : 'Ventanas del período elegido.'}
           </SheetDescription>
         </SheetHeader>

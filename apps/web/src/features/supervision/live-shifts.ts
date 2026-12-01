@@ -16,8 +16,18 @@ const FINISHED = new Set<ShiftRow['status']>([
 export const isLate = (row: ShiftRow) => (row.windows.late ?? 0) > 0;
 /** Debería estar comunicado y no lo está. */
 const isLost = (row: ShiftRow) => row.syncStatus?.status === 'sin_contacto';
+/** Nunca llegó a sincronizar: tampoco está comunicado. */
+const isUnsynced = (row: ShiftRow) => row.syncStatus?.status === 'sin_sincronizar';
 /** Sin datos al momento; en un predio sin señal es lo esperable hasta que sincroniza. */
-export const isOff = (row: ShiftRow) => isLost(row) || row.syncStatus?.status === 'esperando_hasta';
+export const isOff = (row: ShiftRow) =>
+  isLost(row) || isUnsynced(row) || row.syncStatus?.status === 'esperando_hasta';
+
+/** Como la API al pasar el horario: lo programado no se presentó y lo descubierto quedó cerrado. */
+function effectiveStatus(row: ShiftRow, now: number): ShiftRow['status'] {
+  if (Date.parse(row.endsAt) > now) return row.status;
+  if (row.status === 'scheduled') return 'no_show';
+  return row.status === 'uncovered' ? 'closed' : row.status;
+}
 
 export function liveStage(row: ShiftRow, now: number): LiveStage {
   if (FINISHED.has(row.status)) return 'finished';
@@ -32,14 +42,15 @@ const withoutGuard = (row: ShiftRow) =>
 
 /** Qué tan urgente es, de más a menos; null si el turno viene bien. */
 function urgency(row: ShiftRow, now: number): number | null {
-  if (row.status === 'uncovered') return 0;
+  const status = effectiveStatus(row, now);
+  if (status === 'uncovered') return 0;
   const stage = liveStage(row, now);
   if (withoutGuard(row)) return stage === 'live' ? 1 : 5;
   // En hora y sin iniciar.
-  if (row.status === 'scheduled' && stage === 'live') return 2;
-  if (row.status === 'in_progress' && isLate(row)) return 3;
-  if (row.status === 'in_progress' && isLost(row)) return 4;
-  return row.status === 'no_show' ? 6 : null;
+  if (status === 'scheduled' && stage === 'live') return 2;
+  if (status === 'in_progress' && isLate(row)) return 3;
+  if (status === 'in_progress' && (isLost(row) || isUnsynced(row))) return 4;
+  return status === 'no_show' ? 6 : null;
 }
 
 export const hasProblem = (row: ShiftRow, now: number) => urgency(row, now) !== null;
@@ -61,13 +72,15 @@ export function compareByUrgency(a: ShiftRow, b: ShiftRow, now: number) {
 
 /** El sello de la fila: lo más importante que hay que saber del turno ahora. */
 export function liveBadge(row: ShiftRow, now: number): { label: string; tone: StatusTone } {
-  if (row.status === 'in_progress' && isLate(row)) return { label: 'Tardía', tone: 'warning' };
-  if (row.status === 'in_progress' && isLost(row))
-    return { label: 'Sin contacto', tone: 'warning' };
-  if (row.status === 'in_progress' && isOff(row)) return { label: 'Sin señal', tone: 'neutral' };
+  const status = effectiveStatus(row, now);
+  if (status === 'in_progress' && isLate(row)) return { label: 'Tardía', tone: 'warning' };
+  if (status === 'in_progress' && isLost(row)) return { label: 'Sin contacto', tone: 'warning' };
+  if (status === 'in_progress' && isUnsynced(row))
+    return { label: 'Sin sincronizar', tone: 'warning' };
+  if (status === 'in_progress' && isOff(row)) return { label: 'Sin señal', tone: 'neutral' };
   // "No iniciado" antes de hora es lo normal: todavía es un turno programado.
-  if (row.status === 'scheduled' && liveStage(row, now) === 'upcoming')
+  if (status === 'scheduled' && liveStage(row, now) === 'upcoming')
     return { label: 'Programado', tone: 'neutral' };
-  if (row.status === 'scheduled') return { label: shiftLabels.scheduled, tone: 'warning' };
-  return { label: shiftLabels[row.status], tone: shiftTones[row.status] };
+  if (status === 'scheduled') return { label: shiftLabels.scheduled, tone: 'warning' };
+  return { label: shiftLabels[status], tone: shiftTones[status] };
 }

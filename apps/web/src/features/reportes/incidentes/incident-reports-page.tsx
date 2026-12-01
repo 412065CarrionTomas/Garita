@@ -60,7 +60,8 @@ function Delta({
   /** false: que suba no es ni bueno ni malo (más reportes puede ser que se reporta mejor). */
   judge?: boolean;
 }) {
-  if (current === null || previous === null) return 'Sin datos del período anterior';
+  if (current === null) return 'Sin datos de este período';
+  if (previous === null) return 'Sin datos del período anterior';
   const diff = current - previous;
   const text = format(Math.abs(diff));
   if (text === format(0)) return 'Igual que el período anterior';
@@ -160,9 +161,13 @@ export function IncidentReportsPage() {
     update({ desde: addDays(today, 1 - chosen.days), hasta: addDays(today, 1) });
   };
   const open = (kind: Segment['kind'], title: string, segmentFilters: Record<string, string>) => {
+    // Con datos del período anterior, el detalle mezclaría fechas viejas con filtros nuevos.
+    if (incidents.isPlaceholderData) return;
     setSegment({ kind, title, filters: segmentFilters });
   };
   const fetching = incidents.isFetching || times.isFetching || panic.isFetching;
+  // Esqueleto solo mientras se espera de verdad: con error o con un período inválido no hay nada que esperar.
+  const loading = valid.success && (incidents.isPending || times.isPending || panic.isPending);
   const refresh = () => {
     void incidents.refetch();
     void times.refetch();
@@ -242,13 +247,13 @@ export function IncidentReportsPage() {
           </Button>
         </Alert>
       )}
-      {!data || !times.data || !panic.data ? (
+      {loading ? (
         <div role="status" className="space-y-3">
           <span className="sr-only">Cargando reporte…</span>
           <Skeleton className="h-24 w-full" />
           <Skeleton className="h-80 w-full" />
         </div>
-      ) : (
+      ) : data && times.data && panic.data ? (
         <>
           <dl className="grid gap-px border-[1.5px] border-input bg-border sm:grid-cols-3 xl:grid-cols-6">
             <Kpi
@@ -350,10 +355,10 @@ export function IncidentReportsPage() {
           <OpenFollowUps
             report={data}
             predio={params.get('predio') ?? undefined}
-            byClient={params.has('cliente')}
+            byClient={Boolean(filters.cliente)}
           />
         </>
-      )}
+      ) : null}
       {segment && data && (
         <SegmentDetail
           segment={segment}

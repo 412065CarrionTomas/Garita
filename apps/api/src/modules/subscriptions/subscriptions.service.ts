@@ -195,7 +195,7 @@ export class SubscriptionsService {
         _count: { select: { charges: { where: { status: 'approved' } } } },
         charges: {
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-          // El panel los pagina junto con las diferencias de plan: 200 meses son más de 16 años.
+          // Los más recientes. Un mes con reintentos rechazados suma más de un cobro: el tope cubre menos de 16 años.
           take: CHARGES_LIMIT,
         },
       },

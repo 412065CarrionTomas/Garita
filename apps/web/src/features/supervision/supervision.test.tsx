@@ -476,6 +476,64 @@ it('junta las tardías en los problemas y resume las ventanas en casilleros', as
   expect(screen.getByText('Tardía', { selector: '[data-slot="badge"]' })).toBeInTheDocument();
 });
 
+it('una tardía que además perdió contacto muestra el sin contacto completo', async () => {
+  jest.mocked(apiGet).mockResolvedValue([{ ...liveRow, windows: { late: 1 } }] as never);
+  renderWithQueryClient(
+    <MemoryRouter>
+      <SupervisionPage />
+    </MemoryRouter>,
+  );
+  expect(
+    await screen.findByText(`Sin contacto desde ${time(row.syncStatus.since)} (quedan 2 eventos)`),
+  ).toBeInTheDocument();
+  expect(screen.getByText('Tardía', { selector: '[data-slot="badge"]' })).toBeInTheDocument();
+});
+
+it('un turno en curso sin sincronizar figura como problema con su sello', async () => {
+  jest
+    .mocked(apiGet)
+    .mockResolvedValue([{ ...liveRow, syncStatus: { status: 'sin_sincronizar' } }] as never);
+  renderWithQueryClient(
+    <MemoryRouter>
+      <SupervisionPage />
+    </MemoryRouter>,
+  );
+  expect(
+    await screen.findByText('Sin sincronizar', { selector: '[data-slot="badge"]' }),
+  ).toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByLabelText('Qué turnos ver'), 'problems');
+  expect(screen.getByRole('link', { name: 'Depósito Ruta 9' })).toBeInTheDocument();
+});
+
+it('un predio elegido que deja la lista no filtra ni se muestra, y vuelve si reaparece', async () => {
+  const other = {
+    ...liveRow,
+    id: 's2',
+    site: { id: 'p2', name: 'Torre Alvear' },
+    assignment: { guardId: 'g2', guard: { firstName: 'Ana', lastName: 'Paz' } },
+  };
+  let current: unknown[] = [liveRow, other];
+  jest.mocked(apiGet).mockImplementation(() => Promise.resolve(current as never));
+  function LiveList() {
+    useRealtime(true);
+    return <SupervisionPage />;
+  }
+  renderWithQueryClient(
+    <MemoryRouter>
+      <LiveList />
+    </MemoryRouter>,
+  );
+  await screen.findByRole('link', { name: 'Torre Alvear' });
+  await userEvent.selectOptions(screen.getByLabelText('Predio'), 'p2');
+  expect(screen.queryByRole('link', { name: 'Depósito Ruta 9' })).not.toBeInTheDocument();
+  current = [liveRow];
+  act(() => {
+    mockListeners.get('turno.actualizado')?.({ shiftId: 's1', siteId: 'p1' });
+  });
+  expect(await screen.findByRole('link', { name: 'Depósito Ruta 9' })).toBeInTheDocument();
+  expect(screen.getByLabelText('Predio')).toHaveValue('');
+});
+
 it('arma la foja: camino, tabla de puntos con hora registrada y faltante tras el cierre', async () => {
   jest
     .mocked(apiGet)

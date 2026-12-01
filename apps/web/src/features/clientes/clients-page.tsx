@@ -152,7 +152,12 @@ export function ClientsPage() {
   // Arranca como lo ordena la API por defecto (nombre A–Z): el primer clic ya invierte.
   const [sort, setSort] = useState<DataSort>({ id: 'nombre', dir: 'asc' });
   // Busca solo cuando se deja de tipear, sin botón de buscar.
-  const { input: searchInput, setInput: setSearchInput, search } = useDebouncedSearch(setPage);
+  const {
+    input: searchInput,
+    setInput: setSearchInput,
+    search,
+    clear: clearSearch,
+  } = useDebouncedSearch(setPage);
   const params = new URLSearchParams({
     pagina: String(page),
     porPagina: String(pageSize),
@@ -183,7 +188,10 @@ export function ClientsPage() {
     onSuccess: (client) => {
       void queryClient.invalidateQueries({ queryKey: ['clientes'] });
       setForm(EMPTY_FORM);
-      notify(invitationNotice(client.invitationStatus));
+      notify(
+        invitationNotice(client.invitationStatus),
+        client.invitationStatus === 'failed' ? 'danger' : 'info',
+      );
       setCreating(false);
     },
   });
@@ -202,7 +210,7 @@ export function ClientsPage() {
       ),
     onSuccess: ({ access }) => {
       setReactivating(null);
-      notify(ACCESS_NOTICE[access]);
+      notify(ACCESS_NOTICE[access], access === 'failed' ? 'danger' : 'info');
       return queryClient.invalidateQueries({ queryKey: ['clientes'] });
     },
   });
@@ -289,7 +297,7 @@ export function ClientsPage() {
         onClear={
           status || search
             ? () => {
-                setSearchInput('');
+                clearSearch();
                 changeStatus('');
               }
             : undefined
@@ -560,7 +568,10 @@ export function ClientsPage() {
                   .then((client) => {
                     setEditing(null);
                     setEditError('');
-                    notify(invitationNotice(client.invitationStatus));
+                    notify(
+                      invitationNotice(client.invitationStatus),
+                      client.invitationStatus === 'failed' ? 'danger' : 'info',
+                    );
                     return queryClient.invalidateQueries({ queryKey: ['clientes'] });
                   })
                   .catch((caught: unknown) => {

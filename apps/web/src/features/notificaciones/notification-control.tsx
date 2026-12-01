@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useFloatingNotice } from '@/lib/use-floating-notice';
 import { cn } from '@/lib/utils';
-import { describeStatus } from './notifications';
+import { describeStatus, notificationStatus } from './notifications';
 import { useActivateNotifications } from './use-activate-notifications';
 import { useNotificationStatus } from './use-notification-status';
 
@@ -31,6 +31,8 @@ export function NotificationControl({ variant = 'bar' }: { variant?: 'bar' | 'sh
     setShownAt(pathname);
     setOpen(false);
   }
+  // Si el permiso deja de estar bloqueado (otra pestaña, el navegador), la ayuda no queda abierta.
+  if (open && status !== 'blocked' && status !== 'needs-install') setOpen(false);
   const feedback = notice && (
     <FloatingNotice key={notice.id} text={notice.text} tone={notice.tone} onClose={close} />
   );
@@ -87,10 +89,9 @@ export function NotificationControl({ variant = 'bar' }: { variant?: 'bar' | 'sh
         disabled={busy}
         className={cn(BUTTON, shape)}
         onClick={() => {
-          // Si el permiso se rechaza, la ayuda queda abierta sobre la campana.
-          setOpen(true);
-          void activate().then((active) => {
-            if (active) setOpen(false);
+          // Solo si el permiso quedó rechazado, la ayuda se abre sobre la campana.
+          void activate().then(() => {
+            setOpen(notificationStatus() === 'blocked');
           });
         }}
       >

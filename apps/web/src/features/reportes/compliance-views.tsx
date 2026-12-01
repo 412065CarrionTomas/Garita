@@ -158,7 +158,14 @@ export function ComplianceTable({
             >
               {percent(totals.percentage)}
             </span>
-            {totals.percentage < COMPLIANCE_THRESHOLD && <span className="sr-only">REVISAR</span>}
+            {totals.percentage < COMPLIANCE_THRESHOLD && (
+              <>
+                <span aria-hidden="true" className="text-danger">
+                  ▼
+                </span>
+                <span className="sr-only">REVISAR</span>
+              </>
+            )}
           </span>
         ),
     },
@@ -186,7 +193,12 @@ export function ComplianceTable({
             {label}
           </li>
         ))}
-        <li>En rojo, bajo el {COMPLIANCE_THRESHOLD} %</li>
+        <li>
+          <span aria-hidden="true" className="text-danger">
+            ▼
+          </span>{' '}
+          Bajo el {COMPLIANCE_THRESHOLD} %
+        </li>
       </ul>
     </>
   );

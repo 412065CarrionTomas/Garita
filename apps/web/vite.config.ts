@@ -45,6 +45,10 @@ export default defineConfig(({ mode }) => {
           config: true,
           overrideManifestIcons: true,
         },
+        // Lo default de Workbox más el worker de notificaciones, que no va en el precache de la PWA.
+        workbox: {
+          globIgnores: ['**/node_modules/**/*', `**/${FCM_WORKER}`],
+        },
         manifest: {
           name: 'Garita',
           short_name: 'Garita',

@@ -7,6 +7,10 @@ export function usePlanChangeHistory() {
   return useQuery({
     queryKey: ['suscripcion', 'cambios'],
     queryFn: () => apiGet('/suscripcion/historial', planChangeHistorySchema),
-    refetchInterval: 10_000,
+    // Solo sondea mientras haya un pago esperando o un cupo por actualizar.
+    refetchInterval: (query) =>
+      query.state.data?.payments.some((p) => p.status === 'pending' || p.amountUpdatePending)
+        ? 10_000
+        : false,
   });
 }

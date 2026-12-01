@@ -103,6 +103,10 @@ it('muestra indicadores, evolución, pendientes y puntos', async () => {
     await screen.findByText(/El cliente ve las rondas en revisión como en verificación/),
   ).toBeInTheDocument();
   expect(screen.getByRole('region', { name: 'Evolución diaria' })).toBeInTheDocument();
+  // El gráfico va oculto para lectores de pantalla: su tabla es el texto alternativo.
+  expect(
+    screen.getByRole('table', { name: 'Evolución diaria del cumplimiento' }),
+  ).toBeInTheDocument();
   expect(await screen.findByText(/Repartidas entre 4 vigiladores/)).toBeInTheDocument();
   expect(screen.getByRole('link', { name: '1 turnos sin sincronizar' })).toHaveAttribute(
     'href',
@@ -116,7 +120,7 @@ it('una cifra abre sus ventanas en un panel al costado, con teclado', async () =
       <ReportsPage />
     </MemoryRouter>,
   );
-  const button = await screen.findByRole('button', { name: 'Ver no realizadas' });
+  const button = await screen.findByRole('button', { name: '1 — ver no realizadas' });
   button.focus();
   await user.keyboard('{Enter}');
   const panel = await screen.findByRole('dialog', { name: 'Ventanas · No realizadas' });
@@ -263,4 +267,29 @@ describe('vistas del cumplimiento', () => {
     await user.click(screen.getByRole('button', { name: '7 días' }));
     expect(screen.getByRole('button', { name: '7 días' })).toHaveAttribute('aria-pressed', 'false');
   });
+});
+
+it('cambiar el predio pide cada informe una sola vez, con el período por defecto', async () => {
+  const user = userEvent.setup();
+  renderWithQueryClient(
+    <MemoryRouter>
+      <ReportsPage />
+    </MemoryRouter>,
+  );
+  await screen.findByText(/18 completas de 20/);
+  await screen.findByText(/Repartidas entre 4 vigiladores/);
+  jest.mocked(apiGet).mockClear();
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Predio' }), 'p1');
+  await waitFor(() => {
+    expect(apiGet).toHaveBeenCalledWith(
+      '/reportes/puntos-marcas-frecuentes?desde=2026-10-01&hasta=2026-11-01&predio=p1',
+      expect.anything(),
+    );
+  });
+  const calls = jest.mocked(apiGet).mock.calls.map(([path]) => path);
+  expect(calls.filter((path) => path.includes('tiempos-de-respuesta'))).toEqual([
+    '/reportes/tiempos-de-respuesta?desde=2026-10-01&hasta=2026-11-01&predio=p1',
+  ]);
+  expect(calls.filter((path) => path.includes('puntos-marcas'))).toHaveLength(1);
+  expect(calls.some((path) => path.includes('?&'))).toBe(false);
 });

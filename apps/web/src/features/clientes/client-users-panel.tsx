@@ -77,7 +77,7 @@ export function ClientUsersPanel({ clientId, active }: { clientId: string; activ
       await refresh();
       setForm(initialForm);
       setCreating(false);
-      notify(sendNotice(created));
+      notify(sendNotice(created), created.invitationStatus === 'failed' ? 'danger' : 'info');
     },
   });
   const action = useMutation({
@@ -92,7 +92,10 @@ export function ClientUsersPanel({ clientId, active }: { clientId: string; activ
     onSuccess: async (resent) => {
       await refresh();
       setConfirmation(null);
-      notify(resent ? sendNotice(resent) : 'Acceso actualizado.');
+      notify(
+        resent ? sendNotice(resent) : 'Acceso actualizado.',
+        resent?.invitationStatus === 'failed' ? 'danger' : 'info',
+      );
     },
   });
   return (
@@ -195,9 +198,9 @@ export function ClientUsersPanel({ clientId, active }: { clientId: string; activ
                 {
                   id: 'actions',
                   header: 'Acciones',
-                  width: 272,
+                  width: 304,
                   cell: (user) => (
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                       {(Object.keys(actions) as (keyof typeof actions)[])
                         .filter((key) =>
                           key === 'reactivar'

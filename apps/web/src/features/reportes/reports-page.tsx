@@ -120,16 +120,20 @@ export function ReportsPage() {
     hasta: addDays(range.hasta, 1),
   });
   const open = (by: Segment['by'], id: string, title: string) => {
+    // Con datos del período anterior, el detalle mezclaría fechas viejas con filtros nuevos.
+    if (report.isPlaceholderData) return;
     setSegment({ by, id, title });
   };
   // Mientras llega el informe de otros filtros, `data` es del anterior: sus fechas no valen.
   const loadedPeriod: Record<string, string> =
     data && !report.isPlaceholderData ? { desde: data.desde, hasta: data.hasta } : {};
-  const periodQuery = new URLSearchParams(
-    report.isPlaceholderData && filters.desde && filters.hasta
+  // Sin fechas elegidas rige el período por defecto, que es el de `data` aun mientras llega el nuevo informe.
+  const periodParams: Record<string, string> =
+    filters.desde && filters.hasta
       ? { desde: filters.desde, hasta: filters.hasta }
-      : loadedPeriod,
-  ).toString();
+      : data
+        ? { desde: data.desde, hasta: data.hasta }
+        : {};
   const detailQuery = new URLSearchParams({
     ...filters,
     ...loadedPeriod,
@@ -352,7 +356,7 @@ export function ReportsPage() {
               />
             </Panel>
             <SupervisorPending
-              period={periodQuery}
+              period={periodParams}
               predio={filters.predio}
               timezone={data.timezone}
             />
@@ -378,7 +382,7 @@ export function ReportsPage() {
             </Panel>
             {/* Toma el alto de la tabla: las dos columnas terminan a la misma altura. */}
             <div className="relative min-w-0 xl:min-h-112">
-              <FrequentPoints period={periodQuery} predio={filters.predio} />
+              <FrequentPoints period={periodParams} predio={filters.predio} />
             </div>
           </div>
           {segment && (

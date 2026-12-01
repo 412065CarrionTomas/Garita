@@ -94,7 +94,8 @@ export function SubscriptionPage() {
               )}
             >
               <CurrentSubscription subscription={current} />
-              {canChangePlan && <PlanChange subscription={current} />}
+              {/* Se muestra aunque no pueda cambiar: sus avisos (cupo, baja programada) siguen vigentes. */}
+              <PlanChange subscription={current} />
             </div>
           )}
           {canSubscribe && (
@@ -153,8 +154,15 @@ function CurrentSubscription({
           <Fact label="Estado">
             <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
           </Fact>
+          {/* Sin suscripción autorizada, el cupo que rige es el del plan básico, no el de este plan. */}
           {account.data && (
-            <Fact label="Vigiladores del plan">
+            <Fact
+              label={
+                subscription.status === 'authorized'
+                  ? 'Vigiladores del plan'
+                  : 'Vigiladores habilitados'
+              }
+            >
               <span className="flex flex-wrap items-center gap-3">
                 <span className="t-title tabular-nums">
                   {account.data.guardsCounted} / {account.data.guardLimit}
@@ -232,6 +240,7 @@ function useUpdateSubscription(
         queryKey: ['suscripcion'],
         predicate: (query) => query.queryKey.length > 1,
       });
+      void queryClient.invalidateQueries({ queryKey: ['cuenta'] });
       onDone?.();
     },
   });

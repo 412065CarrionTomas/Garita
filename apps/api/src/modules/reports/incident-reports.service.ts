@@ -125,20 +125,25 @@ export class IncidentReportsService {
         .sort((a, b) => a.openedAt.getTime() - b.openedAt.getTime() || a.id.localeCompare(b.id));
       const age = (openedAt: Date) => Math.max(0, now.getTime() - openedAt.getTime());
       const oldest = opened.slice(0, OPEN_FOLLOW_UPS_LIMIT);
-      const details = new Map(
-        (
-          await db.incident.findMany({
-            where: { id: { in: oldest.map(({ id }) => id) } },
-            select: {
-              id: true,
-              type: true,
-              severity: true,
-              site: { select: named },
-              followUpActions: { orderBy: { createdAt: 'desc' }, take: 1, select: { text: true } },
-            },
-          })
-        ).map((row) => [row.id, row]),
-      );
+      // Sin seguimientos abiertos no hay detalle que pedir.
+      const detailRows =
+        oldest.length === 0
+          ? []
+          : await db.incident.findMany({
+              where: { id: { in: oldest.map(({ id }) => id) }, followUpStatus: 'open' },
+              select: {
+                id: true,
+                type: true,
+                severity: true,
+                site: { select: named },
+                followUpActions: {
+                  orderBy: { createdAt: 'desc' },
+                  take: 1,
+                  select: { text: true },
+                },
+              },
+            });
+      const details = new Map(detailRows.map((row) => [row.id, row]));
       return {
         desde: scope.desde,
         hasta: scope.hasta,

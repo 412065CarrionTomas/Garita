@@ -30,7 +30,7 @@ import { Button } from '@/components/ui/button';
 import { apiGet } from '@/lib/api-client';
 import { useSearchDraft } from '@/lib/use-search-draft';
 import { lastPage, parsePageSize } from '@/lib/page-items';
-import { todayIn } from '../turnos/shift-utils';
+import { isCalendarDate, todayIn } from '../turnos/shift-utils';
 import {
   ClassificationBadge,
   FollowUpBadge,
@@ -84,19 +84,20 @@ export function IncidentsTable() {
   const [searchInput, setSearchInput] = useSearchDraft(value('q'), (q) => {
     update({ q });
   });
-  // Un rango invertido escrito a mano en la URL no se consulta: el filtro no deja elegirlo.
+  // Una fecha mal escrita o un rango invertido en la URL no filtran, igual que en Revisión.
+  const dateValue = (key: 'desde' | 'hasta') => (isCalendarDate(value(key)) ? value(key) : '');
   const invertedDates = Boolean(
-    value('desde') && value('hasta') && value('desde') > value('hasta'),
+    dateValue('desde') && dateValue('hasta') && dateValue('desde') > dateValue('hasta'),
   );
+  const active = (key: FilterKey) =>
+    key === 'desde' || key === 'hasta' ? (invertedDates ? '' : dateValue(key)) : value(key);
 
   const query = new URLSearchParams({
     pagina: String(page),
     porPagina: String(pageSize),
     orden,
   });
-  for (const key of FILTER_KEYS)
-    if (value(key) && !(invertedDates && (key === 'desde' || key === 'hasta')))
-      query.set(key, value(key));
+  for (const key of FILTER_KEYS) if (active(key)) query.set(key, active(key));
   const list = useQuery({
     queryKey: ['incidents', 'list', query.toString()],
     queryFn: () => apiGet(`/incidentes?${query}`, incidentListResponseSchema),
@@ -117,7 +118,7 @@ export function IncidentsTable() {
   const [sortField, sortDir] = orden.split(':');
   const sortId = Object.entries(SORT_IDS).find(([, field]) => field === sortField)?.[0];
   const sort: DataSort = sortId ? { id: sortId, dir: sortDir === 'asc' ? 'asc' : 'desc' } : null;
-  const hasFilters = FILTER_KEYS.some((key) => value(key));
+  const hasFilters = FILTER_KEYS.some((key) => active(key));
   const counts = list.data?.counts;
   const timezone = list.data?.timezone ?? 'America/Argentina/Buenos_Aires';
 
@@ -187,8 +188,8 @@ export function IncidentsTable() {
           className="sm:w-40"
         />
         <DateRangeFilter
-          desde={invertedDates ? '' : value('desde')}
-          hasta={invertedDates ? '' : value('hasta')}
+          desde={active('desde')}
+          hasta={active('hasta')}
           max={todayIn(timezone)}
           onChange={(range) => {
             update({ ...range });
@@ -258,8 +259,14 @@ export function IncidentsTable() {
               getRowId={(row) => row.id}
               sort={sort}
               onSortChange={(next) => {
+                // Sin orden vuelve la fecha descendente: desde ahí el clic en Fecha pasa a ascendente.
+                const picked =
+                  next ??
+                  (sort?.id === 'occurred' && sort.dir === 'desc'
+                    ? { id: 'occurred', dir: 'asc' as const }
+                    : null);
                 update(
-                  { orden: next ? `${SORT_IDS[next.id] ?? 'fecha'}:${next.dir}` : null },
+                  { orden: picked ? `${SORT_IDS[picked.id] ?? 'fecha'}:${picked.dir}` : null },
                   true,
                 );
               }}

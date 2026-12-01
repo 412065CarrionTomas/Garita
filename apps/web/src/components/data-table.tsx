@@ -337,7 +337,8 @@ export function DataTable<T>({
           ))}
         </TableBody>
       </Table>
-      {paginated && sorted.length > DEFAULT_PAGE_SIZE && (
+      {/* Con 3 o 5 por página, el paginador tiene que quedar aunque haya 10 o menos filas. */}
+      {paginated && sorted.length > Math.min(pageSize, DEFAULT_PAGE_SIZE) && (
         <Pagination
           className="border-t border-border px-3 py-2"
           page={current}

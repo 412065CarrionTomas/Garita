@@ -82,7 +82,7 @@ function mockApi(overrides: Record<string, unknown> = {}) {
       items: [item],
       total: 1,
       page: 1,
-      pageSize: 25,
+      pageSize: 10,
       timezone: TZ,
       counts: { pending: 2, high: 3, followUpOpen: 4 },
     });
@@ -167,6 +167,36 @@ it('ignora un rango invertido de la URL en vez de vaciar la lista', async () => 
     expect.stringContaining('desde='),
     expect.anything(),
   );
+});
+
+it('un rango invertido o una fecha mal escrita no cuentan como filtro activo', async () => {
+  mockApi();
+  const first = renderAt('/incidentes?vista=todos&desde=2026-11-10&hasta=2026-11-01');
+  expect(await screen.findByRole('table', { name: 'Incidentes' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Limpiar filtros' })).not.toBeInTheDocument();
+  first.unmount();
+  renderAt('/incidentes?vista=todos&desde=ayer');
+  expect(await screen.findByRole('table', { name: 'Incidentes' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Limpiar filtros' })).not.toBeInTheDocument();
+});
+
+it('el clic en Fecha pasa de descendente a ascendente y después vuelve a descendente', async () => {
+  mockApi();
+  renderAt('/incidentes?vista=todos');
+  fireEvent.click(await screen.findByRole('button', { name: /^Fecha/ }));
+  await waitFor(() => {
+    expect(jest.mocked(apiGet)).toHaveBeenCalledWith(
+      expect.stringContaining('orden=fecha%3Aasc'),
+      expect.anything(),
+    );
+  });
+  fireEvent.click(screen.getByRole('button', { name: /^Fecha/ }));
+  await waitFor(() => {
+    expect(jest.mocked(apiGet)).toHaveBeenLastCalledWith(
+      expect.stringContaining('orden=fecha%3Adesc'),
+      expect.anything(),
+    );
+  });
 });
 
 it('sin vista en la URL elige una sola vez según haya pendientes', async () => {

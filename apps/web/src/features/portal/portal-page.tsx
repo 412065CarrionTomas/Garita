@@ -23,7 +23,7 @@ import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { durationText, fullDateTime, shortRange } from '@/lib/format-date';
-import { DEFAULT_PAGE_SIZE, type PageSize } from '@/lib/page-items';
+import { DEFAULT_PAGE_SIZE, lastPage, type PageSize } from '@/lib/page-items';
 import { ComplianceChart } from '../reportes/charts/compliance-chart';
 import { IncidentPhotos } from './incident-photos';
 import { ExportPdfButton } from '../reportes/export-pdf-button';
@@ -45,11 +45,23 @@ function shiftDay(day: string, days: number) {
   date.setUTCDate(date.getUTCDate() + days);
   return Number.isNaN(date.getTime()) ? day : date.toISOString().slice(0, 10);
 }
-/** Las preguntas sin predio no llevan el parámetro: la API rechaza uno vacío. */
-const toQuery = (filters: PortalQuery) =>
+/**
+ * Las preguntas sin predio no llevan el parámetro: la API rechaza uno vacío. El orden es fijo para
+ * que el mismo filtro siempre dé la misma clave de caché.
+ */
+const toQuery = ({ desde, hasta, predio }: PortalQuery) =>
   new URLSearchParams(
-    Object.entries(filters).filter((entry): entry is [string, string] => Boolean(entry[1])),
+    Object.entries({ desde, hasta, predio }).filter((entry): entry is [string, string] =>
+      Boolean(entry[1]),
+    ),
   ).toString();
+/** La página sobre el período, sin dejar un "?&" cuando el período va vacío. */
+const withPage = (period: string, page: number, pageSize: number) => {
+  const params = new URLSearchParams(period);
+  params.set('page', String(page));
+  params.set('pageSize', String(pageSize));
+  return params.toString();
+};
 
 export function PortalPage() {
   const [filters, setFilters] = useState<PortalQuery>({});
@@ -79,14 +91,15 @@ export function PortalPage() {
       ? filters
       : { desde: data?.desde, hasta: data?.hasta, predio: filters.predio },
   );
+  // Con el período del informe anterior no se pide nada: una sola consulta cuando llega el nuevo.
   const incidents = useQuery({
     queryKey: ['portal', 'incidents', period, incidentPage, incidentPageSize],
     queryFn: () =>
       apiGet(
-        `/portal/incidentes?${period}&page=${String(incidentPage)}&pageSize=${String(incidentPageSize)}`,
+        `/portal/incidentes?${withPage(period, incidentPage, incidentPageSize)}`,
         portalIncidentsSchema,
       ),
-    enabled: Boolean(data),
+    enabled: Boolean(data) && !rounds.isPlaceholderData,
     placeholderData: keepPreviousData,
     refetchOnWindowFocus: 'always',
   });
@@ -94,10 +107,10 @@ export function PortalPage() {
     queryKey: ['portal', 'emergencies', period, emergencyPage, emergencyPageSize],
     queryFn: () =>
       apiGet(
-        `/portal/emergencias?${period}&page=${String(emergencyPage)}&pageSize=${String(emergencyPageSize)}`,
+        `/portal/emergencias?${withPage(period, emergencyPage, emergencyPageSize)}`,
         portalEmergenciesSchema,
       ),
-    enabled: Boolean(data),
+    enabled: Boolean(data) && !rounds.isPlaceholderData,
     placeholderData: keepPreviousData,
     refetchOnWindowFocus: 'always',
   });
@@ -114,6 +127,16 @@ export function PortalPage() {
     placeholderData: keepPreviousData,
     refetchOnWindowFocus: 'always',
   });
+  // Quedó fuera de rango al quitarse filas (p. ej. una baja): volver a la última página con datos.
+  const dayLast = lastPage(detail.data?.total ?? 0, dayPageSize);
+  if (day !== null && detail.data && !detail.isPlaceholderData && dayPage > dayLast)
+    setDayPage(dayLast);
+  const incidentsLast = lastPage(incidents.data?.total ?? 0, incidentPageSize);
+  if (incidents.data && !incidents.isPlaceholderData && incidentPage > incidentsLast)
+    setIncidentPage(incidentsLast);
+  const emergenciesLast = lastPage(emergencies.data?.total ?? 0, emergencyPageSize);
+  if (emergencies.data && !emergencies.isPlaceholderData && emergencyPage > emergenciesLast)
+    setEmergencyPage(emergenciesLast);
   const timezone = data?.timezone ?? DEFAULT_TIMEZONE;
   const dateTime = (value: string) => fullDateTime(value, timezone);
   const apply = (next: PortalQuery) => {
@@ -255,13 +278,13 @@ export function PortalPage() {
                   </Button>
                 </Alert>
               )}
-              {detail.data?.items.length === 0 && (
+              {detail.data?.total === 0 && (
                 <EmptyState
                   title="Sin rondas para este día"
                   description="Elegí otro día en la tabla de evolución."
                 />
               )}
-              {detail.data && detail.data.items.length > 0 && (
+              {detail.data && detail.data.total > 0 && (
                 <>
                   <div className="overflow-x-auto border-[1.5px] border-input">
                     <DataTable
@@ -318,7 +341,7 @@ export function PortalPage() {
                 </Button>
               </Alert>
             )}
-            {incidents.data?.items.length === 0 && (
+            {incidents.data?.total === 0 && (
               <EmptyState
                 title="Sin incidentes compartidos"
                 description="No hay incidentes visibles en el período elegido."
@@ -340,7 +363,7 @@ export function PortalPage() {
                 </CardContent>
               </Card>
             ))}
-            {incidents.data && incidents.data.items.length > 0 && (
+            {incidents.data && incidents.data.total > 0 && (
               <Pagination
                 page={incidentPage}
                 pageSize={incidentPageSize}
@@ -366,13 +389,13 @@ export function PortalPage() {
                 </Button>
               </Alert>
             )}
-            {emergencies.data?.items.length === 0 && (
+            {emergencies.data?.total === 0 && (
               <EmptyState
                 title="Sin emergencias"
                 description="No hay emergencias resueltas en el período elegido."
               />
             )}
-            {emergencies.data && emergencies.data.items.length > 0 && (
+            {emergencies.data && emergencies.data.total > 0 && (
               <>
                 <div className="overflow-x-auto border-[1.5px] border-input">
                   <DataTable

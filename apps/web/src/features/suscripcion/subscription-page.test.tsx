@@ -342,6 +342,34 @@ describe('SubscriptionPage', () => {
     expect(screen.queryByRole('button', { name: 'Suscribirme' })).not.toBeInTheDocument();
   });
 
+  it('keeps the quota-update notice on a paused subscription and does not show the plan quota', async () => {
+    mockApi({ trialEndsAt: null, subscription: { ...active, status: 'paused' as const } });
+    const base = jest.mocked(apiGet).getMockImplementation();
+    jest.mocked(apiGet).mockImplementation((path, schema) =>
+      path === '/suscripcion/historial'
+        ? Promise.resolve({
+            pendingPlan: null,
+            pendingEffectiveAt: null,
+            payments: [
+              {
+                id: 'payment-1',
+                amount: '20000.00',
+                status: 'approved',
+                rejectionReason: null,
+                createdAt: '2026-11-20T12:00:00.000Z',
+                expiresAt: '2026-11-21T12:00:00.000Z',
+                amountUpdatePending: true,
+              },
+            ],
+            changes: [],
+          })
+        : (base?.(path, schema) ?? Promise.reject(new Error(path))),
+    );
+    renderWithQueryClient(<SubscriptionPage />);
+    expect(await screen.findByText(/El cupo nuevo ya está disponible/)).toBeVisible();
+    expect(screen.queryByText('Vigiladores del plan')).not.toBeInTheDocument();
+  });
+
   it('cancels at the end of the paid cycle after confirming', async () => {
     mockApi({ trialEndsAt: null, subscription: active });
     jest.mocked(apiPost).mockResolvedValue({

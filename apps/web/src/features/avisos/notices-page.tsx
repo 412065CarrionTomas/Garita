@@ -138,13 +138,15 @@ export function NoticesPage() {
     // Cambiar un filtro no vacía la pantalla mientras llega la respuesta.
     placeholderData: keepPreviousData,
   });
+  const suspended = useAccountSuspension();
+  // Con la cuenta suspendida la API no da predios: el filtro queda deshabilitado, sin error.
   const sites = useQuery({
     queryKey: ['sites'],
     queryFn: () => apiGet('/predios', z.array(z.object({ id: z.string(), name: z.string() }))),
+    enabled: !suspended,
   });
   const open = notices.data?.openCount ?? 0;
   const unseen = notices.data?.unseenOpenCount ?? 0;
-  const suspended = useAccountSuspension();
   const client = useQueryClient();
   const { notice: result, notify, close } = useFloatingNotice();
   const [confirming, setConfirming] = useState(false);
@@ -159,9 +161,11 @@ export function NoticesPage() {
     onSuccess: async ({ count }) => {
       setConfirming(false);
       notify(
-        count === 1
-          ? 'Marcamos 1 aviso como visto.'
-          : `Marcamos ${String(count)} avisos como vistos.`,
+        count === 0
+          ? 'No quedaban avisos sin ver para marcar.'
+          : count === 1
+            ? 'Marcamos 1 aviso como visto.'
+            : `Marcamos ${String(count)} avisos como vistos.`,
       );
       await client.invalidateQueries({ queryKey: ['avisos'] });
     },
@@ -170,7 +174,8 @@ export function NoticesPage() {
   const siteName = sites.data?.find((site) => site.id === filters.siteId)?.name;
   const scope = [
     filters.kind && `de tipo “${noticeLabels[filters.kind]}”`,
-    siteName && `de ${siteName}`,
+    // Mientras cargan los predios no se sabe el nombre, pero el filtro igual acota.
+    filters.siteId && (siteName ? `de ${siteName}` : 'del predio elegido'),
   ]
     .filter(Boolean)
     .join(' ');
@@ -288,7 +293,7 @@ export function NoticesPage() {
           </div>
         </AlertDialogContent>
       </AlertDialog>
-      {sites.isError && (
+      {sites.isError && !suspended && (
         <Alert variant="destructive">
           No pudimos cargar los predios.{' '}
           <Button variant="outline" size="sm" onClick={() => void sites.refetch()}>
@@ -356,9 +361,14 @@ export function NoticesPage() {
                           !notice.seenAt && 'font-semibold',
                         )}
                       >
-                        <span aria-hidden="true" className={cn('mr-2', mark.className)}>
+                        <span
+                          aria-hidden="true"
+                          title={mark.label}
+                          className={cn('mr-2', mark.className)}
+                        >
                           {mark.shape}
                         </span>
+                        <span className="sr-only">{mark.label}: </span>
                         {noticeLabels[notice.kind]}
                         {!notice.seenAt && <span className="t-label ml-2 text-info">Nuevo</span>}
                       </Link>

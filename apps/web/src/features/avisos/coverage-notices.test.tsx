@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import type { z } from 'zod';
@@ -8,6 +8,7 @@ import { renderWithQueryClient } from '@/test/render';
 import { NoticeActions } from './notice-actions';
 import { NoticeRow } from './notice-row';
 import { NotificationPreferencesPage } from '../notificaciones/notification-preferences-page';
+import { STATUS_EVENT } from '../notificaciones/notifications';
 
 jest.mock('@/lib/api-client', () => ({
   apiGet: jest.fn(),
@@ -159,15 +160,62 @@ it('lista los dispositivos, marca el actual y lo quita', async () => {
     </MemoryRouter>,
   );
   expect(await screen.findByText('Este dispositivo', { selector: 'span' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Quitar Android' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /^Quitar Android,/ })).toBeInTheDocument();
   expect(screen.getAllByText('Obligatoria')).toHaveLength(7);
-  await userEvent.setup().click(screen.getByRole('button', { name: 'Quitar Chrome en Windows' }));
+  await userEvent.setup().click(screen.getByRole('button', { name: /^Quitar Chrome en Windows,/ }));
   expect(await screen.findByText(/Dispositivo quitado/)).toBeInTheDocument();
   expect(apiDelete).toHaveBeenCalledWith('/dispositivos/d1', expect.anything());
   expect(localStorage.getItem('garita-notification-device-id')).toBeNull();
   await waitFor(() => {
     expect(
-      screen.queryByRole('button', { name: 'Quitar Chrome en Windows' }),
+      screen.queryByRole('button', { name: /^Quitar Chrome en Windows,/ }),
     ).not.toBeInTheDocument();
   });
+});
+
+it('si la lista no trae este equipo, lo olvida', async () => {
+  localStorage.setItem('garita-notification-device-id', 'd1');
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path) =>
+      Promise.resolve((path === '/dispositivos' ? [] : { shift_not_started: true }) as never),
+    );
+  renderWithQueryClient(
+    <MemoryRouter>
+      <NotificationPreferencesPage />
+    </MemoryRouter>,
+  );
+  await waitFor(() => {
+    expect(localStorage.getItem('garita-notification-device-id')).toBeNull();
+  });
+});
+
+it('un equipo activado mientras se pedía la lista no se borra con esa respuesta', async () => {
+  localStorage.setItem('garita-notification-device-id', 'd1');
+  const answers: ((list: unknown) => void)[] = [];
+  jest.mocked(apiGet).mockImplementation((path) =>
+    path === '/dispositivos'
+      ? new Promise((resolve) => {
+          answers.push(resolve);
+        })
+      : Promise.resolve({ shift_not_started: true } as never),
+  );
+  renderWithQueryClient(
+    <MemoryRouter>
+      <NotificationPreferencesPage />
+    </MemoryRouter>,
+  );
+  await waitFor(() => {
+    expect(answers).toHaveLength(1);
+  });
+  // Se activa otro equipo y la lista que se pidió antes llega sin él.
+  localStorage.setItem('garita-notification-device-id', 'd2');
+  act(() => {
+    window.dispatchEvent(new Event(STATUS_EVENT));
+  });
+  answers[0]?.([]);
+  await waitFor(() => {
+    expect(answers).toHaveLength(2);
+  });
+  expect(localStorage.getItem('garita-notification-device-id')).toBe('d2');
 });

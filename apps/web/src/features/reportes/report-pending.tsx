@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import {
   reportPendingResponseSchema,
@@ -14,24 +14,32 @@ import { duration } from './incidentes/format';
 import { Panel } from '@/components/panel';
 
 interface Scope {
-  period: string;
+  /** Fechas del período; el orden de los parámetros lo fija `scopeQuery`. */
+  period: Record<string, string>;
   predio?: string;
 }
-const siteParam = (predio?: string) => (predio ? `predio=${encodeURIComponent(predio)}` : '');
+/** Siempre el mismo orden de parámetros: una misma consulta tiene una sola clave y una sola petición. */
+const scopeQuery = (period: Record<string, string>, predio?: string) =>
+  new URLSearchParams({ ...period, ...(predio ? { predio } : {}) }).toString();
 
 /** Lo que espera una decisión del supervisor: son los pendientes propios de las rondas. */
 export function SupervisorPending({ period, predio, timezone }: Scope & { timezone: string }) {
-  const siteQuery = siteParam(predio);
   const pending = useQuery({
     queryKey: ['reports', 'pending', predio],
-    queryFn: () => apiGet(`/reportes/pendientes?${siteQuery}`, reportPendingResponseSchema),
+    queryFn: () =>
+      apiGet(`/reportes/pendientes?${scopeQuery({}, predio)}`, reportPendingResponseSchema),
     refetchInterval: 30_000,
+    placeholderData: keepPreviousData,
   });
   // Rondas incumplidas: cuánto tarda un supervisor en ver el aviso (los incidentes van en su reporte).
   const times = useQuery({
     queryKey: ['reports', 'response-times', period, predio],
     queryFn: () =>
-      apiGet(`/reportes/tiempos-de-respuesta?${period}&${siteQuery}`, responseTimesReportSchema),
+      apiGet(
+        `/reportes/tiempos-de-respuesta?${scopeQuery(period, predio)}`,
+        responseTimesReportSchema,
+      ),
+    placeholderData: keepPreviousData,
   });
   const missed = times.data?.totals.missedRound;
   const date = (value: string | null) => (value ? fullDateTime(value, timezone) : 'Sin pendientes');
@@ -95,7 +103,7 @@ export function SupervisorPending({ period, predio, timezone }: Scope & { timezo
         </Alert>
       )}
       {pending.data && (
-        <>
+        <div aria-busy={pending.isPlaceholderData || times.isPlaceholderData}>
           <ul className="divide-y divide-border">
             {rows.map((row) => (
               <li key={row.to} className="px-4 py-2.5">
@@ -117,7 +125,7 @@ export function SupervisorPending({ period, predio, timezone }: Scope & { timezo
           <p className="border-t border-border px-4 py-2.5 text-muted-foreground">
             De hoy, en el predio elegido; los avisos sin ver, del período. {pending.data.message}.
           </p>
-        </>
+        </div>
       )}
     </Panel>
   );
@@ -125,14 +133,14 @@ export function SupervisorPending({ period, predio, timezone }: Scope & { timezo
 
 /** Los diez puntos con mayor proporción de lecturas marcadas, y si el problema es del punto o de alguien. */
 export function FrequentPoints({ period, predio }: Scope) {
-  const siteQuery = siteParam(predio);
   const points = useQuery({
     queryKey: ['reports', 'points', period, predio],
     queryFn: () =>
       apiGet(
-        `/reportes/puntos-marcas-frecuentes?${period}&${siteQuery}`,
+        `/reportes/puntos-marcas-frecuentes?${scopeQuery(period, predio)}`,
         reportPointsResponseSchema,
       ),
+    placeholderData: keepPreviousData,
   });
   return (
     <Panel title="Puntos con marcas frecuentes" className="xl:absolute xl:inset-0">
@@ -152,39 +160,41 @@ export function FrequentPoints({ period, predio }: Scope) {
       {points.data?.items.length === 0 && (
         <p className="p-4">No hay puntos con marcas frecuentes.</p>
       )}
-      <ul className="divide-y divide-border">
-        {points.data?.items.map((point) => {
-          const percent = point.proportion * 100;
-          const concentrated = point.distribution === 'concentrated';
-          return (
-            <li key={point.id} className="px-4 py-2.5">
-              <p className="flex items-baseline justify-between gap-3">
-                <span className="truncate font-semibold" title={point.name}>
-                  {point.name}
-                </span>
-                <span className="t-numeral shrink-0">
-                  {percent.toLocaleString('es-AR', { maximumFractionDigits: 1 })} %
-                </span>
-              </p>
-              <p
-                className="truncate text-muted-foreground"
-                title={`${point.site.name}: ${String(point.markedRecords)} de ${String(point.validRecords)} lecturas con marcas`}
-              >
-                {point.site.name} · {point.markedRecords} de {point.validRecords}
-              </p>
-              <p
-                className={cn(
-                  concentrated ? 'font-semibold text-warning' : 'text-muted-foreground',
-                )}
-              >
-                {concentrated
-                  ? 'Concentradas en un vigilador'
-                  : `Repartidas entre ${String(point.guardCount)} vigiladores: revisar el punto`}
-              </p>
-            </li>
-          );
-        })}
-      </ul>
+      <div aria-busy={points.isPlaceholderData}>
+        <ul className="divide-y divide-border">
+          {points.data?.items.map((point) => {
+            const percent = point.proportion * 100;
+            const concentrated = point.distribution === 'concentrated';
+            return (
+              <li key={point.id} className="px-4 py-2.5">
+                <p className="flex items-baseline justify-between gap-3">
+                  <span className="truncate font-semibold" title={point.name}>
+                    {point.name}
+                  </span>
+                  <span className="t-numeral shrink-0">
+                    {percent.toLocaleString('es-AR', { maximumFractionDigits: 1 })} %
+                  </span>
+                </p>
+                <p
+                  className="truncate text-muted-foreground"
+                  title={`${point.site.name}: ${String(point.markedRecords)} de ${String(point.validRecords)} lecturas con marcas`}
+                >
+                  {point.site.name} · {point.markedRecords} de {point.validRecords}
+                </p>
+                <p
+                  className={cn(
+                    concentrated ? 'font-semibold text-warning' : 'text-muted-foreground',
+                  )}
+                >
+                  {concentrated
+                    ? 'Concentradas en un vigilador'
+                    : `Repartidas entre ${String(point.guardCount)} vigiladores: revisar el punto`}
+                </p>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
       <p className="border-t border-border px-4 py-2.5 text-muted-foreground">
         Lecturas marcadas sobre las válidas del período y predio, sin filtrar por cliente ni
         vigilador.

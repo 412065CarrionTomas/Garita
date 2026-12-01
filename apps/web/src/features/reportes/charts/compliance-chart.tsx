@@ -105,6 +105,53 @@ export function ComplianceChart({
       />
     </LineChart>
   );
+  // En bare el gráfico está oculto para lectores de pantalla: esta tabla es su texto alternativo (sin botones).
+  const table = (
+    <Table aria-labelledby={titleId} containerClassName="mt-2 max-h-64 overflow-auto">
+      <TableHeader className="sticky top-0 z-10">
+        <TableRow>
+          <TableHead className="px-3">Indicador</TableHead>
+          <TableHead className="px-3 text-right">
+            {percentage ? 'Cumplimiento' : 'Ventanas'}
+          </TableHead>
+          {onSelect && !bare && (
+            <TableHead className="px-3">
+              <span className="sr-only">Detalle</span>
+            </TableHead>
+          )}
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {data.map((row) => (
+          <TableRow key={row.id}>
+            <TableCell className="h-9 px-3 py-1">
+              {row.name}
+              {row.description && (
+                <span className="block text-muted-foreground">{row.description}</span>
+              )}
+            </TableCell>
+            <TableCell className="h-9 px-3 py-1 text-right tabular-nums">
+              {format(row.value)}
+            </TableCell>
+            {onSelect && !bare && (
+              <TableCell className="h-9 px-3 py-1 text-right">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    onSelect(row.id);
+                  }}
+                  aria-label={`Ver ventanas: ${row.name}`}
+                >
+                  Ver ventanas
+                </Button>
+              </TableCell>
+            )}
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
   return (
     <section aria-labelledby={titleId} className={cn('flex min-w-0 flex-col gap-2 p-4', className)}>
       <h3 id={titleId} className={bare ? 'sr-only' : 't-title'}>
@@ -133,55 +180,14 @@ export function ComplianceChart({
           <BarList rows={data} percentage={percentage} format={format} onSelect={onSelect} />
         </div>
       )}
-      {!bare && (
+      {bare ? (
+        <div className="sr-only">{table}</div>
+      ) : (
         <details>
           <summary className="cursor-pointer text-sm font-semibold underline-offset-4 hover:underline">
             Ver datos
           </summary>
-          <Table aria-labelledby={titleId} containerClassName="mt-2 max-h-64 overflow-auto">
-            <TableHeader className="sticky top-0 z-10">
-              <TableRow>
-                <TableHead className="px-3">Indicador</TableHead>
-                <TableHead className="px-3 text-right">
-                  {percentage ? 'Cumplimiento' : 'Ventanas'}
-                </TableHead>
-                {onSelect && (
-                  <TableHead className="px-3">
-                    <span className="sr-only">Detalle</span>
-                  </TableHead>
-                )}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {data.map((row) => (
-                <TableRow key={row.id}>
-                  <TableCell className="h-9 px-3 py-1">
-                    {row.name}
-                    {row.description && (
-                      <span className="block text-muted-foreground">{row.description}</span>
-                    )}
-                  </TableCell>
-                  <TableCell className="h-9 px-3 py-1 text-right tabular-nums">
-                    {format(row.value)}
-                  </TableCell>
-                  {onSelect && (
-                    <TableCell className="h-9 px-3 py-1 text-right">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          onSelect(row.id);
-                        }}
-                        aria-label={`Ver ventanas: ${row.name}`}
-                      >
-                        Ver ventanas
-                      </Button>
-                    </TableCell>
-                  )}
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          {table}
         </details>
       )}
     </section>

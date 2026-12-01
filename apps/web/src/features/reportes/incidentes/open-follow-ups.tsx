@@ -63,15 +63,15 @@ export function OpenFollowUps({
               const value = report.openFollowUpsByAge[key];
               return (
                 <div key={key} className="flex items-baseline gap-3 bg-card px-4 py-3">
+                  <dt className="order-2 text-base">{label}</dt>
                   <dd
                     className={cn(
-                      't-numeral text-3xl leading-none',
+                      'order-1 t-numeral text-3xl leading-none',
                       value > 0 ? tone : 'text-muted-foreground',
                     )}
                   >
                     {value}
                   </dd>
-                  <dt className="text-base">{label}</dt>
                 </div>
               );
             })}
@@ -123,6 +123,11 @@ export function OpenFollowUps({
               },
             ]}
           />
+          {rows.length > 0 && report.openFollowUpsTotal > rows.length && (
+            <p className="border-t border-border px-4 py-2.5 text-muted-foreground">
+              Los {rows.length} más antiguos de {report.openFollowUpsTotal}.
+            </p>
+          )}
         </>
       )}
     </Panel>

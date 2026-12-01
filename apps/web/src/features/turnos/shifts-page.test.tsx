@@ -345,6 +345,50 @@ describe('<ShiftsPage /> lista', () => {
     });
   });
 
+  it('un rango de fechas invertido en la URL se ignora: la lista carga igual, sin alerta', async () => {
+    mockQueries({ list: [listRow()] });
+    renderPage('/turnos?vista=lista&desde=2030-10-20&hasta=2030-10-10');
+    expect(await screen.findByRole('table', { name: 'Turnos' })).toBeInTheDocument();
+    expect(apiGet).toHaveBeenCalledWith(
+      '/turnos?pagina=1&porPagina=10&orden=inicio%3Adesc',
+      expect.anything(),
+    );
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('si la página pedida ya no tiene turnos, vuelve a la última que tenga', async () => {
+    // Al cancelar el último turno de la página 2 no queda nada en ella: la lista tiene 1 turno.
+    jest.mocked(apiGet).mockImplementation((path: string) => {
+      if (path.startsWith('/predios?')) return Promise.resolve([site] as never);
+      if (path.startsWith('/usuarios')) return Promise.resolve({ items: [] } as never);
+      if (path.startsWith('/turnos?'))
+        return Promise.resolve(
+          (path.includes('pagina=2')
+            ? { items: [], total: 1 }
+            : { items: [listRow()], total: 1 }) as never,
+        );
+      return Promise.resolve([] as never);
+    });
+    renderPage('/turnos?vista=lista&pagina=2');
+    await waitFor(() => {
+      expect(screen.getByRole('table', { name: 'Turnos' })).toHaveTextContent('Predio A');
+    });
+    expect(screen.queryByText('Todavía no hay turnos')).not.toBeInTheDocument();
+  });
+
+  it('desde el orden por defecto (Fecha, desc), otro clic ordena ascendente', async () => {
+    mockQueries({ list: [listRow()] });
+    const user = userEvent.setup();
+    renderPage('/turnos?vista=lista');
+    await user.click(await screen.findByRole('button', { name: 'Fecha' }));
+    await waitFor(() => {
+      expect(apiGet).toHaveBeenCalledWith(
+        '/turnos?pagina=1&porPagina=10&orden=inicio%3Aasc',
+        expect.anything(),
+      );
+    });
+  });
+
   it('ofrece reasignar un turno en hora cuyo vigilador no inició', async () => {
     mockQueries({
       list: [

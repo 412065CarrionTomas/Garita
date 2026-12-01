@@ -72,9 +72,10 @@ export function NoticeRow({ notice }: { notice: z.infer<typeof noticeSchema> }) 
       <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b-[1.5px] border-input px-5 py-4">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <h2 className="t-headline">
-            <span aria-hidden="true" className={cn('mr-2', mark.className)}>
+            <span aria-hidden="true" title={mark.label} className={cn('mr-2', mark.className)}>
               {mark.shape}
             </span>
+            <span className="sr-only">{mark.label}: </span>
             {noticeLabels[notice.kind]} en {notice.site.name}
           </h2>
           <StatusBadge tone={notice.status === 'open' ? 'info' : 'success'}>

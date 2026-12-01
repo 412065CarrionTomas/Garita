@@ -7,6 +7,7 @@ const yearIn = (value: Date, timeZone?: string) =>
 /** "24/11, 08:06"; con año solo si no es el actual (en la zona dada, o la del navegador). */
 export function shortDateTime(value: DateInput, timeZone?: string) {
   const date = toDate(value);
+  if (Number.isNaN(date.getTime())) return '—';
   const sameYear = yearIn(date, timeZone) === yearIn(new Date(), timeZone);
   return date.toLocaleString('es-AR', {
     timeZone,
@@ -58,6 +59,7 @@ export function shortRange(startsAt: DateInput, endsAt: DateInput, timeZone?: st
 
 /** Demora legible: "45 s", "3 min 20 s", "2 h 05 min", "3 d 4 h". */
 export function durationText(ms: number) {
+  if (!Number.isFinite(ms)) return '—';
   const seconds = Math.max(0, Math.round(ms / 1000));
   if (seconds < 60) return `${String(seconds)} s`;
   const minutes = Math.floor(seconds / 60);

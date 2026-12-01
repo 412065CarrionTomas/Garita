@@ -310,7 +310,9 @@ it('al entrar desde una notificación marca visto y ofrece cierre desde el aviso
     </MemoryRouter>,
   );
   expect(
-    await screen.findByRole('heading', { name: 'Turno sin sincronizar en Campo Los Álamos' }),
+    await screen.findByRole('heading', {
+      name: 'Faltan datos: Turno sin sincronizar en Campo Los Álamos',
+    }),
   ).toBeInTheDocument();
   await waitFor(() => {
     expect(apiPost).toHaveBeenCalledWith(

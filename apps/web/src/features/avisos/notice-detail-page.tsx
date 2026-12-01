@@ -36,7 +36,7 @@ export function NoticeDetailPage() {
           </Button>
         </Alert>
       ) : (
-        <NoticeRow notice={notice.data} />
+        <NoticeRow key={notice.data.id} notice={notice.data} />
       )}
     </section>
   );

@@ -153,3 +153,37 @@ it('informa fallas de consulta y permite reintentar', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo consultar el portal');
   expect(screen.getByRole('button', { name: 'Reintentar' })).toBeInTheDocument();
 });
+it('si la página pedida de incidentes ya no tiene datos, vuelve a la última que tenga', async () => {
+  const base = jest.mocked(apiGet).getMockImplementation();
+  const incident = {
+    id: 'i1',
+    type: 'intrusion',
+    site: { id: 'p1', name: 'Depósito Ruta 9' },
+    occurredAt: '2026-10-01T10:00:00Z',
+    clientNote: 'Portón reparado',
+    photoCount: 0,
+  };
+  // Se cancelan los incidentes de la página 2: al pedirla ya no hay nada allí.
+  jest.mocked(apiGet).mockImplementation((path, schema) => {
+    if (path.includes('/incidentes'))
+      return Promise.resolve(
+        path.includes('page=2')
+          ? { total: 1, page: 2, pageSize: 10, items: [] }
+          : { total: 11, page: 1, pageSize: 10, items: [incident] },
+      );
+    return base ? base(path, schema) : Promise.resolve(report);
+  });
+  const user = userEvent.setup();
+  renderWithQueryClient(<PortalPage />);
+  const incidentsSection = await screen.findByRole('region', { name: 'Incidentes' });
+  await user.click(await within(incidentsSection).findByRole('button', { name: 'Página 2' }));
+  await waitFor(() => {
+    expect(within(incidentsSection).getByRole('button', { name: 'Página 1' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+  });
+  expect(await screen.findByText('Portón reparado')).toBeInTheDocument();
+  expect(screen.queryByText('Sin incidentes compartidos')).not.toBeInTheDocument();
+  expect(jest.mocked(apiGet).mock.calls.some(([path]) => path.includes('?&'))).toBe(false);
+});

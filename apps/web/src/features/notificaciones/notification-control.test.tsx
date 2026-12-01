@@ -95,8 +95,31 @@ it.each([
   ['Mozilla/5.0 (Windows NT 10.0) Chrome/150.0 Safari/537.36 Edg/150.0', 'Edge en Windows'],
   ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1', 'Safari en iPhone'],
   ['Mozilla/5.0 (Linux; Android 15) Chrome/150.0 Safari/537.36', 'Chrome en Android'],
+  [
+    'Mozilla/5.0 (Linux; Android 15) Chrome/150.0 Mobile Safari/537.36 EdgA/150.0',
+    'Edge en Android',
+  ],
+  [
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148 EdgiOS/150.0',
+    'Edge en iPhone',
+  ],
+  [
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148 FxiOS/150.0',
+    'Firefox en iPhone',
+  ],
 ])('reconoce el equipo para la lista de dispositivos (%s)', (userAgent, label) => {
   expect(deviceLabel(userAgent)).toBe(label);
+});
+
+it('un iPad con el modo de escritorio se reconoce como iPad', () => {
+  Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, value: 5 });
+  try {
+    expect(
+      deviceLabel('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/18.0 Safari/605.1.15'),
+    ).toBe('Safari en iPad');
+  } finally {
+    Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, value: 0 });
+  }
 });
 
 it('en su propia pantalla no repite la campana', () => {
@@ -116,4 +139,23 @@ it('si falla el registro no muestra el error técnico del navegador', async () =
   await userEvent.click(screen.getByRole('button', { name: 'Activar notificaciones' }));
   expect(await screen.findByText(/No pudimos activar las notificaciones/)).toBeInTheDocument();
   expect(screen.queryByText(/ServiceWorker/)).not.toBeInTheDocument();
+});
+
+it('si se descarta el permiso, la ayuda no se abre sola cuando después queda bloqueado', async () => {
+  setPermission(
+    'default',
+    jest.fn(() => Promise.resolve('default')),
+  );
+  render(<NotificationControl />);
+  await userEvent.click(screen.getByRole('button', { name: 'Activar notificaciones' }));
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: 'Activar notificaciones' })).toBeEnabled();
+  });
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  setPermission('denied');
+  act(() => {
+    window.dispatchEvent(new Event('focus'));
+  });
+  expect(await screen.findByRole('button', { name: /bloqueadas/ })).toBeInTheDocument();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });

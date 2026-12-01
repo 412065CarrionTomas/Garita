@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { panicAlertSummarySchema } from '@garita/shared';
+import { panicAlertSummarySchema, type personnelUserSchema, usersPageSchema } from '@garita/shared';
 import { z } from 'zod';
 import { apiGet } from '@/lib/api-client';
 
@@ -31,4 +31,18 @@ export function useActivePanicAlerts(enabled: boolean) {
     refetchInterval: (query) => (query.state.status === 'error' ? 60_000 : 15_000),
     enabled,
   });
+}
+
+/** Todos los vigiladores, también los dados de baja: el historial puede tener sus alertas. */
+export async function loadAllGuards() {
+  const guards: z.infer<typeof personnelUserSchema>[] = [];
+  let page = 1;
+  let pages: number;
+  do {
+    const result = await apiGet(`/usuarios?rol=guard&porPagina=50&pagina=${page}`, usersPageSchema);
+    guards.push(...result.items);
+    pages = result.paginas;
+    page++;
+  } while (page <= pages);
+  return guards;
 }

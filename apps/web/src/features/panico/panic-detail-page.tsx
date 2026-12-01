@@ -76,7 +76,11 @@ export function PanicDetailPage() {
       />
       <StatusBadge
         tone={
-          alert.status === 'active' ? 'danger' : alert.status === 'confirmed' ? 'info' : 'success'
+          alert.status === 'active'
+            ? 'danger'
+            : alert.status === 'confirmed'
+              ? 'warning'
+              : 'success'
         }
       >
         {panicStatuses[alert.status]}

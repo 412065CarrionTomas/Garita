@@ -13,6 +13,7 @@ it('escribe fechas en 24 h y sin segundos', () => {
   const thisYear = new Date().getFullYear();
   expect(shortDateTime(`${String(thisYear)}-06-10T20:05:40Z`, TZ)).toMatch(/^10\/0?6, 17:05$/);
   expect(shortDateTime('2020-06-10T20:05:40Z', TZ)).toBe('10/06/2020, 17:05');
+  expect(shortDateTime('no es fecha', TZ)).toBe('—');
   expect(fullDateTime('2020-06-10T20:05:40Z', TZ)).toBe('10/06/2020, 17:05');
 });
 
@@ -30,6 +31,7 @@ it('escribe demoras legibles', () => {
   expect(durationText(200_000)).toBe('3 min 20 s');
   expect(durationText(7_500_000)).toBe('2 h 05 min');
   expect(durationText(76 * 3_600_000)).toBe('3 d 4 h');
+  expect(durationText(Number.NaN)).toBe('—');
 });
 
 it('reconoce solo fechas que existen', () => {

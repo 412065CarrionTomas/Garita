@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { z } from 'zod';
@@ -16,9 +16,9 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { apiGet } from '@/lib/api-client';
 import { durationText, fullDateTime, shortDateTime } from '@/lib/format-date';
 import { DEFAULT_PAGE_SIZE, lastPage } from '@/lib/page-items';
-import { loadAvailableGuards } from '../personal/available-guards';
+import { useAccountSuspension } from '../cuenta/suspendida/use-account-suspension';
 import { todayIn } from '../turnos/shift-utils';
-import { panicListSchema, panicOutcomes, panicStatuses } from './queries';
+import { loadAllGuards, panicListSchema, panicOutcomes, panicStatuses } from './queries';
 import { SmsBadges } from './sms-badges';
 
 type Status = keyof typeof panicStatuses | 'open' | '';
@@ -51,6 +51,16 @@ const channelText = (alert: PanicAlert) =>
 
 export function PanicListPage() {
   const [filters, setFilters] = useState(FILTERS);
+  // Los "hace …" avanzan con la hora local: no dependen de que llegue una respuesta nueva.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setNow(Date.now());
+    }, 15_000);
+    return () => {
+      clearInterval(interval);
+    };
+  }, []);
   const change = (next: Partial<typeof FILTERS>) => {
     setFilters((old) => ({ ...old, pagina: 1, ...next }));
   };
@@ -67,11 +77,30 @@ export function PanicListPage() {
     placeholderData: keepPreviousData,
     refetchInterval: 15000,
   });
+  // Con la cuenta suspendida la API no da predios ni usuarios: los filtros quedan deshabilitados.
+  const suspended = useAccountSuspension();
   const sites = useQuery({
-    queryKey: ['sites'],
-    queryFn: () => apiGet('/predios', z.array(z.object({ id: z.string(), name: z.string() }))),
+    queryKey: ['predios', 'zona'],
+    queryFn: () =>
+      apiGet(
+        '/predios',
+        z.array(
+          z.object({
+            id: z.string(),
+            name: z.string(),
+            company: z.object({ timezone: z.string() }),
+          }),
+        ),
+      ),
+    enabled: !suspended,
   });
-  const guards = useQuery({ queryKey: ['personal', 'vigiladores'], queryFn: loadAvailableGuards });
+  // La zona de la empresa viene con cada predio; hasta que llegan, la de Buenos Aires.
+  const timezone = sites.data?.[0]?.company.timezone ?? DEFAULT_TIMEZONE;
+  const guards = useQuery({
+    queryKey: ['personal', 'vigiladores', 'todos'],
+    queryFn: loadAllGuards,
+    enabled: !suspended,
+  });
   const counts: Partial<Record<Status, number>> = {
     open: list.data?.openCount,
     active: list.data?.activeCount,
@@ -113,6 +142,7 @@ export function PanicListPage() {
         <FilterSelect
           label="Predio"
           value={filters.predio}
+          disabled={sites.isPending || sites.isError}
           options={(sites.data ?? []).map((site) => [site.id, site.name])}
           onChange={(predio) => {
             change({ predio });
@@ -121,7 +151,8 @@ export function PanicListPage() {
         <FilterSelect
           label="Vigilador"
           value={filters.vigilador}
-          options={(guards.data?.items ?? []).map((guard) => [
+          disabled={guards.isPending || guards.isError}
+          options={(guards.data ?? []).map((guard) => [
             guard.id,
             `${guard.firstName} ${guard.lastName}`,
           ])}
@@ -132,7 +163,7 @@ export function PanicListPage() {
         <DateRangeFilter
           desde={filters.desde}
           hasta={filters.hasta}
-          max={todayIn(DEFAULT_TIMEZONE)}
+          max={todayIn(timezone)}
           fromLabel="Enviadas desde"
           toLabel="Enviadas hasta"
           onChange={change}
@@ -222,12 +253,13 @@ export function PanicListPage() {
                   id: 'channel',
                   header: 'Llegó por',
                   width: 296,
+                  // El sello puede bajar de renglón: nunca se recorta lo que hay que desconfiar.
+                  className: 'whitespace-normal',
                   cell: (alert) => (
-                    <span
-                      title={`Recibida: ${fullDateTime(alert.receivedAt)}`}
-                      className="flex items-center gap-2 tabular-nums"
-                    >
-                      {channelText(alert)}
+                    <span className="flex flex-wrap items-center gap-x-2 gap-y-1 tabular-nums">
+                      <span title={`Recibida: ${fullDateTime(alert.receivedAt)}`}>
+                        {channelText(alert)}
+                      </span>
                       {/* El canal ya está dicho: el sello queda para lo que hay que desconfiar. */}
                       <SmsBadges
                         channel="internet"
@@ -252,7 +284,7 @@ export function PanicListPage() {
                       </span>
                     ) : (
                       <span className="font-semibold text-danger tabular-nums">
-                        Sin respuesta hace {elapsed(alert.receivedAt, list.dataUpdatedAt)}
+                        Sin respuesta hace {elapsed(alert.receivedAt, now)}
                       </span>
                     ),
                 },
@@ -269,7 +301,7 @@ export function PanicListPage() {
                       )
                     ) : (
                       <span className="text-warning tabular-nums">
-                        Sin resolver hace {elapsed(alert.triggeredAt, list.dataUpdatedAt)}
+                        Sin resolver hace {elapsed(alert.triggeredAt, now)}
                       </span>
                     ),
                 },

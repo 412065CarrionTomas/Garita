@@ -37,12 +37,14 @@ interface Movement {
   detail: string;
 }
 
+const time = (iso: string | null) => (iso ? Date.parse(iso) : Number.MAX_SAFE_INTEGER);
+
 /** Todo lo que se cobró o se intentó cobrar: el débito mensual y las diferencias por cambiar de plan. */
 export function ChargesPanel({ subscription }: { subscription: Subscription }) {
   const history = usePlanChangeHistory();
   const movements: Movement[] = [
     ...subscription.charges.map((charge): Movement => ({
-      id: charge.id,
+      id: `charge-${charge.id}`,
       type: 'Mensual',
       date: charge.chargedAt ?? charge.createdAt ?? null,
       charged: charge.chargedAt !== null,
@@ -51,29 +53,44 @@ export function ChargesPanel({ subscription }: { subscription: Subscription }) {
       detail: paymentDetail(charge.statusDetail),
     })),
     ...(history.data?.payments ?? []).map((payment): Movement => ({
-      id: payment.id,
+      id: `payment-${payment.id}`,
       type: 'Diferencia de plan',
       date: payment.createdAt ?? null,
       charged: payment.status === 'approved',
       amount: payment.amount,
       status: payment.status,
-      detail:
-        payment.status === 'pending'
+      // El motivo va primero: un pendiente con reintegro pendiente no es solo un enlace que vence.
+      detail: payment.rejectionReason
+        ? paymentDetail(payment.rejectionReason)
+        : payment.status === 'pending'
           ? `El enlace vence el ${fullDateTime(payment.expiresAt)}`
-          : payment.rejectionReason
-            ? paymentDetail(payment.rejectionReason)
-            : '—',
+          : '—',
     })),
     // Lo más nuevo primero; lo que no tiene fecha todavía no se cobró.
-  ].sort((a, b) => (b.date ?? '9').localeCompare(a.date ?? '9'));
+  ].sort((a, b) => time(b.date) - time(a.date));
   return (
     <Panel title="Cobros">
+      {history.isError && (
+        <Alert variant="destructive" className="m-4 w-auto">
+          No se pudieron cargar las diferencias de plan.{' '}
+          <Button variant="outline" size="sm" onClick={() => void history.refetch()}>
+            Reintentar
+          </Button>
+        </Alert>
+      )}
       {movements.length === 0 ? (
-        <EmptyState
-          className="m-4"
-          title="Todavía no hay cobros"
-          description="Cada débito mensual aparece acá con su resultado."
-        />
+        history.isPending ? (
+          <div role="status" className="p-4">
+            <span className="sr-only">Cargando los cobros…</span>
+            <Skeleton className="h-16 w-full" />
+          </div>
+        ) : history.isError ? null : (
+          <EmptyState
+            className="m-4"
+            title="Todavía no hay cobros"
+            description="Cada débito mensual aparece acá con su resultado."
+          />
+        )
       ) : (
         <DataTable
           label="Cobros"

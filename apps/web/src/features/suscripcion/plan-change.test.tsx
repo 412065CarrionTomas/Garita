@@ -195,3 +195,58 @@ it('pago pendiente bloquea otro cambio y muestra vencimiento', async () => {
   expect(await screen.findByText(/El enlace vence/)).toBeVisible();
   expect(screen.getByRole('combobox', { name: 'Nuevo plan' })).toBeDisabled();
 });
+
+it('un pago pendiente con reintegro muestra el motivo y no el vencimiento', async () => {
+  jest.mocked(apiGet).mockImplementation((path) =>
+    Promise.resolve(
+      path === '/planes'
+        ? plans
+        : {
+            ...history,
+            payments: [
+              {
+                id: 'p',
+                amount: '1.00',
+                status: 'pending',
+                rejectionReason: 'La suscripción cambió desde la simulación: reintegrar el pago.',
+                expiresAt: simulation.effectiveAt,
+                amountUpdatePending: false,
+              },
+            ],
+          },
+    ),
+  );
+  renderWithQueryClient(<ChargesPanel subscription={current} />);
+  expect(
+    await screen.findByText('La suscripción cambió desde la simulación: reintegrar el pago.'),
+  ).toBeVisible();
+  expect(screen.queryByText(/El enlace vence/)).not.toBeInTheDocument();
+});
+
+it('si falla el historial avisa, ofrece reintentar y conserva los cobros mensuales', async () => {
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path) =>
+      path === '/planes' ? Promise.resolve(plans) : Promise.reject(new Error('sin conexión')),
+    );
+  renderWithQueryClient(
+    <ChargesPanel
+      subscription={{
+        ...current,
+        charges: [
+          {
+            id: 'charge-1',
+            amount: '50000.00',
+            status: 'approved',
+            statusDetail: 'accredited',
+            chargedAt: '2030-11-01T12:00:00Z',
+          },
+        ],
+      }}
+    />,
+  );
+  expect(await screen.findByText(/No se pudieron cargar las diferencias de plan/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Reintentar' })).toBeVisible();
+  expect(screen.getByRole('cell', { name: 'Acreditado' })).toBeVisible();
+  expect(screen.queryByText('Todavía no hay cobros')).not.toBeInTheDocument();
+});

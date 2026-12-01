@@ -1,4 +1,3 @@
-import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   deviceSchema,
@@ -221,33 +220,34 @@ function KindsSection({ notify }: { notify: Notify }) {
 
 function DevicesSection({ notify }: { notify: Notify }) {
   const client = useQueryClient();
-  // Al activar o quitar cambia el estado: la lista se vuelve a pedir con él.
-  const status = useNotificationStatus();
-  const devices = useQuery({
-    queryKey: ['dispositivos', status],
-    queryFn: () => apiGet('/dispositivos', devicesSchema),
-  });
+  // Al activar o quitar cambia este equipo: se vuelve a renderizar y la lista se pide de nuevo.
+  useNotificationStatus();
   const current = currentDeviceId();
-  // Se quitó desde otro equipo: este navegador ya no recibe nada, aunque creía que sí.
-  const missing = Boolean(
-    devices.isSuccess &&
-    !devices.isFetching &&
-    current &&
-    !devices.data.some((device) => device.id === current),
-  );
-  useEffect(() => {
-    if (missing) forgetCurrentDevice();
-  }, [missing]);
+  const devices = useQuery({
+    queryKey: ['dispositivos', current],
+    staleTime: 0,
+    queryFn: async () => {
+      const list = await apiGet('/dispositivos', devicesSchema);
+      // Se quitó desde otro equipo: este navegador ya no recibe nada, aunque creía que sí.
+      // Si en el medio se activó otro equipo, ese registro no se toca.
+      if (current && currentDeviceId() === current && !list.some((d) => d.id === current))
+        forgetCurrentDevice();
+      return list;
+    },
+  });
   const remove = useMutation({
     mutationFn: (id: string) =>
       apiDelete(`/dispositivos/${encodeURIComponent(id)}`, z.object({ ok: z.literal(true) })),
-    onSuccess: async (_result, id) => {
+    onSuccess: (_result, id) => {
       if (id === currentDeviceId()) forgetCurrentDevice();
       notify('Dispositivo quitado: ya no le llegan notificaciones.');
-      await client.invalidateQueries({ queryKey: ['dispositivos'] });
     },
     onError: () => {
       notify('No pudimos quitar el dispositivo. Volvé a intentar.', 'danger');
+    },
+    // También si falló con 404: la lista se actualiza igual.
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: ['dispositivos'] });
     },
   });
   return (
@@ -318,7 +318,7 @@ function DevicesSection({ notify }: { notify: Notify }) {
                   variant="outline"
                   size="sm"
                   disabled={remove.isPending}
-                  aria-label={`Quitar ${deviceName(device)}`}
+                  aria-label={`Quitar ${deviceName(device)}, activado el ${fullDateTime(device.createdAt)}`}
                   onClick={() => {
                     remove.mutate(device.id);
                   }}
