@@ -9,6 +9,7 @@ export function Kpi({
   tone,
   stamp,
   className,
+  onOpen,
 }: {
   label: string;
   value: ReactNode;
@@ -16,12 +17,28 @@ export function Kpi({
   tone?: string;
   stamp?: ReactNode;
   className?: string;
+  /** Abre lo que hay detrás de la cifra; sin él, la cifra es solo un dato. */
+  onOpen?: () => void;
 }) {
   return (
     <div className={cn('flex flex-col gap-1 bg-card px-4 py-3', className)}>
       <dt className="t-label text-muted-foreground">{label}</dt>
       <dd className="flex flex-wrap items-center gap-2">
-        <span className={cn('t-numeral text-3xl leading-none', tone)}>{value}</span>
+        {onOpen ? (
+          <button
+            type="button"
+            aria-label={`Ver ${label.toLocaleLowerCase('es')}`}
+            onClick={onOpen}
+            className={cn(
+              't-numeral text-3xl leading-none underline decoration-input decoration-2 underline-offset-4 hover:decoration-current',
+              tone,
+            )}
+          >
+            {value}
+          </button>
+        ) : (
+          <span className={cn('t-numeral text-3xl leading-none', tone)}>{value}</span>
+        )}
         {stamp}
       </dd>
       <dd className="text-sm text-muted-foreground">{detail}</dd>

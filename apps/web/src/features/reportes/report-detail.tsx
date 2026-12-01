@@ -1,28 +1,43 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { reportDetailResponseSchema } from '@garita/shared';
+import type { z } from 'zod';
 import { apiGet } from '@/lib/api-client';
 import { clockTime, fullDate } from '@/lib/format-date';
 import { DEFAULT_PAGE_SIZE, type PageSize } from '@/lib/page-items';
-import { DataTable } from '@/components/data-table';
+import { DataTable, type DataColumn } from '@/components/data-table';
 import { EmptyState } from '@/components/empty-state';
 import { Pagination } from '@/components/pagination';
 import { StatusBadge, type StatusTone } from '@/components/status-badge';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Panel } from '@/components/panel';
 
-/** Las ventanas detrás de una cifra (un predio, un día, un estado o un vigilador). */
+type Item = z.infer<typeof reportDetailResponseSchema>['items'][number];
+
+/**
+ * Las ventanas detrás de una cifra (un predio, un día, un estado o un vigilador), en un panel al
+ * costado: se ven sin perder de vista de dónde salieron. No repite la columna que ya dice el título.
+ */
 export function ReportDetail({
   title,
   query,
+  fixed,
   timezone,
   onClose,
 }: {
   title: string;
   query: string;
+  /** Lo que tienen en común todas las ventanas: no hace falta su columna. */
+  fixed: 'predio' | 'vigilador' | 'dia' | 'estado';
   timezone: string;
   onClose: () => void;
 }) {
@@ -32,27 +47,80 @@ export function ReportDetail({
     queryKey: ['reports', 'detail', query, page, pageSize],
     queryFn: () =>
       apiGet(
-        `/reportes/rondas/detalle?${query}&page=${String(page)}&pageSize=${String(pageSize)}`,
+        `/reportes/rondas/detalle?${query}&orden=desc&page=${String(page)}&pageSize=${String(pageSize)}`,
         reportDetailResponseSchema,
       ),
     placeholderData: keepPreviousData,
   });
-  // Se abre debajo de lo que se tocó: sin esto puede quedar fuera de la vista.
-  const anchor = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (typeof anchor.current?.scrollIntoView === 'function')
-      anchor.current.scrollIntoView({ block: 'nearest' });
-  }, []);
+  const hidden = { predio: 'site', vigilador: 'guard', dia: 'date', estado: 'status' }[fixed];
+  const columns: DataColumn<Item>[] = [
+    {
+      id: 'date',
+      header: 'Fecha',
+      width: 120,
+      className: 'tabular-nums',
+      cell: (item) => fullDate(item.startsAt, timezone),
+    },
+    {
+      id: 'window',
+      header: 'Ventana',
+      width: 128,
+      className: 'tabular-nums',
+      cell: (item) => `${clockTime(item.startsAt, timezone)}–${clockTime(item.endsAt, timezone)}`,
+    },
+    { id: 'round', header: 'Ronda', cell: (item) => item.roundName },
+    { id: 'site', header: 'Predio', cell: (item) => item.site.name },
+    {
+      id: 'guard',
+      header: 'Vigilador',
+      cell: (item) =>
+        item.guard
+          ? `${item.guard.name}${item.guard.deactivated ? ' (desactivado)' : ''}`
+          : 'Sin vigilador',
+    },
+    {
+      id: 'status',
+      header: 'Estado',
+      width: 200,
+      cell: (item) => {
+        const state = states[item.status];
+        return (
+          <StatusBadge tone={state?.tone ?? 'neutral'}>{state?.label ?? item.status}</StatusBadge>
+        );
+      },
+    },
+    {
+      id: 'detail',
+      header: 'Detalle',
+      hideHeader: true,
+      width: 112,
+      align: 'right',
+      cell: (item) => (
+        <Link
+          className="font-semibold underline-offset-4 hover:underline"
+          to={`/supervision/turnos/${item.shiftId}`}
+        >
+          Ver foja →
+        </Link>
+      ),
+    },
+  ];
   return (
-    <div ref={anchor} className="min-w-0 scroll-mt-2">
-      <Panel
-        title={title}
-        actions={
-          <Button variant="ghost" size="sm" onClick={onClose}>
-            Cerrar
-          </Button>
-        }
-      >
+    <Sheet
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <SheetContent className="w-full gap-4 overflow-y-auto p-6 data-[side=right]:sm:max-w-5xl">
+        <SheetHeader className="p-0">
+          <SheetTitle className="t-headline">{title}</SheetTitle>
+          <SheetDescription className="text-base">
+            {result.data
+              ? `${result.data.total.toLocaleString('es-AR')} ventanas del período elegido, la más reciente primero.`
+              : 'Ventanas del período elegido.'}
+          </SheetDescription>
+        </SheetHeader>
         {result.isPending && (
           <div role="status" aria-label="Cargando ventanas" className="space-y-2 p-4">
             <Skeleton className="h-9 w-full" />
@@ -70,69 +138,17 @@ export function ReportDetail({
         {result.data?.total === 0 && <EmptyState className="m-4" title="Sin ventanas" />}
         {result.data && result.data.total > 0 && (
           <>
-            <DataTable
-              label={title}
-              sortable={false}
-              rows={result.data.items}
-              getRowId={(item) => item.id}
-              columns={[
-                {
-                  id: 'date',
-                  header: 'Fecha',
-                  width: 120,
-                  className: 'tabular-nums',
-                  cell: (item) => fullDate(item.startsAt, timezone),
-                },
-                {
-                  id: 'window',
-                  header: 'Ventana',
-                  width: 128,
-                  className: 'tabular-nums',
-                  cell: (item) =>
-                    `${clockTime(item.startsAt, timezone)}–${clockTime(item.endsAt, timezone)}`,
-                },
-                { id: 'round', header: 'Ronda', cell: (item) => item.roundName },
-                { id: 'site', header: 'Predio', cell: (item) => item.site.name },
-                {
-                  id: 'guard',
-                  header: 'Vigilador',
-                  cell: (item) =>
-                    item.guard
-                      ? `${item.guard.name}${item.guard.deactivated ? ' (desactivado)' : ''}`
-                      : 'Sin vigilador',
-                },
-                {
-                  id: 'status',
-                  header: 'Estado',
-                  width: 200,
-                  cell: (item) => {
-                    const state = states[item.status];
-                    return (
-                      <StatusBadge tone={state?.tone ?? 'neutral'}>
-                        {state?.label ?? item.status}
-                      </StatusBadge>
-                    );
-                  },
-                },
-                {
-                  id: 'detail',
-                  header: 'Detalle',
-                  hideHeader: true,
-                  width: 112,
-                  align: 'right',
-                  cell: (item) => (
-                    <Link
-                      className="font-semibold underline-offset-4 hover:underline"
-                      to={`/supervision/turnos/${item.shiftId}`}
-                    >
-                      Ver foja →
-                    </Link>
-                  ),
-                },
-              ]}
-            />
+            <div className="overflow-x-auto border-[1.5px] border-input">
+              <DataTable
+                label={title}
+                sortable={false}
+                rows={result.data.items}
+                getRowId={(item) => item.id}
+                columns={columns.filter((column) => column.id !== hidden)}
+              />
+            </div>
+
             <Pagination
-              className="border-t border-border px-3 py-2"
               page={page}
               pageSize={pageSize}
               total={result.data.total}
@@ -146,8 +162,8 @@ export function ReportDetail({
             />
           </>
         )}
-      </Panel>
-    </div>
+      </SheetContent>
+    </Sheet>
   );
 }
 

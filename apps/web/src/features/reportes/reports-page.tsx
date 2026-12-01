@@ -15,9 +15,9 @@ import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ComplianceChart } from './charts/compliance-chart';
-import { COMPLIANCE_THRESHOLD, percentageTone } from './charts/compliance-tone';
-import { SiteComplianceTable, WindowGrid } from './compliance-views';
-import { NotDoneList } from './not-done-list';
+import { COMPLIANCE_THRESHOLD } from './charts/compliance-tone';
+import { worstFirst, type ComplianceRow } from './compliance-rows';
+import { ComplianceTable } from './compliance-views';
 import { ReportDetail } from './report-detail';
 import { FrequentPoints, SupervisorPending } from './report-pending';
 import { ExportPdfButton } from './export-pdf-button';
@@ -25,22 +25,30 @@ import { Panel } from '@/components/panel';
 import { Kpi } from '@/components/kpi';
 import { Stamp } from '@/components/stamp';
 
-type View = 'tabla' | 'grilla' | 'graficos';
+type View = 'predio' | 'vigilador' | 'dia';
 const VIEW_KEY = 'garita-cumplimiento-vista';
 const views: { value: View; label: string }[] = [
-  { value: 'tabla', label: 'Tabla' },
-  { value: 'grilla', label: 'Grilla' },
-  { value: 'graficos', label: 'Gráficos' },
+  { value: 'predio', label: 'Por predio' },
+  { value: 'vigilador', label: 'Por vigilador' },
+  { value: 'dia', label: 'Por día' },
 ];
 // El almacenamiento puede fallar (modo privado, datos bloqueados): la vista se recuerda si se puede.
 function readView(): View {
   try {
     const stored = localStorage.getItem(VIEW_KEY);
-    if (views.some((view) => view.value === stored)) return stored as View;
+    const found = views.find((view) => view.value === stored);
+    if (found) return found.value;
   } catch {
     // sin almacenamiento: vista por defecto
   }
-  return 'tabla';
+  return 'predio';
+}
+
+/** Qué ventanas se abrieron: de un predio, un vigilador, un día o un estado. */
+interface Segment {
+  by: View | 'estado';
+  id: string;
+  title: string;
 }
 
 type Period = 'hoy' | '7d' | '30d' | 'custom';
@@ -59,7 +67,7 @@ function addDays(day: string, days: number): string {
 
 export function ReportsPage() {
   const [filters, setFilters] = useState<ReportQuery>({});
-  const [segment, setSegment] = useState<Record<string, string> | null>(null);
+  const [segment, setSegment] = useState<Segment | null>(null);
   const [view, setView] = useState<View>(readView);
   const query = new URLSearchParams(
     Object.entries(filters).filter((entry): entry is [string, string] => Boolean(entry[1])),
@@ -111,8 +119,8 @@ export function ReportsPage() {
     desde: range.desde,
     hasta: addDays(range.hasta, 1),
   });
-  const select = (value: Record<string, string>) => {
-    setSegment(value);
+  const open = (by: Segment['by'], id: string, title: string) => {
+    setSegment({ by, id, title });
   };
   // Mientras llega el informe de otros filtros, `data` es del anterior: sus fechas no valen.
   const loadedPeriod: Record<string, string> =
@@ -125,24 +133,23 @@ export function ReportsPage() {
   const detailQuery = new URLSearchParams({
     ...filters,
     ...loadedPeriod,
-    ...segment,
-  }).toString();
-  const notDoneQuery = new URLSearchParams({
-    ...filters,
-    ...loadedPeriod,
+    ...(segment ? { [segment.by]: segment.id } : {}),
   }).toString();
   const percent = (value: number) =>
     `${value.toLocaleString('es-AR', { maximumFractionDigits: 1 })} %`;
-  const segmentTitle = () => {
-    if (!segment) return '';
-    const named = (rows: { id: string | null; name: string }[], id?: string) =>
-      rows.find((row) => (row.id ?? 'unassigned') === id)?.name;
-    const name =
-      (segment.predio && named(data?.bySite ?? [], segment.predio)) ??
-      (segment.vigilador && named(data?.byGuard ?? [], segment.vigilador)) ??
-      (segment.dia && dateLabel(segment.dia)) ??
-      (segment.estado && segmentStates[segment.estado]);
-    return name ? `Ventanas · ${name}` : 'Ventanas del segmento';
+  const rows: Record<View, ComplianceRow[]> = {
+    predio: [...(data?.bySite ?? [])].sort(worstFirst),
+    vigilador: (data?.byGuard ?? [])
+      .map((guard) => ({
+        id: guard.id ?? 'unassigned',
+        name: `${guard.name}${guard.deactivated ? ' (desactivado)' : ''}`,
+        totals: guard.totals,
+      }))
+      .sort(worstFirst),
+    // El día más reciente primero.
+    dia: (data?.daily ?? [])
+      .map((day) => ({ id: day.id, day: day.id, name: dateLabel(day.id), totals: day.totals }))
+      .reverse(),
   };
   return (
     <section aria-labelledby="reports-title" className="space-y-4">
@@ -247,18 +254,39 @@ export function ReportsPage() {
               />
               <Kpi
                 label="Con demora"
+                onOpen={
+                  data.totals.complete_late > 0
+                    ? () => {
+                        open('estado', 'complete_late', 'Con demora');
+                      }
+                    : undefined
+                }
                 value={data.totals.complete_late}
                 tone={data.totals.complete_late > 0 ? 'text-warning' : undefined}
                 detail="Cuentan como cumplidas"
               />
               <Kpi
                 label="Incompletas"
+                onOpen={
+                  data.totals.incomplete > 0
+                    ? () => {
+                        open('estado', 'incomplete', 'Incompletas');
+                      }
+                    : undefined
+                }
                 value={data.totals.incomplete}
                 tone={data.totals.incomplete > 0 ? 'text-danger' : undefined}
                 detail="Les faltaron puntos"
               />
               <Kpi
                 label="No realizadas"
+                onOpen={
+                  data.totals.not_done > 0
+                    ? () => {
+                        open('estado', 'not_done', 'No realizadas');
+                      }
+                    : undefined
+                }
                 value={data.totals.not_done}
                 tone={data.totals.not_done > 0 ? 'text-danger' : undefined}
                 detail="Sin ningún registro"
@@ -266,7 +294,25 @@ export function ReportsPage() {
               <Kpi
                 label="Fuera del porcentaje"
                 value={data.totals.in_review + data.totals.pending_sync}
-                detail={`${data.totals.in_review} en revisión · ${data.totals.pending_sync} sin sincronizar`}
+                detail={
+                  <>
+                    <StateLink
+                      count={data.totals.in_review}
+                      label="en revisión"
+                      onOpen={() => {
+                        open('estado', 'in_review', 'En revisión');
+                      }}
+                    />
+                    {' · '}
+                    <StateLink
+                      count={data.totals.pending_sync}
+                      label="sin sincronizar"
+                      onOpen={() => {
+                        open('estado', 'pending_sync', 'Sin sincronizar');
+                      }}
+                    />
+                  </>
+                }
               />
             </dl>
             <p className="border-t border-border bg-muted px-4 py-2 text-sm text-muted-foreground">
@@ -281,7 +327,37 @@ export function ReportsPage() {
             className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_--spacing(88)] 2xl:grid-cols-[minmax(0,1fr)_--spacing(104)]"
           >
             <Panel
-              title={viewTitles[view]}
+              title="Evolución diaria"
+              actions={
+                <p className="text-muted-foreground">
+                  Punteado: el {COMPLIANCE_THRESHOLD} % esperado. Tocá un día para ver sus ventanas.
+                </p>
+              }
+              bodyClassName="flex"
+            >
+              <ComplianceChart
+                bare
+                title="Evolución diaria del cumplimiento"
+                percentage
+                evolution
+                className="flex-1"
+                rows={data.daily.map((day) => ({
+                  id: day.id,
+                  name: day.name,
+                  value: day.totals.percentage,
+                }))}
+                onSelect={(dia) => {
+                  open('dia', dia, dateLabel(dia));
+                }}
+              />
+            </Panel>
+            <SupervisorPending
+              period={periodQuery}
+              predio={filters.predio}
+              timezone={data.timezone}
+            />
+            <Panel
+              title="Quién, dónde y cuándo"
               actions={
                 <SegmentedFilter
                   ariaLabel="Vista"
@@ -290,134 +366,33 @@ export function ReportsPage() {
                   onChange={chooseView}
                 />
               }
-              bodyClassName={view === 'grilla' ? 'max-h-112' : undefined}
             >
-              {view === 'tabla' && (
-                <SiteComplianceTable
-                  sites={data.bySite}
-                  onSelect={(predio) => {
-                    select({ predio });
-                  }}
-                />
-              )}
-              {view === 'grilla' && <WindowGrid days={data.daily} />}
-              {view === 'graficos' && (
-                <div className="grid divide-y divide-border lg:grid-cols-2">
-                  <ComplianceChart
-                    title="Evolución diaria del cumplimiento"
-                    percentage
-                    evolution
-                    className="lg:col-span-2"
-                    rows={data.daily.map((day) => ({
-                      id: day.id,
-                      name: day.name,
-                      value: day.totals.percentage,
-                    }))}
-                    onSelect={(dia) => {
-                      select({ dia });
-                    }}
-                  />
-                  <ComplianceChart
-                    title="Rondas por estado"
-                    fill
-                    className="lg:border-r lg:border-border"
-                    rows={[
-                      {
-                        id: 'complete',
-                        name: 'Completas sin demora',
-                        value: data.totals.complete - data.totals.complete_late,
-                      },
-                      {
-                        id: 'complete_late',
-                        name: 'Completas con demora',
-                        value: data.totals.complete_late,
-                        tone: 'delay',
-                      },
-                      {
-                        id: 'incomplete',
-                        name: 'Incompletas',
-                        value: data.totals.incomplete,
-                        tone: 'failure',
-                      },
-                      {
-                        id: 'not_done',
-                        name: 'No realizadas',
-                        value: data.totals.not_done,
-                        tone: 'failure',
-                      },
-                      {
-                        id: 'in_review',
-                        name: 'En revisión',
-                        description: 'Fuera del porcentaje',
-                        value: data.totals.in_review,
-                        tone: 'muted',
-                      },
-                      {
-                        id: 'pending_sync',
-                        name: 'Sin sincronizar',
-                        description: 'Fuera del porcentaje',
-                        value: data.totals.pending_sync,
-                        tone: 'muted',
-                      },
-                    ]}
-                    onSelect={(estado) => {
-                      select({ estado });
-                    }}
-                  />
-                  <ComplianceChart
-                    title="Cumplimiento por predio"
-                    percentage
-                    rows={data.bySite.map((site) => ({
-                      id: site.id,
-                      name: site.name,
-                      value: site.totals.percentage,
-                      tone: percentageTone(site.totals.percentage),
-                    }))}
-                    onSelect={(predio) => {
-                      select({ predio });
-                    }}
-                  />
-                  <ComplianceChart
-                    title="Cumplimiento por vigilador"
-                    percentage
-                    className="lg:col-span-2"
-                    rows={data.byGuard.map((guard) => ({
-                      id: guard.id ?? 'unassigned',
-                      name: `${guard.name}${guard.deactivated ? ' (desactivado)' : ''}`,
-                      value: guard.totals.percentage,
-                      tone: percentageTone(guard.totals.percentage),
-                    }))}
-                    onSelect={(vigilador) => {
-                      select({ vigilador });
-                    }}
-                  />
-                </div>
-              )}
+              <ComplianceTable
+                key={view}
+                {...tables[view]}
+                rows={rows[view]}
+                onSelect={(id, name) => {
+                  open(view, id, name);
+                }}
+              />
             </Panel>
-            <SupervisorPending
-              period={periodQuery}
-              predio={filters.predio}
-              timezone={data.timezone}
-            />
-            {segment && (
-              <div className="min-w-0 xl:col-span-full">
-                <ReportDetail
-                  key={detailQuery}
-                  title={segmentTitle()}
-                  query={detailQuery}
-                  timezone={data.timezone}
-                  onClose={() => {
-                    setSegment(null);
-                  }}
-                />
-              </div>
-            )}
-            <NotDoneList query={notDoneQuery} timezone={data.timezone} />
-            {/* Toma el alto de las no realizadas: las dos filas terminan a la misma altura. */}
+            {/* Toma el alto de la tabla: las dos columnas terminan a la misma altura. */}
             <div className="relative min-w-0 xl:min-h-112">
               <FrequentPoints period={periodQuery} predio={filters.predio} />
             </div>
           </div>
+          {segment && (
+            <ReportDetail
+              key={detailQuery}
+              title={`Ventanas · ${segment.title}`}
+              query={detailQuery}
+              fixed={segment.by}
+              timezone={data.timezone}
+              onClose={() => {
+                setSegment(null);
+              }}
+            />
+          )}
         </>
       )}
     </section>
@@ -425,16 +400,23 @@ export function ReportsPage() {
 }
 
 const filterLabels = { predio: 'Predio', cliente: 'Cliente', vigilador: 'Vigilador' } as const;
-const segmentStates: Record<string, string> = {
-  complete: 'Completas sin demora',
-  complete_late: 'Completas con demora',
-  incomplete: 'Incompletas',
-  not_done: 'No realizadas',
-  in_review: 'En revisión',
-  pending_sync: 'Sin sincronizar',
+const tables: Record<View, { header: string; noun: string }> = {
+  predio: { header: 'Predio', noun: 'predios' },
+  vigilador: { header: 'Vigilador', noun: 'vigiladores' },
+  dia: { header: 'Día', noun: 'días' },
 };
-const viewTitles: Record<View, string> = {
-  tabla: 'Por predio',
-  grilla: 'Ventanas por día',
-  graficos: 'Gráficos',
-};
+
+/** Una cantidad del detalle de un indicador; con algo adentro, se abre. */
+function StateLink({ count, label, onOpen }: { count: number; label: string; onOpen: () => void }) {
+  const text = `${String(count)} ${label}`;
+  if (count === 0) return text;
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="underline decoration-input underline-offset-4 hover:decoration-current"
+    >
+      {text}
+    </button>
+  );
+}

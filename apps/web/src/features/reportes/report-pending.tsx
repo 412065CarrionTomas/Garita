@@ -8,7 +8,7 @@ import {
 import { apiGet } from '@/lib/api-client';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { fullDateTime } from '@/lib/format-date';
+import { durationText, fullDateTime } from '@/lib/format-date';
 import { cn } from '@/lib/utils';
 import { duration } from './incidentes/format';
 import { Panel } from '@/components/panel';
@@ -37,7 +37,7 @@ export function SupervisorPending({ period, predio, timezone }: Scope & { timezo
   const date = (value: string | null) => (value ? fullDateTime(value, timezone) : 'Sin pendientes');
   const age = (value: string | null) =>
     value
-      ? `Más antiguo: ${date(value)} (hace ${Math.max(0, Math.floor((pending.dataUpdatedAt - Date.parse(value)) / 3600_000))} h)`
+      ? `Más antiguo: ${date(value)} (hace ${durationText(pending.dataUpdatedAt - Date.parse(value))})`
       : 'Sin pendientes';
   const rows = pending.data
     ? [
@@ -73,9 +73,6 @@ export function SupervisorPending({ period, predio, timezone }: Scope & { timezo
     : [];
   return (
     <Panel title="Pendientes del supervisor" className="h-full">
-      <p className="px-4 pt-3 text-muted-foreground">
-        Actuales del predio elegido, salvo los avisos de ronda incumplida, que son del período.
-      </p>
       {times.isError && (
         <Alert role="alert" className="m-4 w-auto">
           No pudimos cargar el tiempo de respuesta a rondas incumplidas.{' '}
@@ -118,7 +115,7 @@ export function SupervisorPending({ period, predio, timezone }: Scope & { timezo
             ))}
           </ul>
           <p className="border-t border-border px-4 py-2.5 text-muted-foreground">
-            {pending.data.message}.
+            De hoy, en el predio elegido; los avisos sin ver, del período. {pending.data.message}.
           </p>
         </>
       )}
@@ -139,10 +136,6 @@ export function FrequentPoints({ period, predio }: Scope) {
   });
   return (
     <Panel title="Puntos con marcas frecuentes" className="xl:absolute xl:inset-0">
-      <p className="px-4 pt-3 text-muted-foreground">
-        Del período y predio elegidos, sin filtrar por cliente ni vigilador. Solo registros válidos
-        y al menos tres marcados.
-      </p>
       {points.isPending && (
         <p role="status" className="p-4">
           Cargando puntos…
@@ -164,34 +157,38 @@ export function FrequentPoints({ period, predio }: Scope) {
           const percent = point.proportion * 100;
           const concentrated = point.distribution === 'concentrated';
           return (
-            <li key={point.id} className="space-y-1.5 px-4 py-3">
+            <li key={point.id} className="px-4 py-2.5">
               <p className="flex items-baseline justify-between gap-3">
-                <span className="min-w-0">
-                  <span className="font-semibold">{point.name}</span>
-                  <span className="block text-muted-foreground">{point.site.name}</span>
+                <span className="truncate font-semibold" title={point.name}>
+                  {point.name}
                 </span>
                 <span className="t-numeral shrink-0">
                   {percent.toLocaleString('es-AR', { maximumFractionDigits: 1 })} %
                 </span>
               </p>
-              <span aria-hidden="true" className="block h-1.5 bg-muted">
-                <span
-                  className={cn('block h-full', concentrated ? 'bg-warning' : 'bg-foreground')}
-                  style={{ width: `${Math.min(100, percent)}%` }}
-                />
-              </span>
-              <p className="text-muted-foreground">
-                {point.markedRecords} de {point.validRecords} registros con marcas ·{' '}
-                <span className={cn(concentrated && 'font-semibold text-warning')}>
-                  {concentrated
-                    ? 'Concentradas en un vigilador: posible problema de conducta'
-                    : `Repartidas entre ${point.guardCount} vigiladores: probable problema del punto`}
-                </span>
+              <p
+                className="truncate text-muted-foreground"
+                title={`${point.site.name}: ${String(point.markedRecords)} de ${String(point.validRecords)} lecturas con marcas`}
+              >
+                {point.site.name} · {point.markedRecords} de {point.validRecords}
+              </p>
+              <p
+                className={cn(
+                  concentrated ? 'font-semibold text-warning' : 'text-muted-foreground',
+                )}
+              >
+                {concentrated
+                  ? 'Concentradas en un vigilador'
+                  : `Repartidas entre ${String(point.guardCount)} vigiladores: revisar el punto`}
               </p>
             </li>
           );
         })}
       </ul>
+      <p className="border-t border-border px-4 py-2.5 text-muted-foreground">
+        Lecturas marcadas sobre las válidas del período y predio, sin filtrar por cliente ni
+        vigilador.
+      </p>
     </Panel>
   );
 }

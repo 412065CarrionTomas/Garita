@@ -31,14 +31,11 @@ export function BarList({
   percentage,
   format,
   onSelect,
-  fill = false,
 }: {
   rows: BarListRow[];
   percentage: boolean;
   format: (value: number | null) => string;
   onSelect?: (id: string) => void;
-  /** Estira las filas para ocupar el alto disponible (cuando el gráfico vecino es más alto). */
-  fill?: boolean;
 }) {
   const top = percentage ? 100 : niceMax(Math.max(0, ...rows.map((row) => row.value ?? 0)));
   const ticks = [0, 1, 2, 3, 4].map((step) => (top * step) / 4);
@@ -46,10 +43,7 @@ export function BarList({
   return (
     <div
       aria-hidden="true"
-      className={cn(
-        'grid grid-cols-[minmax(0,max-content)_minmax(0,1fr)] gap-x-3',
-        fill && 'h-full content-between',
-      )}
+      className="grid grid-cols-[minmax(0,max-content)_minmax(0,1fr)] gap-x-3"
     >
       {rows.map((row) => {
         const width = row.value === null ? 0 : Math.min(100, (row.value / top) * 100);

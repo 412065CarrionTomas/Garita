@@ -90,63 +90,50 @@ beforeEach(() => {
     return Promise.resolve(report);
   });
 });
-it('cada gráfico tiene título y tabla equivalente, aviso y pendientes con accesos', async () => {
-  const user = userEvent.setup();
+it('muestra indicadores, evolución, pendientes y puntos', async () => {
   renderWithQueryClient(
     <MemoryRouter>
       <ReportsPage />
     </MemoryRouter>,
   );
-  expect(await screen.findByText('2 en revisión · 0 sin sincronizar')).toBeInTheDocument();
-  // La aclaración para el cliente va al pie de los pendientes.
+  const kpi = (await screen.findByText('Cumplimiento', { selector: 'dt' })).parentElement;
+  if (!kpi) throw new Error('Falta el indicador de cumplimiento');
+  expect(within(kpi).getByText('90 %')).toBeInTheDocument();
   expect(
     await screen.findByText(/El cliente ve las rondas en revisión como en verificación/),
   ).toBeInTheDocument();
-  // El porcentaje del período va en la franja de indicadores, no en un gráfico de una sola barra.
-  const kpi = screen.getByText('Cumplimiento', { selector: 'dt' }).parentElement;
-  if (!kpi) throw new Error('Falta el indicador de cumplimiento');
-  expect(within(kpi).getByText('90 %')).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: 'Gráficos' }));
-  for (const title of [
-    'Rondas por estado',
-    'Evolución diaria del cumplimiento',
-    'Cumplimiento por predio',
-    'Cumplimiento por vigilador',
-  ]) {
-    expect(screen.getByRole('heading', { name: title })).toBeInTheDocument();
-    expect(screen.getByRole('table', { name: title })).toBeInTheDocument();
-  }
+  expect(screen.getByRole('region', { name: 'Evolución diaria' })).toBeInTheDocument();
   expect(await screen.findByText(/Repartidas entre 4 vigiladores/)).toBeInTheDocument();
   expect(screen.getByRole('link', { name: '1 turnos sin sincronizar' })).toHaveAttribute(
     'href',
     '/avisos?tipo=shift_unsynced',
   );
 });
-it('selecciona un segmento con teclado y muestra las ventanas y el enlace al turno', async () => {
+it('una cifra abre sus ventanas en un panel al costado, con teclado', async () => {
   const user = userEvent.setup();
   renderWithQueryClient(
     <MemoryRouter>
       <ReportsPage />
     </MemoryRouter>,
   );
-  await user.click(await screen.findByRole('button', { name: 'Gráficos' }));
-  const button = await screen.findByRole('button', { name: 'Ver ventanas: Completas sin demora' });
+  const button = await screen.findByRole('button', { name: 'Ver no realizadas' });
   button.focus();
   await user.keyboard('{Enter}');
-  const windows = await screen.findByRole('region', { name: 'Ventanas · Completas sin demora' });
-  expect(await within(windows).findByRole('link', { name: 'Ver foja →' })).toHaveAttribute(
-    'href',
-    '/supervision/turnos/s1',
-  );
-  // La lista de no realizadas pide solo ese estado y enlaza a la foja del turno.
-  expect(await screen.findByRole('link', { name: /Ver foja:/ })).toHaveAttribute(
+  const panel = await screen.findByRole('dialog', { name: 'Ventanas · No realizadas' });
+  expect(await within(panel).findByRole('link', { name: 'Ver foja →' })).toHaveAttribute(
     'href',
     '/supervision/turnos/s1',
   );
   expect(apiGet).toHaveBeenCalledWith(
-    expect.stringContaining('estado=complete'),
+    expect.stringMatching(/estado=not_done&orden=desc&page=1&pageSize=10/),
     expect.anything(),
   );
+  // El estado ya lo dice el título: no se repite en cada fila.
+  expect(within(panel).queryByRole('columnheader', { name: 'Estado' })).not.toBeInTheDocument();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '2 en revisión' }));
+  expect(await screen.findByRole('dialog', { name: 'Ventanas · En revisión' })).toBeInTheDocument();
 });
 it('cada filtro consulta solo, sin botón, con el "hasta" incluido', async () => {
   const user = userEvent.setup();
@@ -214,10 +201,14 @@ describe('vistas del cumplimiento', () => {
       if (!found) throw new Error(`Falta la fila ${index}`);
       return found;
     };
-    expect(within(row(1)).queryByText('REVISAR')).not.toBeInTheDocument();
-    expect(within(row(2)).getByText('REVISAR')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Tabla' })).toHaveAttribute('aria-pressed', 'true');
-    await user_clickVer(row(2));
+    // Lo que peor anda, primero.
+    expect(within(row(1)).getByText('REVISAR')).toBeInTheDocument();
+    expect(within(row(2)).queryByText('REVISAR')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Por predio' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await user_clickVer(row(1));
   });
 
   async function user_clickVer(row: HTMLElement) {
@@ -225,15 +216,20 @@ describe('vistas del cumplimiento', () => {
     expect(apiGet).toHaveBeenCalledWith(expect.stringContaining('predio=p2'), expect.anything());
   }
 
-  it('muestra la grilla por día y recuerda la última vista', async () => {
+  it('cambia entre predio, vigilador y día, y recuerda la última vista', async () => {
     const user = userEvent.setup();
     const first = renderPage();
-    await user.click(await screen.findByRole('button', { name: 'Grilla' }));
-    expect(screen.getByRole('list', { name: 'Ventanas por día' })).toBeInTheDocument();
-    expect(localStorage.getItem('garita-cumplimiento-vista')).toBe('grilla');
+    await user.click(await screen.findByRole('button', { name: 'Por vigilador' }));
+    const guards = screen.getByRole('table', { name: 'Cumplimiento por vigilador' });
+    expect(within(guards).getByText('Pedro (desactivado)')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Por día' }));
+    expect(screen.getByRole('table', { name: 'Cumplimiento por día' })).toHaveTextContent(
+      '01/10/2026',
+    );
+    expect(localStorage.getItem('garita-cumplimiento-vista')).toBe('dia');
     first.unmount();
     renderPage();
-    expect(await screen.findByRole('list', { name: 'Ventanas por día' })).toBeInTheDocument();
+    expect(await screen.findByRole('table', { name: 'Cumplimiento por día' })).toBeInTheDocument();
   });
 
   it('sigue funcionando si el almacenamiento falla', async () => {
@@ -245,8 +241,8 @@ describe('vistas del cumplimiento', () => {
       throw new Error('bloqueado');
     });
     renderPage();
-    await user.click(await screen.findByRole('button', { name: 'Grilla' }));
-    expect(screen.getByRole('button', { name: 'Grilla' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(await screen.findByRole('button', { name: 'Por día' }));
+    expect(screen.getByRole('button', { name: 'Por día' })).toHaveAttribute('aria-pressed', 'true');
     jest.restoreAllMocks();
   });
 

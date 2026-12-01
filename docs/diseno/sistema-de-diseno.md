@@ -341,7 +341,7 @@ Principios: movimiento funcional, una vez por acción, sin rebote. Estados 120 m
 - **Do** acompañar cada estado con forma y texto (tilde, tachado, punteado, invertido).
 - **Do** usar cifras tabulares en horas y contadores, y alinear columnas con grilla.
 - **Do** usar el camino lineal y la tabla de puntos juntos para cualquier ronda larga.
-- **Do** dejar que el usuario elija entre tabla, grilla y gráficos con un selector de vista, sin duplicar datos entre vistas.
+- **Do** usar el selector de vista para mirar lo mismo agrupado de otra forma (en Cumplimiento: predio, vigilador o día), sin duplicar datos entre vistas. El detalle de una cifra se abre en un panel al costado, no más abajo en la página.
 - **Do** armar las pantallas de resumen con bloques que el usuario pueda acomodar, con un diseño por defecto que funcione sin tocar nada.
 - **Do** dejar que cada pantalla ocupe todo el ancho y que el panel izquierdo y las columnas crezcan con la ventana.
 - **Do** mantener 44 px mínimos de zona táctil en la app y 56 px en la acción principal.
