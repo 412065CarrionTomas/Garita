@@ -254,7 +254,7 @@ function UserMenu({
         <button
           type="button"
           className={cn(
-            'flex min-h-11 max-w-56 min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm leading-tight hover:bg-bar-foreground/10 xl:min-h-9 xl:text-right',
+            'flex min-h-11 max-w-72 min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm leading-tight hover:bg-bar-foreground/10 xl:min-h-9 xl:text-right',
             BAR_FOCUS,
           )}
         >

@@ -1,4 +1,4 @@
-import { screen, waitFor, fireEvent } from '@testing-library/react';
+import { screen, waitFor, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { computeIncidentReport, computeResponseTimes, computePanicReport } from '@garita/shared';
@@ -31,6 +31,7 @@ const incidentReport = {
   ),
   previous: { desde: '2026-08-31', hasta: '2026-10-01', total: 4, highSeverity: 0 },
   openFollowUpsTotal: 1,
+  openFollowUpsByAge: { week: 1, month: 0, older: 0 },
   openFollowUps: [
     {
       id: 'i1',
@@ -139,17 +140,46 @@ it('el mapa de calor abre el detalle del día y franja en un panel lateral', asy
   );
 });
 
-it('lista el seguimiento abierto y los tiempos en una sola tabla por predio o supervisor', async () => {
+it('junta incidentes y respuesta por predio, con los tiempos legibles', async () => {
   const user = userEvent.setup();
+  renderPage();
+  const table = await screen.findByRole('table', { name: 'Incidentes y respuesta por predio' });
+  const row = within(table).getAllByRole('row')[1];
+  expect(row).toHaveTextContent('Depósito');
+  expect(row).toHaveTextContent('17 min 0 s');
+  await user.click(within(table).getByRole('button', { name: 'Ver incidentes: Depósito' }));
+  expect(apiGet).toHaveBeenCalledWith(
+    expect.stringMatching(/\/reportes\/incidentes\/detalle\?.*predio=p/),
+    expect.anything(),
+  );
+  await user.keyboard('{Escape}');
+  await user.click(screen.getByRole('button', { name: 'Por supervisor' }));
+  expect(screen.getByRole('table', { name: 'Tiempos por supervisor' })).toBeInTheDocument();
+  expect(screen.getByText('Ana')).toBeInTheDocument();
+});
+
+it('resume lo abierto por antigüedad y enlaza a la lista completa', async () => {
   renderPage();
   expect(
     await screen.findByRole('table', { name: 'Incidentes con seguimiento abierto' }),
   ).toBeInTheDocument();
+  expect(screen.getByText('menos de 7 días').previousSibling).toHaveTextContent('1');
   expect(screen.getByText('Se pidió presupuesto del cerco')).toBeInTheDocument();
-  expect(screen.getByRole('table', { name: 'Tiempos por predio' })).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: 'Por supervisor' }));
-  expect(screen.getByRole('table', { name: 'Tiempos por supervisor' })).toBeInTheDocument();
-  expect(screen.getByText('Ana')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Ver los 1 →' })).toHaveAttribute(
+    'href',
+    '/incidentes?vista=todos&seguimiento=open&orden=fecha%3Aasc',
+  );
+});
+
+it('las gravedades suman el total y la franja de pánico abre su detalle', async () => {
+  const user = userEvent.setup();
+  renderPage();
+  expect(await screen.findByRole('button', { name: /^Sin asignar: 0/ })).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: 'Por SMS: 1. Ver detalle' }));
+  expect(apiGet).toHaveBeenCalledWith(
+    expect.stringMatching(/\/reportes\/panico\/detalle\?.*canal=sms/),
+    expect.anything(),
+  );
 });
 
 it('el supervisor ve sus propios tiempos', async () => {

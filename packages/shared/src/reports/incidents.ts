@@ -28,7 +28,8 @@ export const incidentReportDetailQuerySchema = incidentReportQuerySchema.safeExt
   franja: z.coerce.number().int().min(0).max(22).multipleOf(2).optional(),
   /** Día de la semana en la zona de la empresa: 0 = lunes … 6 = domingo. */
   dia: z.coerce.number().int().min(0).max(6).optional(),
-  gravedad: z.enum(INCIDENT_SEVERITIES).optional(),
+  /** `none`: los que todavía no tienen gravedad asignada. */
+  gravedad: z.enum([...INCIDENT_SEVERITIES, 'none']).optional(),
   seguimiento: z.literal('open').optional(),
   clasificacion: z.enum(['pending', 'client_visible', 'internal']).optional(),
   page: z.coerce.number().int().min(1).default(1),
@@ -52,14 +53,16 @@ export const incidentReportResponseSchema = z.object({
   total: count,
   byType: z.array(group),
   byTimeBand: z.array(group),
-  bySite: z.array(group),
+  bySite: z.array(group.extend({ high: count.default(0) })),
   byClassification: z.array(group),
   bySeverity: z.array(group),
   /** 7 días (lunes primero) × 12 franjas de 2 h. */
   byWeekdayTimeBand: z.array(z.array(count).length(12)).length(7),
   highSeverity: count,
-  /** Total real; `openFollowUps` se acota a 50 filas. */
+  /** Total real; `openFollowUps` trae los 50 que llevan más tiempo abiertos. */
   openFollowUpsTotal: count,
+  /** Por antigüedad del seguimiento: menos de 7 días, de 7 a 30 y más de 30. */
+  openFollowUpsByAge: z.object({ week: count, month: count, older: count }),
   previous: z.object({
     desde: z.iso.date(),
     hasta: z.iso.date(),
@@ -196,6 +199,18 @@ export function localDateWeekday(date: string): number {
 }
 export const WEEKDAY_LABELS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'] as const;
 
+const FOLLOW_UP_DAY_MS = 86_400_000;
+/** Cuántos seguimientos hay por antigüedad: menos de 7 días, de 7 a 30 y más de 30. */
+export function followUpsByAge(ages: readonly number[]) {
+  const result = { week: 0, month: 0, older: 0 };
+  for (const ageMs of ages) {
+    if (ageMs < 7 * FOLLOW_UP_DAY_MS) result.week++;
+    else if (ageMs <= 30 * FOLLOW_UP_DAY_MS) result.month++;
+    else result.older++;
+  }
+  return result;
+}
+
 export function computeIncidentReport(
   rows: readonly IncidentSource[],
   timezone: string,
@@ -212,13 +227,15 @@ export function computeIncidentReport(
     { id: 'internal', name: 'Internos', value: 0 },
     { id: 'pending', name: 'Pendientes de clasificar', value: 0 },
   ];
-  const bySeverity = [...INCIDENT_SEVERITIES].reverse().map((id) => ({
-    id,
-    name: INCIDENT_SEVERITY_LABELS[id],
-    value: 0,
-  }));
+  // Con "Sin asignar" las gravedades suman el total: si no, parece que faltan incidentes.
+  const bySeverity: { id: IncidentSeverity | 'none'; name: string; value: number }[] = [
+    ...[...INCIDENT_SEVERITIES]
+      .reverse()
+      .map((id) => ({ id, name: INCIDENT_SEVERITY_LABELS[id], value: 0 })),
+    { id: 'none', name: 'Sin asignar', value: 0 },
+  ];
   const byWeekdayTimeBand = Array.from({ length: 7 }, () => Array<number>(12).fill(0));
-  const sites = new Map<string, Named & { value: number }>();
+  const sites = new Map<string, Named & { value: number; high: number }>();
   let oldest: number | null = null;
   let pending = 0;
   for (const row of rows) {
@@ -228,14 +245,15 @@ export function computeIncidentReport(
     if (weekday) weekday[slot] = (weekday[slot] ?? 0) + 1;
     const timeBand = byTimeBand[slot];
     if (timeBand) timeBand.value++;
-    const severity = bySeverity.find((group) => group.id === row.severity);
+    const severity = bySeverity.find((group) => group.id === (row.severity ?? 'none'));
     if (severity) severity.value++;
     const type = byType.find((group) => group.id === row.type);
     if (type) type.value++;
     const classification = byClassification.find((group) => group.id === row.classificationStatus);
     if (classification) classification.value++;
-    const site = sites.get(row.site.id) ?? { ...row.site, value: 0 };
+    const site = sites.get(row.site.id) ?? { ...row.site, value: 0, high: 0 };
     site.value++;
+    if (row.severity === 'high') site.high++;
     sites.set(site.id, site);
     if (row.classificationStatus === 'pending') {
       pending++;

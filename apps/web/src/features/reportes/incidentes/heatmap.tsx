@@ -1,9 +1,11 @@
 import { WEEKDAY_LABELS } from '@garita/shared';
+import { Panel } from '@/components/panel';
 import { cn } from '@/lib/utils';
 
 const BANDS = Array.from({ length: 12 }, (_, i) => i * 2);
 // Cinco escalones de tinta; el número va siempre escrito, el tono solo ayuda a ver el patrón.
-const STEPS = ['bg-transparent', 'bg-primary/15', 'bg-primary/35', 'bg-primary/60', 'bg-primary'];
+// Sin tonos medios: entre 35 % y 60 % ni el texto claro ni el oscuro llegan a 4,5:1.
+const STEPS = ['bg-transparent', 'bg-primary/10', 'bg-primary/25', 'bg-primary/75', 'bg-primary'];
 
 /**
  * Mapa de calor día de la semana × franja de 2 h. Es una tabla real: cada celda es un botón que
@@ -22,18 +24,22 @@ export function Heatmap({
   const dayTotals = grid.map((row) => row.reduce((a, b) => a + b, 0));
   const bandTotals = BANDS.map((_, band) => grid.reduce((sum, row) => sum + (row[band] ?? 0), 0));
   return (
-    <section className="space-y-3 border-[1.5px] border-input bg-card p-4">
-      <header className="flex flex-wrap items-baseline justify-between gap-3">
-        <h3 className="text-lg font-semibold">Cuándo ocurren: día × franja horaria</h3>
-        <p className="text-sm text-muted-foreground">
-          Tocá una celda para ver esos incidentes. Hora de la empresa.
-        </p>
-      </header>
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[44rem] border-collapse text-center tabular-nums">
+    <Panel
+      title="Cuándo ocurren"
+      actions={<p className="text-muted-foreground">Día y franja de 2 h, hora de la empresa</p>}
+    >
+      <div className="p-4">
+        <table className="w-full min-w-[44rem] table-fixed border-collapse text-center tabular-nums">
           <caption className="sr-only">
             Incidentes por día de la semana y franja de dos horas
           </caption>
+          <colgroup>
+            <col className="w-14" />
+            {BANDS.map((band) => (
+              <col key={band} />
+            ))}
+            <col className="w-14" />
+          </colgroup>
           <thead>
             <tr>
               <th scope="col" className="w-14" />
@@ -72,7 +78,7 @@ export function Heatmap({
                           onSelect(day, band * 2, label);
                         }}
                         className={cn(
-                          'h-10 w-full rounded-sm border border-border text-base font-semibold',
+                          'h-12 w-full rounded-sm border border-border text-base font-semibold',
                           STEPS[level],
                           level >= 3 ? 'text-primary-foreground' : 'text-foreground',
                           value === 0 ? 'text-muted-foreground' : 'hover:ring-2 hover:ring-ring',
@@ -102,6 +108,6 @@ export function Heatmap({
           </tfoot>
         </table>
       </div>
-    </section>
+    </Panel>
   );
 }

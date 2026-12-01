@@ -1,15 +1,13 @@
 import { useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { useSearchParams } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
-  INCIDENT_TYPE_LABELS,
   incidentReportQuerySchema,
   incidentReportResponseSchema,
   localReportDay,
   panicReportResponseSchema,
   responseTimesReportSchema,
 } from '@garita/shared';
-import { DataTable } from '@/components/data-table';
 import { DateRangeFilter } from '@/components/date-range-filter';
 import { FilterBar, FilterSelect } from '@/components/filter-bar';
 import { Kpi } from '@/components/kpi';
@@ -19,14 +17,16 @@ import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/features/auth/auth-context';
-import { SeverityBadge, ageText } from '@/features/incidentes/incident-ui';
 import { apiGet } from '@/lib/api-client';
+import { cn } from '@/lib/utils';
 import { ExportPdfButton } from '../export-pdf-button';
 import { CountBars } from './count-bars';
 import { Heatmap } from './heatmap';
-import { minutes } from './format';
-import { ResponseTimes } from './response-times';
+import { duration } from './format';
+import { OpenFollowUps } from './open-follow-ups';
+import { PanicStrip } from './panic-strip';
 import { SegmentDetail, type Segment } from './segment-detail';
+import { SiteTable } from './site-table';
 
 const PERIODS = [
   { value: 'hoy', label: 'Hoy', days: 1 },
@@ -45,15 +45,35 @@ function addDays(day: string, delta: number) {
 }
 
 /**
- * "+3 respecto del período anterior"; sin datos previos no compara. La igualdad se decide con el
- * valor ya redondeado, así nunca aparece "+0 min".
+ * "▲ +3 respecto del período anterior", en color según si eso es peor o mejor; sin datos previos no
+ * compara. La igualdad se decide con el valor ya redondeado, así nunca aparece "+0 s".
  */
-function delta(current: number | null, previous: number | null, format = (n: number) => String(n)) {
+function Delta({
+  current,
+  previous,
+  format = (n: number) => String(n),
+  judge = true,
+}: {
+  current: number | null;
+  previous: number | null;
+  format?: (n: number) => string;
+  /** false: que suba no es ni bueno ni malo (más reportes puede ser que se reporta mejor). */
+  judge?: boolean;
+}) {
   if (current === null || previous === null) return 'Sin datos del período anterior';
   const diff = current - previous;
   const text = format(Math.abs(diff));
   if (text === format(0)) return 'Igual que el período anterior';
-  return `${diff > 0 ? '+' : '−'}${text} respecto del período anterior`;
+  const worse = diff > 0;
+  return (
+    <span
+      className={cn(judge && 'font-semibold', judge && (worse ? 'text-danger' : 'text-success'))}
+    >
+      <span aria-hidden="true">{worse ? '▲ ' : '▼ '}</span>
+      {`${worse ? '+' : '−'}${text} respecto del período anterior`}
+      {judge && <span className="sr-only">{worse ? ' (empeoró)' : ' (mejoró)'}</span>}
+    </span>
+  );
 }
 /** Diferencia entre dos proporciones, en puntos porcentuales. */
 const points = (value: number) =>
@@ -62,25 +82,6 @@ const dayText = (day: string) =>
   new Date(`${day}T12:00:00Z`).toLocaleDateString('es-AR', { timeZone: 'UTC' });
 const percent = (value: number | null) =>
   value === null ? '—' : `${(value * 100).toLocaleString('es-AR', { maximumFractionDigits: 1 })} %`;
-
-function Section({
-  id,
-  title,
-  children,
-}: {
-  id: string;
-  title: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <section aria-labelledby={id} className="space-y-3">
-      <h2 id={id} className="t-headline">
-        {title}
-      </h2>
-      {children}
-    </section>
-  );
-}
 
 export function IncidentReportsPage() {
   const { user } = useAuth();
@@ -169,11 +170,15 @@ export function IncidentReportsPage() {
   };
 
   return (
-    <main aria-labelledby="incident-reports-title" className="space-y-6">
+    <section aria-labelledby="incident-reports-title" className="space-y-4">
       <PageHeader
         id="incident-reports-title"
         title="Incidentes y respuesta"
-        description="Qué pasa, cuándo y dónde, y qué tan rápido responde el equipo."
+        description={
+          data
+            ? `Del ${dayText(data.desde)} al ${dayText(addDays(data.hasta, -1))}, comparado con el ${dayText(data.previous.desde)} al ${dayText(addDays(data.previous.hasta, -1))}`
+            : 'Qué pasa, cuándo y dónde, y qué tan rápido responde el equipo.'
+        }
         actions={
           <ExportPdfButton
             endpoint="/reportes/incidentes/pdf"
@@ -182,16 +187,7 @@ export function IncidentReportsPage() {
           />
         }
       />
-      <FilterBar
-        label="Filtros del reporte"
-        counters={
-          data && (
-            <p className="text-sm text-muted-foreground tabular-nums">
-              {dayText(data.desde)} al {dayText(addDays(data.hasta, -1))}
-            </p>
-          )
-        }
-      >
+      <FilterBar label="Filtros del reporte">
         <SegmentedFilter<Period>
           ariaLabel="Período"
           options={PERIODS.map(({ value, label }) => ({ value, label }))}
@@ -258,56 +254,62 @@ export function IncidentReportsPage() {
             <Kpi
               label="Incidentes"
               value={data.total}
-              detail={delta(data.total, data.previous.total)}
+              detail={<Delta current={data.total} previous={data.previous.total} judge={false} />}
             />
             <Kpi
               label="Gravedad alta"
               value={data.highSeverity}
               tone={data.highSeverity ? 'text-danger' : undefined}
-              detail={delta(data.highSeverity, data.previous.highSeverity)}
-            />
-            <Kpi
-              label="Seguimiento abierto"
-              value={data.openFollowUpsTotal}
-              detail="Pendientes hoy, de cualquier fecha"
+              detail={<Delta current={data.highSeverity} previous={data.previous.highSeverity} />}
             />
             <Kpi
               label="Clasificación"
-              value={minutes(times.data.totals.classification.averageMs)}
-              detail={delta(
-                times.data.totals.classification.averageMs,
-                times.data.previousTotals.classification.averageMs,
-                (n) => minutes(n),
-              )}
+              value={duration(times.data.totals.classification.averageMs)}
+              detail={
+                <Delta
+                  current={times.data.totals.classification.averageMs}
+                  previous={times.data.previousTotals.classification.averageMs}
+                  format={duration}
+                />
+              }
             />
             <Kpi
               label="Respuesta a pánico"
-              value={minutes(times.data.totals.panic.averageMs)}
-              detail={delta(
-                times.data.totals.panic.averageMs,
-                times.data.previousTotals.panic.averageMs,
-                (n) => minutes(n),
-              )}
+              value={duration(times.data.totals.panic.averageMs)}
+              detail={
+                <Delta
+                  current={times.data.totals.panic.averageMs}
+                  previous={times.data.previousTotals.panic.averageMs}
+                  format={duration}
+                />
+              }
             />
             <Kpi
               label="Falsas alarmas"
               value={percent(panic.data.falseAlarmProportion)}
-              detail={delta(
-                panic.data.falseAlarmProportion,
-                panic.data.previous.falseAlarmProportion,
-                points,
-              )}
+              detail={
+                <Delta
+                  current={panic.data.falseAlarmProportion}
+                  previous={panic.data.previous.falseAlarmProportion}
+                  format={points}
+                />
+              }
+            />
+            <Kpi
+              label="Seguimiento abierto"
+              value={data.openFollowUpsTotal}
+              detail="Hoy, de cualquier fecha"
             />
           </dl>
 
-          <Section id="distribution-title" title="Dónde y cuándo">
-            <div className="grid gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-              <Heatmap
-                grid={data.byWeekdayTimeBand}
-                onSelect={(day, band, label) => {
-                  open('incidentes', label, { dia: String(day), franja: String(band) });
-                }}
-              />
+          <div className="grid gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+            <Heatmap
+              grid={data.byWeekdayTimeBand}
+              onSelect={(day, band, label) => {
+                open('incidentes', label, { dia: String(day), franja: String(band) });
+              }}
+            />
+            <div className="grid content-start gap-4">
               <CountBars
                 title="Por tipo"
                 rows={[...data.byType].sort((a, b) => b.value - a.value)}
@@ -315,113 +317,41 @@ export function IncidentReportsPage() {
                   open('incidentes', name, { tipo: id });
                 }}
               />
-            </div>
-            <div className="grid gap-4 lg:grid-cols-2">
-              <CountBars
-                title="Por predio"
-                rows={data.bySite}
-                onSelect={(id, name) => {
-                  open('incidentes', name, { predio: id });
-                }}
-              />
               <CountBars
                 title="Por gravedad"
                 rows={data.bySeverity}
-                barClassName={(row) => (row.id === 'high' ? 'bg-danger' : undefined)}
-                empty="Todavía no hay incidentes clasificados en el período."
+                barClassName={(row) =>
+                  row.id === 'high'
+                    ? 'bg-danger'
+                    : row.id === 'none'
+                      ? 'bg-muted-foreground'
+                      : undefined
+                }
                 onSelect={(id, name) => {
-                  open('incidentes', `Gravedad ${name.toLowerCase()}`, { gravedad: id });
+                  open('incidentes', `Gravedad: ${name.toLowerCase()}`, { gravedad: id });
                 }}
               />
             </div>
-          </Section>
-
-          <Section id="follow-up-title" title="Seguimiento abierto">
-            {data.openFollowUps.length ? (
-              <div className="space-y-2">
-                {data.openFollowUpsTotal > data.openFollowUps.length && (
-                  <p className="text-muted-foreground">
-                    Se muestran los {data.openFollowUps.length} más prioritarios de{' '}
-                    {data.openFollowUpsTotal}. El resto está en Incidentes → Todos, filtrando por
-                    seguimiento abierto.
-                  </p>
-                )}
-                <div className="overflow-x-auto border-[1.5px] border-input">
-                  <DataTable
-                    label="Incidentes con seguimiento abierto"
-                    rows={data.openFollowUps}
-                    getRowId={(row) => row.id}
-                    columns={[
-                      {
-                        id: 'type',
-                        header: 'Incidente',
-                        value: (row) => INCIDENT_TYPE_LABELS[row.type],
-                        cell: (row) => (
-                          <Link
-                            to={`/incidentes/${row.id}`}
-                            className="font-semibold underline-offset-4 hover:underline"
-                          >
-                            {INCIDENT_TYPE_LABELS[row.type]}
-                          </Link>
-                        ),
-                      },
-                      { id: 'site', header: 'Predio', width: 220, value: (row) => row.site.name },
-                      {
-                        id: 'severity',
-                        header: 'Gravedad',
-                        width: 110,
-                        cell: (row) => <SeverityBadge severity={row.severity} />,
-                      },
-                      {
-                        id: 'age',
-                        header: 'Abierto',
-                        type: 'number',
-                        width: 120,
-                        value: (row) => row.ageMs,
-                        cell: (row) => <span className="tabular-nums">{ageText(row.ageMs)}</span>,
-                      },
-                      {
-                        id: 'last',
-                        header: 'Última acción',
-                        value: (row) => row.lastAction ?? '',
-                        cell: (row) =>
-                          row.lastAction ?? (
-                            <span className="text-muted-foreground">Sin acciones todavía</span>
-                          ),
-                      },
-                    ]}
-                  />
-                </div>
-              </div>
-            ) : (
-              <p className="text-muted-foreground">
-                No hay incidentes con seguimiento abierto. Se abren al clasificar uno marcando
-                “Requiere seguimiento”.
-              </p>
-            )}
-          </Section>
-
-          <ResponseTimes data={times.data} isAdmin={user?.role === 'admin'} />
-
-          <Section id="panic-title" title="Alertas de pánico">
-            <div className="grid gap-4 lg:grid-cols-2">
-              <CountBars
-                title={`Por resultado (${String(panic.data.total)} alertas)`}
-                rows={panic.data.byOutcome}
-                barClassName={(row) => (row.id === 'false_alarm' ? 'bg-warning' : undefined)}
-                onSelect={(id, name) => {
-                  open('panico', name, { resultado: id });
-                }}
-              />
-              <CountBars
-                title="Por canal"
-                rows={panic.data.byChannel}
-                onSelect={(id, name) => {
-                  open('panico', `Canal ${name}`, { canal: id });
-                }}
-              />
-            </div>
-          </Section>
+          </div>
+          <SiteTable
+            report={data}
+            times={times.data}
+            isAdmin={user?.role === 'admin'}
+            onSelectSite={(id, name) => {
+              open('incidentes', name, { predio: id });
+            }}
+          />
+          <PanicStrip
+            report={panic.data}
+            onSelect={(title, segmentFilters) => {
+              open('panico', title, segmentFilters);
+            }}
+          />
+          <OpenFollowUps
+            report={data}
+            predio={params.get('predio') ?? undefined}
+            byClient={params.has('cliente')}
+          />
         </>
       )}
       {segment && data && (
@@ -434,6 +364,6 @@ export function IncidentReportsPage() {
           }}
         />
       )}
-    </main>
+    </section>
   );
 }

@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   computeIncidentReport,
+  followUpsByAge,
   computePanicReport,
   computeResponseTimes,
   localDateTimeToUtc,
@@ -22,6 +23,9 @@ const namePerson = (user: { id: string; firstName: string; lastName: string }) =
   id: user.id,
   name: `${user.firstName} ${user.lastName}`,
 });
+
+/** Los que llevan más tiempo abiertos: el PDF los lista y el panel muestra los primeros. */
+const OPEN_FOLLOW_UPS_LIMIT = 50;
 
 @Injectable()
 export class IncidentReportsService {
@@ -60,7 +64,9 @@ export class IncidentReportsService {
     return {
       siteId: { in: scope.siteIds },
       ...('tipo' in input && input.tipo ? { type: input.tipo } : {}),
-      ...('gravedad' in input && input.gravedad ? { severity: input.gravedad } : {}),
+      ...('gravedad' in input && input.gravedad
+        ? { severity: input.gravedad === 'none' ? null : input.gravedad }
+        : {}),
       ...('seguimiento' in input && input.seguimiento ? { followUpStatus: 'open' as const } : {}),
       ...('clasificacion' in input && input.clasificacion
         ? { classificationStatus: input.clasificacion }
@@ -77,7 +83,7 @@ export class IncidentReportsService {
       const db = this.prisma.tenantPrisma;
       const now = this.clock.now();
       const openFollowUp = { siteId: { in: scope.siteIds }, followUpStatus: 'open' as const };
-      const [rows, previousRows, followUps, openFollowUpsTotal] = await Promise.all([
+      const [rows, previousRows, openRows] = await Promise.all([
         db.incident.findMany({
           where: this.incidentWhere(scope, input),
           select: {
@@ -95,28 +101,44 @@ export class IncidentReportsService {
           where: this.incidentWhere(scope, input, scope.previous.dateRange),
           select: { severity: true },
         }),
-        // El seguimiento abierto no depende del período: es trabajo pendiente hoy.
+        // El seguimiento abierto no depende del período: es trabajo pendiente hoy. Se abre al
+        // clasificar, así que su antigüedad sale de esa decisión y no se puede ordenar en la base.
         db.incident.findMany({
           where: openFollowUp,
-          orderBy: [{ severity: { sort: 'desc', nulls: 'last' } }, { createdAt: 'asc' }],
-          take: 50,
           select: {
             id: true,
-            type: true,
-            severity: true,
             createdAt: true,
-            site: { select: named },
             classifications: {
               where: { requiresFollowUp: true },
               orderBy: { decidedAt: 'asc' },
               take: 1,
               select: { decidedAt: true },
             },
-            followUpActions: { orderBy: { createdAt: 'desc' }, take: 1, select: { text: true } },
           },
         }),
-        db.incident.count({ where: openFollowUp }),
       ]);
+      const opened = openRows
+        .map((row) => ({
+          id: row.id,
+          openedAt: row.classifications[0]?.decidedAt ?? row.createdAt,
+        }))
+        .sort((a, b) => a.openedAt.getTime() - b.openedAt.getTime() || a.id.localeCompare(b.id));
+      const age = (openedAt: Date) => Math.max(0, now.getTime() - openedAt.getTime());
+      const oldest = opened.slice(0, OPEN_FOLLOW_UPS_LIMIT);
+      const details = new Map(
+        (
+          await db.incident.findMany({
+            where: { id: { in: oldest.map(({ id }) => id) } },
+            select: {
+              id: true,
+              type: true,
+              severity: true,
+              site: { select: named },
+              followUpActions: { orderBy: { createdAt: 'desc' }, take: 1, select: { text: true } },
+            },
+          })
+        ).map((row) => [row.id, row]),
+      );
       return {
         desde: scope.desde,
         hasta: scope.hasta,
@@ -129,18 +151,23 @@ export class IncidentReportsService {
           highSeverity: previousRows.filter((row) => row.severity === 'high').length,
         },
         // El listado se acota a 50; el total es el real.
-        openFollowUpsTotal,
-        openFollowUps: followUps.map((row) => {
-          const openedAt = row.classifications[0]?.decidedAt ?? row.createdAt;
-          return {
-            id: row.id,
-            type: row.type,
-            site: row.site,
-            severity: row.severity,
-            openedAt: openedAt.toISOString(),
-            ageMs: Math.max(0, now.getTime() - openedAt.getTime()),
-            lastAction: row.followUpActions[0]?.text ?? null,
-          };
+        openFollowUpsTotal: opened.length,
+        openFollowUpsByAge: followUpsByAge(opened.map(({ openedAt }) => age(openedAt))),
+        openFollowUps: oldest.flatMap(({ id, openedAt }) => {
+          const row = details.get(id);
+          // Se cerró entre una consulta y la otra.
+          if (!row) return [];
+          return [
+            {
+              id,
+              type: row.type,
+              site: row.site,
+              severity: row.severity,
+              openedAt: openedAt.toISOString(),
+              ageMs: age(openedAt),
+              lastAction: row.followUpActions[0]?.text ?? null,
+            },
+          ];
         }),
         filters: {
           sites: scope.sites.map(({ id, name }) => ({ id, name })),

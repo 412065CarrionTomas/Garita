@@ -10,7 +10,7 @@ import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { fullDateTime } from '@/lib/format-date';
 import { cn } from '@/lib/utils';
-import { minutes } from './incidentes/format';
+import { duration } from './incidentes/format';
 import { Panel } from '@/components/panel';
 
 interface Scope {
@@ -53,7 +53,7 @@ export function SupervisorPending({ period, predio, timezone }: Scope & { timezo
                 to: '/avisos?tipo=round_missed',
                 count: missed.unanswered,
                 label: 'avisos de ronda incumplida sin ver en el período',
-                meta: `Tiempo hasta verlos: promedio ${minutes(missed.averageMs)}, máximo ${minutes(missed.maximumMs)}`,
+                meta: `Tiempo hasta verlos: promedio ${duration(missed.averageMs)}, máximo ${duration(missed.maximumMs)}`,
               },
             ]
           : []),
