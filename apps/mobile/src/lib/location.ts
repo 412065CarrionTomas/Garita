@@ -43,7 +43,7 @@ export async function getCurrentLocation(
   try {
     const result = await Promise.race([
       // El módulo responde antes que este límite: al vencer entrega la mejor posición que tenga.
-      nativeModule.getCurrentLocation({ timeoutMs: timeoutMs - 300 }),
+      nativeModule.getCurrentLocation({ timeoutMs: Math.max(100, timeoutMs - 300) }),
       new Promise<never>((_, reject) => {
         timeoutId = setTimeout(
           () =>

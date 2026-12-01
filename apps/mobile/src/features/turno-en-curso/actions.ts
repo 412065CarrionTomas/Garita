@@ -282,7 +282,7 @@ export async function finishShift(
       eventId,
       occurredAtDevice,
       location,
-      ...(trimmedReason ? { reason: trimmedReason } : {}),
+      ...(early ? { reason: trimmedReason } : {}),
     },
     occurredAtDevice,
     createdAt: new Date().toISOString(),

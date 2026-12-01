@@ -249,6 +249,14 @@ describe('shift execution actions', () => {
     expect(dismissPanicNotification).toHaveBeenCalledTimes(1);
   });
 
+  it('a término no manda el motivo que quedó escrito: la API rechaza los de menos de 3', async () => {
+    setup({ now: () => new Date(shiftData.shift.endsAt), online: async () => false });
+    await finishShift(shiftData, 'ok');
+    expect(repo.addPendingEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ payload: expect.not.objectContaining({ reason: 'ok' }) }),
+    );
+  });
+
   it('H-1: enqueues shift_close and triggers sync without direct close or premature deletion', async () => {
     setup({ now: () => new Date('2030-01-02T04:00:00.000Z') });
     repo.isPendingEventConfirmed.mockResolvedValueOnce(true);

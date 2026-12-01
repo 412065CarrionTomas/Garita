@@ -343,6 +343,46 @@ describe('scan-action: processScan', () => {
     expect(sendableEvents(mockRepo.pendingEvents)).toHaveLength(2);
   });
 
+  it('si una lectura falla, la siguiente va por la cola y no la adelanta', async () => {
+    const ids = ['0199c2c6-958d-7a4a-9f4f-f2ca1b852041', '0199c2c6-958d-7a4a-9f4f-f2ca1b852042'];
+    const triggerSync = jest.fn();
+    setScanActionsForTesting({
+      uuid: jest.fn().mockReturnValueOnce(ids[0]).mockReturnValueOnce(ids[1]),
+      triggerSync,
+    });
+    sendMock.mockRejectedValueOnce(new Error('corte'));
+    await processScan('GQR1.cp-porton.1.sig', shiftData);
+    await processScan('GQR1.cp-galpon.1.sig', shiftData);
+    expect(sendMock.mock.calls.map(([request]) => request.recordId)).toEqual([ids[0]]);
+    expect(triggerSync).toHaveBeenCalledTimes(2);
+    expect(sendableEvents(mockRepo.pendingEvents)).toHaveLength(2);
+  });
+
+  it('la cola no puede mandar la lectura ni lo posterior mientras se está enviando', async () => {
+    let resolveSend!: (response: CheckpointRecordResponse) => void;
+    const sending = new Promise<void>((started) => {
+      setScanActionsForTesting({
+        send: () => {
+          started();
+          return new Promise((resolve) => (resolveSend = resolve));
+        },
+      });
+    });
+    const scan = processScan('GQR1.cp-porton.1.sig', shiftData);
+    await sending;
+    expect(sendableEvents(mockRepo.pendingEvents)).toEqual([]);
+    resolveSend({
+      result: 'recorded',
+      recordId: '0199c2c6-958d-7a4a-9f4f-f2ca1b852040',
+      checkpointId: 'cp-porton',
+      countedFor: [],
+      outOfWindow: false,
+    });
+    await scan;
+    expect(mockRepo.sentEvents.size).toBe(1);
+    expect(sendableEvents(mockRepo.pendingEvents)).toHaveLength(1);
+  });
+
   it('si no se puede completar la ubicación, envía lo mismo que quedó guardado', async () => {
     mockRepo.updatePendingEventPayload.mockRejectedValueOnce(new Error('disco lleno'));
     await processScan('GQR1.cp-porton.1.validSignature123456789012345678901234567890', shiftData);

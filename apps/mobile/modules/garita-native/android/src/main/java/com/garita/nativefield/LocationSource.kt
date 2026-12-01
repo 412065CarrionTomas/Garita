@@ -30,7 +30,8 @@ internal class LocationSource(private val manager: LocationManager) {
     val listener = listener { }
     tracker = listener
     try {
-      request(listener, 1000L)
+      // Con la ubicación apagada no queda nada registrado: la próxima llamada vuelve a intentar.
+      if (!request(listener, 1000L)) tracker = null
     } catch (error: Exception) {
       stop()
       throw error
@@ -39,12 +40,25 @@ internal class LocationSource(private val manager: LocationManager) {
 
   @Synchronized
   fun stop() {
-    tracker?.let { manager.removeUpdates(it) }
+    tracker?.let { remove(it) }
     tracker = null
+  }
+
+  private fun remove(listener: LocationListener) {
+    try {
+      manager.removeUpdates(listener)
+    } catch (_: SecurityException) {
+      // Permiso revocado: el sistema ya no entrega posiciones.
+    }
   }
 
   /** Entrega una sola posición: ya mismo si hay una buena reciente; si no, la mejor al vencer el plazo. */
   fun current(timeoutMs: Long, onFix: (Location) -> Unit, onFail: (code: String, message: String) -> Unit) {
+    // Con la ubicación apagada no vale ni la última posición guardada.
+    if (enabledProviders().isEmpty()) {
+      recent.clear()
+      return onFail("LOCATION_UNAVAILABLE", "Servicios de ubicación apagados")
+    }
     best()?.takeIf { isGood(it) }?.let { return onFix(it) }
     val handler = Handler(Looper.getMainLooper())
     val settled = AtomicBoolean(false)
@@ -53,7 +67,7 @@ internal class LocationSource(private val manager: LocationManager) {
     fun settle(action: () -> Unit) {
       if (!settled.compareAndSet(false, true)) return
       handler.removeCallbacks(timeout)
-      manager.removeUpdates(listener)
+      remove(listener)
       action()
     }
     listener = listener { location -> if (isGood(location)) settle { onFix(best() ?: location) } }
@@ -65,12 +79,16 @@ internal class LocationSource(private val manager: LocationManager) {
       if (!request(listener, 0L)) settle { onFail("LOCATION_UNAVAILABLE", "Servicios de ubicación apagados") }
     } catch (error: SecurityException) {
       settle { onFail("PERMISSION_DENIED", "Se requiere permiso de ubicación precisa") }
+    } catch (error: IllegalArgumentException) {
+      settle { onFail("LOCATION_UNAVAILABLE", "Proveedor de ubicación no disponible") }
     }
   }
 
+  private fun enabledProviders() = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+    .filter { manager.isProviderEnabled(it) }
+
   private fun request(listener: LocationListener, intervalMs: Long): Boolean {
-    val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-      .filter { manager.isProviderEnabled(it) }
+    val providers = enabledProviders()
     for (provider in providers) manager.requestLocationUpdates(provider, intervalMs, 0f, listener, Looper.getMainLooper())
     return providers.isNotEmpty()
   }

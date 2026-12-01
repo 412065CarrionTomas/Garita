@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { AppState } from 'react-native';
+import { AppState, type AppStateStatus } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { retainLocationUpdates } from './location';
 
@@ -8,11 +8,14 @@ export function useLocationUpdates(): void {
   useFocusEffect(
     useCallback(() => {
       let release: (() => void) | null = null;
-      const refresh = () => {
-        release?.();
-        release = AppState.currentState === 'active' ? retainLocationUpdates() : null;
+      const refresh = (state: AppStateStatus) => {
+        if (state === 'active') release ??= retainLocationUpdates();
+        else {
+          release?.();
+          release = null;
+        }
       };
-      refresh();
+      refresh(AppState.currentState);
       const subscription = AppState.addEventListener('change', refresh);
       return () => {
         subscription.remove();

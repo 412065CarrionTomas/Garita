@@ -399,6 +399,19 @@ describe('SyncService (HU-13)', () => {
     foreground.mockRestore();
   });
 
+  it('si piden sincronizar durante un envío, vuelve a intentarlo al terminar', async () => {
+    await addCheckpointEvent('00000000-0000-4000-8000-000000000001', '2026-10-14T09:00:00.000Z');
+    sendBatchMock.mockImplementationOnce(async () => {
+      expect(await processSyncQueue()).toMatchObject({ success: false });
+      return {
+        results: [{ status: 'duplicate', eventId: '00000000-0000-4000-8000-000000000001' }],
+        receivedAt: '2026-10-14T10:00:00.000Z',
+      };
+    });
+    await processSyncQueue();
+    expect(timersScheduled.map(({ ms }) => ms)).toEqual([0]);
+  });
+
   it('no envía una lectura que espera su ubicación ni lo que sigue', async () => {
     const ids = ['1', '2', '3'].map((n) => `00000000-0000-4000-8000-00000000000${n}`);
     for (const [index, id] of ids.entries())

@@ -381,8 +381,6 @@ async function saveAndDeliver(
     } catch {
       // Queda guardada sin ubicación: se envía lo mismo que hay en la base.
       return request;
-    } finally {
-      releaseEvent(request.recordId);
     }
   };
   holdEvent(request.recordId);
@@ -401,13 +399,38 @@ async function saveAndDeliver(
   const completing = complete();
   const previous = deliveries;
   const delivery = (async () => {
-    const located = await completing;
-    await previous;
-    return deliverScan(located, repository, d);
+    try {
+      const located = await completing;
+      await previous;
+      return await deliverScan(located, repository, d);
+    } finally {
+      // Retenida hasta el final: así la cola no manda en paralelo esta lectura ni lo posterior.
+      releaseEvent(request.recordId);
+    }
   })();
   deliveries = delivery.catch(() => undefined);
   await confirm();
   return delivery;
+}
+
+const SEND_TIMEOUT_MS = 15_000;
+
+/** Una conexión colgada no puede dejar la cola retenida; si llega tarde, el reenvío es idempotente. */
+async function sendInTime(
+  request: CheckpointRecordRequest,
+  d: ScanActionsDependencies,
+): Promise<CheckpointRecordResponse> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      d.send(request),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('El envío tardó demasiado')), SEND_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const pendingClockSchema = z.object({
@@ -420,8 +443,14 @@ async function deliverScan(
   d: ScanActionsDependencies,
 ): Promise<CheckpointRecordResponse | null> {
   try {
-    if (request.clock?.timeStatus !== 'pending' && (await d.online())) {
-      const response = await d.send(request);
+    // Con algo anterior sin enviar, va todo por la cola, que respeta el orden.
+    const [next] = await repository.listPendingEvents({ limit: 1 });
+    if (
+      next?.id === request.recordId &&
+      request.clock?.timeStatus !== 'pending' &&
+      (await d.online())
+    ) {
+      const response = await sendInTime(request, d);
       await applyCheckpointRecordResponse(repository, request, response);
       await repository.markPendingEventSent(request.recordId);
       const pending = await repository.listPendingEvents();

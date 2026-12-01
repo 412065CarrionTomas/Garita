@@ -83,6 +83,7 @@ export function setSyncServiceForTesting(next: Partial<SyncServiceDependencies>)
 export function resetSyncServiceForTesting(): void {
   overrides = {};
   isSyncing = false;
+  syncAgain = false;
   isOffline = false;
   consecutiveFailures = 0;
   retryTimerId = null;
@@ -96,6 +97,8 @@ function deps(): SyncServiceDependencies {
 
 // In-memory state
 let isSyncing = false;
+/** Pidieron sincronizar durante un envío: lo nuevo puede no haber entrado en ese lote. */
+let syncAgain = false;
 let isOffline = false;
 let consecutiveFailures = 0;
 let retryTimerId: unknown = null;
@@ -165,6 +168,7 @@ export async function processSyncQueue(): Promise<{
   success: boolean;
 }> {
   if (isSyncing) {
+    syncAgain = true;
     return { processed: 0, batchesSent: 0, success: false };
   }
 
@@ -387,6 +391,10 @@ export async function processSyncQueue(): Promise<{
     isSyncing = false;
     notifySyncState();
   }
+
+  // Si falló, ya quedó programado el reintento con su espera.
+  if (syncAgain && overallSuccess) scheduleRetry(0);
+  syncAgain = false;
 
   void processIncidentPhotos();
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { KeyboardAvoidingView, Modal, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { radius, space } from '@garita/tokens';
@@ -41,19 +41,24 @@ export function CloseShiftSheet({
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // `busy` recién bloquea al volver a dibujar: dos toques seguidos pasarían.
+  const sending = useRef(false);
   const missingReason = early && reason.trim().length < 3;
   const complete = rows.filter(({ status }) => status === 'ontime' || status === 'late').length;
   const dismiss = () => {
     if (!busy) onClose();
   };
   const confirm = async () => {
+    if (sending.current) return;
+    sending.current = true;
     setBusy(true);
     setError('');
-    const failure = await onConfirm(reason);
+    const failure = await onConfirm(early ? reason : '');
     // Si se cerró, la pantalla ya sacó la hoja.
     if (failure === null) return;
     setError(failure);
     setBusy(false);
+    sending.current = false;
   };
   return (
     <Modal visible transparent animationType="slide" onRequestClose={dismiss}>

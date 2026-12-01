@@ -25,6 +25,7 @@ import java.util.Locale
 import java.util.TimeZone
 
 class GaritaNativeModule : Module() {
+  @Volatile
   private var locationSource: LocationSource? = null
 
   @Synchronized
