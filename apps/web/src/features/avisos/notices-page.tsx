@@ -1,6 +1,6 @@
 import { Link, useSearchParams } from 'react-router';
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { noticeSchema } from '@garita/shared';
 import { NOTICE_KINDS, NOTICE_STATUSES, noticesListResponseSchema } from '@garita/shared';
 import { z } from 'zod';
@@ -135,6 +135,8 @@ export function NoticesPage() {
   const notices = useQuery({
     queryKey: ['avisos', 'list', filters],
     queryFn: () => apiGet(`/avisos?${params}`, noticesListResponseSchema),
+    // Cambiar un filtro no vacía la pantalla mientras llega la respuesta.
+    placeholderData: keepPreviousData,
   });
   const sites = useQuery({
     queryKey: ['sites'],
@@ -144,7 +146,12 @@ export function NoticesPage() {
   // Se resolvió lo último de la página (ej. en vivo): volver a la última que tenga avisos.
   const total = notices.data?.total;
   // Si además cambió la URL, manda la URL (y `total` es de los filtros anteriores).
-  if (!urlChanged && total !== undefined && filters.page > lastPage(total, filters.pageSize)) {
+  if (
+    !urlChanged &&
+    total !== undefined &&
+    !notices.isPlaceholderData &&
+    filters.page > lastPage(total, filters.pageSize)
+  ) {
     setFilters({ ...filters, page: lastPage(total, filters.pageSize) });
   }
 

@@ -89,7 +89,7 @@ export function ReportPending({
           Actuales del predio elegido, salvo los avisos de ronda incumplida, que son del período.
         </p>
         {times.isError && (
-          <Alert role="alert" className="m-4">
+          <Alert role="alert" className="m-4 w-auto">
             No pudimos cargar el tiempo de respuesta a rondas incumplidas.{' '}
             <Button variant="outline" onClick={() => void times.refetch()}>
               Reintentar
@@ -102,7 +102,7 @@ export function ReportPending({
           </p>
         )}
         {pending.isError && (
-          <Alert role="alert" className="m-4">
+          <Alert role="alert" className="m-4 w-auto">
             No pudimos cargar los pendientes.{' '}
             <Button variant="outline" onClick={() => void pending.refetch()}>
               Reintentar
@@ -146,7 +146,7 @@ export function ReportPending({
           </p>
         )}
         {points.isError && (
-          <Alert role="alert" className="m-4">
+          <Alert role="alert" className="m-4 w-auto">
             No pudimos cargar los puntos.{' '}
             <Button variant="outline" onClick={() => void points.refetch()}>
               Reintentar

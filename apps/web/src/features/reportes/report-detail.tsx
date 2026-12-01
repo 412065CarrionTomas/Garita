@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { reportDetailResponseSchema } from '@garita/shared';
 import { apiGet } from '@/lib/api-client';
@@ -24,6 +24,7 @@ export function ReportDetail({
     queryKey: ['reports', 'detail', query, page],
     queryFn: () =>
       apiGet(`/reportes/rondas/detalle?${query}&page=${page}`, reportDetailResponseSchema),
+    placeholderData: keepPreviousData,
   });
   return (
     <Panel

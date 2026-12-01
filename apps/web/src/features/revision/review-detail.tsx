@@ -249,7 +249,7 @@ export function ReviewDetail({
     );
   if (isError)
     return (
-      <Alert variant="destructive" className="m-5">
+      <Alert variant="destructive" className="m-5 w-auto">
         No pudimos cargar la ventana.{' '}
         <Button variant="outline" size="sm" onClick={() => void refetch()}>
           Reintentar

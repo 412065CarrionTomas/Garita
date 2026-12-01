@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { reportDetailResponseSchema } from '@garita/shared';
 import { apiGet } from '@/lib/api-client';
@@ -20,6 +20,7 @@ export function NotDoneList({ query, timezone }: { query: string; timezone: stri
         `/reportes/rondas/detalle?${query}&estado=not_done&pageSize=${SHOWN}&orden=desc`,
         reportDetailResponseSchema,
       ),
+    placeholderData: keepPreviousData,
   });
   const items = [...(result.data?.items ?? [])]
     .sort((a, b) => Date.parse(b.startsAt) - Date.parse(a.startsAt))
@@ -54,7 +55,7 @@ export function NotDoneList({ query, timezone }: { query: string; timezone: stri
         </div>
       )}
       {result.isError && (
-        <Alert variant="destructive" className="m-4">
+        <Alert variant="destructive" className="m-4 w-auto">
           No pudimos cargar las ventanas no realizadas.{' '}
           <Button variant="outline" size="sm" onClick={() => void result.refetch()}>
             Reintentar

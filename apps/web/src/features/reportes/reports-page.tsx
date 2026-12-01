@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   localReportDay,
   reportQuerySchema,
@@ -73,6 +73,7 @@ export function ReportsPage() {
     queryKey: ['reports', 'rounds', query],
     queryFn: () => apiGet(`/reportes/rondas?${query}`, reportResponseSchema),
     refetchOnWindowFocus: 'always',
+    placeholderData: keepPreviousData,
   });
   const data = report.data;
   const chooseView = (next: View) => {
@@ -131,17 +132,22 @@ export function ReportsPage() {
     setSegment(value);
     setPage(1);
   };
-  const periodQuery = data
-    ? new URLSearchParams({ desde: data.desde, hasta: data.hasta }).toString()
-    : '';
+  // Mientras llega el informe de otros filtros, `data` es del anterior: sus fechas no valen.
+  const loadedPeriod: Record<string, string> =
+    data && !report.isPlaceholderData ? { desde: data.desde, hasta: data.hasta } : {};
+  const periodQuery = new URLSearchParams(
+    report.isPlaceholderData && filters.desde && filters.hasta
+      ? { desde: filters.desde, hasta: filters.hasta }
+      : loadedPeriod,
+  ).toString();
   const detailQuery = new URLSearchParams({
     ...filters,
-    ...(data ? { desde: data.desde, hasta: data.hasta } : {}),
+    ...loadedPeriod,
     ...segment,
   }).toString();
   const notDoneQuery = new URLSearchParams({
     ...filters,
-    ...(data ? { desde: data.desde, hasta: data.hasta } : {}),
+    ...loadedPeriod,
   }).toString();
   const percent = (value: number) =>
     `${value.toLocaleString('es-AR', { maximumFractionDigits: 1 })} %`;

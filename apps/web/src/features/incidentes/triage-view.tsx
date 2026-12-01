@@ -51,7 +51,7 @@ function SelectedIncident({
     );
   if (detail.isError)
     return (
-      <Alert variant="destructive" className="m-5">
+      <Alert variant="destructive" className="m-5 w-auto">
         No se pudo cargar el incidente.{' '}
         <Button variant="outline" size="sm" onClick={() => void detail.refetch()}>
           Reintentar

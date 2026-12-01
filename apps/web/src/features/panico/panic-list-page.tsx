@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { z } from 'zod';
 import { DataTable } from '@/components/data-table';
@@ -71,6 +71,8 @@ export function PanicListPage() {
   const list = useQuery({
     queryKey: ['panico', 'list', filters],
     queryFn: () => apiGet(`/alertas-panico?${params}`, panicListSchema),
+    // Cambiar un filtro no vacía la pantalla mientras llega la respuesta.
+    placeholderData: keepPreviousData,
     refetchInterval: 15000,
   });
   const sites = useQuery({
@@ -80,7 +82,11 @@ export function PanicListPage() {
   const active = list.data?.activeCount ?? 0;
   // Se atendió lo último de la página: volver a la última que tenga alertas.
   const total = list.data?.total;
-  if (total !== undefined && filters.pagina > lastPage(total, filters.porPagina)) {
+  if (
+    total !== undefined &&
+    !list.isPlaceholderData &&
+    filters.pagina > lastPage(total, filters.porPagina)
+  ) {
     setFilters({ ...filters, pagina: lastPage(total, filters.porPagina) });
   }
 

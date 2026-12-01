@@ -37,6 +37,11 @@ function useReviewQueue(filters: Record<string, string>, enabled: boolean) {
     queryKey: ['revision', 'queue', query.toString()],
     queryFn: () => apiGet(`/ventanas-ronda/en-revision?${query.toString()}`, queueSchema),
     enabled,
+    // Otro filtro de la misma lista no la vacía; pendientes y resueltas nunca se mezclan.
+    placeholderData: (previous, previousQuery) =>
+      new URLSearchParams(previousQuery?.queryKey[2]).get('estado') === filters.estado
+        ? previous
+        : undefined,
     refetchInterval: 30_000,
   });
 }
