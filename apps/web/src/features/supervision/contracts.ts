@@ -209,6 +209,20 @@ export function syncLabel(value: ShiftRow['syncStatus']) {
   }
 }
 
+/** Lo mismo en el ancho de una columna; el texto completo va en el `title`. */
+export function shortSyncLabel(value: ShiftRow['syncStatus']) {
+  switch (value?.status) {
+    case 'sin_contacto':
+      return `Desde las ${time(value.since)}`;
+    case 'esperando_hasta':
+      return `Sincroniza hasta ${time(value.deadline)}`;
+    case 'sincronizando':
+      return `Quedan ${String(value.pendingCount)} eventos`;
+    default:
+      return syncLabel(value ?? null);
+  }
+}
+
 type WindowApiStatus = (typeof ROUND_WINDOW_STATUSES)[number];
 
 /** Casillero de cada estado de ventana; el orden es el de lectura de la hilera (hechas primero). */

@@ -1,5 +1,5 @@
 import type { ShiftRow } from './contracts';
-import { compareByUrgency, liveBadge, liveStage, matchesFilter } from './live-shifts';
+import { compareByUrgency, isCritical, liveBadge, liveStage, matchesFilter } from './live-shifts';
 
 const now = Date.parse('2030-01-01T12:00:00Z');
 const row = (change: Partial<ShiftRow>): ShiftRow => ({
@@ -33,6 +33,22 @@ it('junta los problemas, vigentes o no', () => {
   expect(matchesFilter(row({ status: 'no_show' }), 'problems', now)).toBe(true);
   expect(matchesFilter(row({}), 'problems', now)).toBe(false);
   expect(matchesFilter(row({ status: 'auto_closed' }), 'problems', now)).toBe(false);
+});
+
+it('un predio sin señal que espera sincronizar es lo esperable, no un problema', () => {
+  const waiting = row({
+    syncStatus: { status: 'esperando_hasta', deadline: '2030-01-01T18:00:00Z' },
+  });
+  const lost = row({
+    syncStatus: { status: 'sin_contacto', since: '2030-01-01T11:00:00Z', pendingCount: 0 },
+  });
+  expect(matchesFilter(waiting, 'problems', now)).toBe(false);
+  expect(liveBadge(waiting, now).label).toBe('Sin señal');
+  expect(matchesFilter(lost, 'problems', now)).toBe(true);
+  expect(liveBadge(lost, now).label).toBe('Sin contacto');
+  // Solo lo que deja el predio sin nadie pinta la fila.
+  expect(isCritical(lost, now)).toBe(false);
+  expect(isCritical(row({ status: 'uncovered' }), now)).toBe(true);
 });
 
 it('ordena por urgencia y después por lo que termina antes', () => {

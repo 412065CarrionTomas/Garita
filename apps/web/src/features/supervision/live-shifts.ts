@@ -14,8 +14,10 @@ const FINISHED = new Set<ShiftRow['status']>([
 ]);
 
 export const isLate = (row: ShiftRow) => (row.windows.late ?? 0) > 0;
-export const isOff = (row: ShiftRow) =>
-  row.syncStatus?.status === 'sin_contacto' || row.syncStatus?.status === 'esperando_hasta';
+/** Debería estar comunicado y no lo está. */
+const isLost = (row: ShiftRow) => row.syncStatus?.status === 'sin_contacto';
+/** Sin datos al momento; en un predio sin señal es lo esperable hasta que sincroniza. */
+export const isOff = (row: ShiftRow) => isLost(row) || row.syncStatus?.status === 'esperando_hasta';
 
 export function liveStage(row: ShiftRow, now: number): LiveStage {
   if (FINISHED.has(row.status)) return 'finished';
@@ -36,11 +38,14 @@ function urgency(row: ShiftRow, now: number): number | null {
   // En hora y sin iniciar.
   if (row.status === 'scheduled' && stage === 'live') return 2;
   if (row.status === 'in_progress' && isLate(row)) return 3;
-  if (row.status === 'in_progress' && isOff(row)) return 4;
+  if (row.status === 'in_progress' && isLost(row)) return 4;
   return row.status === 'no_show' ? 6 : null;
 }
 
 export const hasProblem = (row: ShiftRow, now: number) => urgency(row, now) !== null;
+
+/** Hay que hacer algo ya: nadie en el predio. Es lo único que pinta la fila. */
+export const isCritical = (row: ShiftRow, now: number) => (urgency(row, now) ?? 9) <= 2;
 
 export function matchesFilter(row: ShiftRow, filter: LiveFilter, now: number) {
   return filter === 'problems' ? hasProblem(row, now) : liveStage(row, now) === filter;
@@ -57,6 +62,8 @@ export function compareByUrgency(a: ShiftRow, b: ShiftRow, now: number) {
 /** El sello de la fila: lo más importante que hay que saber del turno ahora. */
 export function liveBadge(row: ShiftRow, now: number): { label: string; tone: StatusTone } {
   if (row.status === 'in_progress' && isLate(row)) return { label: 'Tardía', tone: 'warning' };
+  if (row.status === 'in_progress' && isLost(row))
+    return { label: 'Sin contacto', tone: 'warning' };
   if (row.status === 'in_progress' && isOff(row)) return { label: 'Sin señal', tone: 'neutral' };
   // "No iniciado" antes de hora es lo normal: todavía es un turno programado.
   if (row.status === 'scheduled' && liveStage(row, now) === 'upcoming')

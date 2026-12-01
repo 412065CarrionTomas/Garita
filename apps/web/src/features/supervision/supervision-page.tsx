@@ -14,12 +14,19 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { LiveMap } from '../mapa/live-map';
 import type { LiveMapSite } from '../mapa/live-map';
-import { isCompleteWindow, shiftListSchema, syncLabel, time, windowBoxes } from './contracts';
+import {
+  isCompleteWindow,
+  shiftListSchema,
+  shortSyncLabel,
+  syncLabel,
+  time,
+  windowBoxes,
+} from './contracts';
 import type { ShiftRow } from './contracts';
 import { LiveLayout } from './live-layout';
 import {
   compareByUrgency,
-  hasProblem,
+  isCritical,
   isLate,
   isOff,
   liveBadge,
@@ -196,7 +203,7 @@ export function SupervisionPage() {
           </NativeSelect>
           <SearchField
             label="Buscar predio o vigilador"
-            placeholder="Predio o vigilador"
+            placeholder="Buscar"
             value={search}
             onChange={setSearch}
           />
@@ -247,7 +254,7 @@ export function SupervisionPage() {
             label="Turnos en vivo"
             rows={visible}
             getRowId={(row) => row.id}
-            rowClassName={(row) => (hasProblem(row, now) ? 'relative bg-warning-soft' : 'relative')}
+            rowClassName={(row) => (isCritical(row, now) ? 'relative bg-warning-soft' : 'relative')}
             rowProps={(row) => ({
               'data-state': hovered === row.id ? 'selected' : undefined,
               onMouseEnter: () => {
@@ -277,7 +284,7 @@ export function SupervisionPage() {
               {
                 id: 'time',
                 header: 'Turno',
-                width: 112,
+                width: 136,
                 value: (row) => row.startsAt,
                 className: 'tabular-nums',
                 cell: (row) => `${time(row.startsAt)}–${time(row.endsAt)}`,
@@ -285,27 +292,47 @@ export function SupervisionPage() {
               {
                 id: 'windows',
                 header: 'Ventanas',
-                width: 120,
-                cell: (row) =>
-                  Object.keys(row.windows).length ? (
-                    <WindowBar windows={windowBoxes(row.windows)} className="overflow-hidden" />
-                  ) : (
-                    <span aria-label="Sin ventanas" className="text-muted-foreground">
-                      —
-                    </span>
-                  ),
+                width: 152,
+                cell: (row) => {
+                  const { done, total } = windowCount(row);
+                  if (total === 0)
+                    return (
+                      <span aria-label="Sin ventanas" className="text-muted-foreground">
+                        —
+                      </span>
+                    );
+                  return (
+                    <>
+                      <span className="block tabular-nums">
+                        {done} de {total}
+                      </span>
+                      {/* Se reparten el ancho: con doce ventanas siguen entrando. */}
+                      <WindowBar
+                        windows={windowBoxes(row.windows)}
+                        className="mt-1 gap-0.5 [&>span]:h-3 [&>span]:w-auto [&>span]:max-w-4 [&>span]:min-w-1 [&>span]:flex-1"
+                      />
+                    </>
+                  );
+                },
               },
               {
                 id: 'status',
                 header: 'Estado',
-                width: 184,
+                width: 176,
                 cell: (row) => {
                   const badge = liveBadge(row, now);
-                  const sync = syncLabel(row.syncStatus);
+                  const sync = shortSyncLabel(row.syncStatus);
                   return (
                     <>
                       <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
-                      {sync && <span className="block truncate text-muted-foreground">{sync}</span>}
+                      {sync && (
+                        <span
+                          className="block truncate text-muted-foreground"
+                          title={syncLabel(row.syncStatus) ?? undefined}
+                        >
+                          {sync}
+                        </span>
+                      )}
                     </>
                   );
                 },

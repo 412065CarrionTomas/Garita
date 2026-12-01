@@ -149,11 +149,12 @@ it('muestra estados, hora de contacto y filtros operables con teclado', async ()
       <SupervisionPage />
     </MemoryRouter>,
   );
-  expect(
-    await screen.findByText(`Sin contacto desde ${time(row.syncStatus.since)} (quedan 2 eventos)`),
-  ).toBeInTheDocument();
-  // Sin señal: es lo más importante del turno en curso.
-  expect(screen.getByText('Sin señal', { selector: '[data-slot="badge"]' })).toBeInTheDocument();
+  // Lo corto en la fila; el texto completo, al pasar el mouse.
+  expect(await screen.findByText(`Desde las ${time(row.syncStatus.since)}`)).toHaveAttribute(
+    'title',
+    `Sin contacto desde ${time(row.syncStatus.since)} (quedan 2 eventos)`,
+  );
+  expect(screen.getByText('Sin contacto', { selector: '[data-slot="badge"]' })).toBeInTheDocument();
   const status = screen.getByLabelText('Qué turnos ver');
   expect(status).toHaveValue('live');
   await userEvent.selectOptions(status, 'finished');
@@ -224,8 +225,8 @@ it.each([
 });
 
 it.each([
-  ['sincronizando', 'Sincronizando (quedan 2 eventos)'],
-  ['esperando_hasta', `Esperando sincronización hasta ${time('2030-01-01T18:20:00Z')}`],
+  ['sincronizando', 'Quedan 2 eventos'],
+  ['esperando_hasta', `Sincroniza hasta ${time('2030-01-01T18:20:00Z')}`],
 ])('muestra %s', async (status, expected) => {
   jest.mocked(apiGet).mockResolvedValue([
     {
