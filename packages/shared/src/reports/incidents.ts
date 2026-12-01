@@ -8,7 +8,7 @@ import {
   type IncidentSeverity,
 } from '../incidents';
 import { reportQuerySchema } from './schemas';
-import { DEFAULT_PAGE_SIZE } from '../pagination';
+import { DEFAULT_PAGE_SIZE, pageNumberSchema } from '../pagination';
 
 export const incidentReportQuerySchema = z
   .object({
@@ -32,13 +32,13 @@ export const incidentReportDetailQuerySchema = incidentReportQuerySchema.safeExt
   gravedad: z.enum([...INCIDENT_SEVERITIES, 'none']).optional(),
   seguimiento: z.literal('open').optional(),
   clasificacion: z.enum(['pending', 'client_visible', 'internal']).optional(),
-  page: z.coerce.number().int().min(1).default(1),
+  page: pageNumberSchema,
   pageSize: z.coerce.number().int().min(1).max(100).default(DEFAULT_PAGE_SIZE),
 });
 export const panicReportDetailQuerySchema = incidentReportQuerySchema.safeExtend({
   resultado: z.enum(['real_emergency', 'false_alarm', 'test', 'unresolved']).optional(),
   canal: z.enum(['internet', 'sms']).optional(),
-  page: z.coerce.number().int().min(1).default(1),
+  page: pageNumberSchema,
   pageSize: z.coerce.number().int().min(1).max(100).default(DEFAULT_PAGE_SIZE),
 });
 export type IncidentReportQuery = z.infer<typeof incidentReportQuerySchema>;

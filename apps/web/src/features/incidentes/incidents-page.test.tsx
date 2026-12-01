@@ -180,6 +180,29 @@ it('un rango invertido o una fecha mal escrita no cuentan como filtro activo', a
   expect(screen.queryByRole('button', { name: 'Limpiar filtros' })).not.toBeInTheDocument();
 });
 
+it('un valor inválido de la URL no llega a la consulta ni cuenta como filtro', async () => {
+  mockApi();
+  renderAt('/incidentes?vista=todos&orden=invalido&tipo=robo&gravedad=alta&pagina=999999999');
+  await waitFor(() => {
+    expect(jest.mocked(apiGet)).toHaveBeenCalledWith(
+      '/incidentes?pagina=1&porPagina=10&orden=fecha%3Adesc',
+      expect.anything(),
+    );
+  });
+  expect(screen.queryByRole('button', { name: 'Limpiar filtros' })).not.toBeInTheDocument();
+});
+
+it('la búsqueda se recorta a 100 caracteres sin espacios en los extremos', async () => {
+  mockApi();
+  renderAt(`/incidentes?vista=todos&q=%20${'a'.repeat(120)}%20`);
+  await waitFor(() => {
+    expect(jest.mocked(apiGet)).toHaveBeenCalledWith(
+      `/incidentes?pagina=1&porPagina=10&orden=fecha%3Adesc&q=${'a'.repeat(100)}`,
+      expect.anything(),
+    );
+  });
+});
+
 it('el clic en Fecha pasa de descendente a ascendente y después vuelve a descendente', async () => {
   mockApi();
   renderAt('/incidentes?vista=todos');

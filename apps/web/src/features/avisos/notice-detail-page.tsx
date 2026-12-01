@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router';
 import { noticeSchema } from '@garita/shared';
 import { apiGet } from '@/lib/api-client';
+import { useAccountSuspension } from '../cuenta/suspendida/use-account-suspension';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -10,6 +11,7 @@ import { NoticeRow } from './notice-row';
 
 export function NoticeDetailPage() {
   const { id } = useParams();
+  const suspended = useAccountSuspension();
   const notice = useQuery({
     queryKey: ['avisos', 'detail', id],
     queryFn: () => apiGet(`/avisos/${encodeURIComponent(id ?? '')}`, noticeSchema),
@@ -36,7 +38,7 @@ export function NoticeDetailPage() {
           </Button>
         </Alert>
       ) : (
-        <NoticeRow key={notice.data.id} notice={notice.data} />
+        <NoticeRow key={notice.data.id} notice={notice.data} suspended={suspended} />
       )}
     </section>
   );

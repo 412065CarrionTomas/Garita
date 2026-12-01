@@ -302,16 +302,21 @@ export function ShiftDetailPage() {
           <>
             <div className="px-5 pt-3">{BACK}</div>
             {isError ? (
-              <Alert variant="destructive" role="alert" className="m-5 w-auto">
-                No pudimos cargar el turno.{' '}
-                <button
-                  type="button"
-                  className="font-semibold underline"
-                  onClick={() => void refetch()}
-                >
-                  Reintentar
-                </button>
-              </Alert>
+              <>
+                <h1 id="detail-title" className="sr-only">
+                  Detalle del turno
+                </h1>
+                <Alert variant="destructive" role="alert" className="m-5 w-auto">
+                  No pudimos cargar el turno.{' '}
+                  <button
+                    type="button"
+                    className="font-semibold underline"
+                    onClick={() => void refetch()}
+                  >
+                    Reintentar
+                  </button>
+                </Alert>
+              </>
             ) : (
               <div role="status" aria-label="Cargando detalle" className="space-y-3 p-5">
                 <h1 id="detail-title" className="sr-only">

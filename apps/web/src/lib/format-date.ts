@@ -3,52 +3,62 @@ type DateInput = Date | string;
 const toDate = (value: DateInput) => (typeof value === 'string' ? new Date(value) : value);
 const yearIn = (value: Date, timeZone?: string) =>
   new Intl.DateTimeFormat('en', { timeZone, year: 'numeric' }).format(value);
+/** Una fecha que no se entiende se muestra como guion, nunca como "Invalid Date". */
+const formatOrDash = (value: DateInput, format: (date: Date) => string) => {
+  const date = toDate(value);
+  return Number.isNaN(date.getTime()) ? '—' : format(date);
+};
 
 /** "24/11, 08:06"; con año solo si no es el actual (en la zona dada, o la del navegador). */
-export function shortDateTime(value: DateInput, timeZone?: string) {
-  const date = toDate(value);
-  if (Number.isNaN(date.getTime())) return '—';
-  const sameYear = yearIn(date, timeZone) === yearIn(new Date(), timeZone);
-  return date.toLocaleString('es-AR', {
-    timeZone,
-    day: '2-digit',
-    month: '2-digit',
-    ...(sameYear ? {} : { year: 'numeric' }),
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
+export const shortDateTime = (value: DateInput, timeZone?: string) =>
+  formatOrDash(value, (date) => {
+    const sameYear = yearIn(date, timeZone) === yearIn(new Date(), timeZone);
+    return date.toLocaleString('es-AR', {
+      timeZone,
+      day: '2-digit',
+      month: '2-digit',
+      ...(sameYear ? {} : { year: 'numeric' }),
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
   });
-}
 
 /** "24/11/2026, 08:06": la fecha completa, en 24 h y sin segundos. */
 export const fullDateTime = (value: DateInput, timeZone?: string) =>
-  toDate(value).toLocaleString('es-AR', {
-    timeZone,
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  });
+  formatOrDash(value, (date) =>
+    date.toLocaleString('es-AR', {
+      timeZone,
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }),
+  );
 
 /** "24/11/2026". */
 export const fullDate = (value: DateInput, timeZone?: string) =>
-  toDate(value).toLocaleDateString('es-AR', {
-    timeZone,
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  });
+  formatOrDash(value, (date) =>
+    date.toLocaleDateString('es-AR', {
+      timeZone,
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    }),
+  );
 
 /** "08:06". */
 export const clockTime = (value: DateInput, timeZone?: string) =>
-  toDate(value).toLocaleTimeString('es-AR', {
-    timeZone,
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  });
+  formatOrDash(value, (date) =>
+    date.toLocaleTimeString('es-AR', {
+      timeZone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }),
+  );
 
 /** "25/11, 08:00–16:00" si termina el mismo día; si no, "25/11, 22:00 – 26/11, 06:00". */
 export function shortRange(startsAt: DateInput, endsAt: DateInput, timeZone?: string) {

@@ -275,7 +275,7 @@ describe('PersonalPage', () => {
   });
 
   it('muestra el estado vacío y permite abrir el alta', async () => {
-    jest.mocked(apiGet).mockResolvedValueOnce({ ...page, items: [] });
+    jest.mocked(apiGet).mockResolvedValueOnce({ ...page, items: [], total: 0 });
     setup();
     expect(await screen.findByText('No hay personal para mostrar')).toBeInTheDocument();
     await userEvent.click(

@@ -250,3 +250,44 @@ it('si falla el historial avisa, ofrece reintentar y conserva los cobros mensual
   expect(screen.getByRole('cell', { name: 'Acreditado' })).toBeVisible();
   expect(screen.queryByText('Todavía no hay cobros')).not.toBeInTheDocument();
 });
+
+it('un pago pendiente con motivo muestra el motivo en vez del vencimiento', async () => {
+  jest.mocked(apiGet).mockImplementation((path) =>
+    Promise.resolve(
+      path === '/planes'
+        ? plans
+        : {
+            ...history,
+            payments: [
+              {
+                id: 'p',
+                amount: '1.00',
+                status: 'pending',
+                rejectionReason: 'Fondos insuficientes',
+                expiresAt: simulation.effectiveAt,
+                amountUpdatePending: false,
+              },
+            ],
+          },
+    ),
+  );
+  renderWithQueryClient(<PlanChange subscription={current} />);
+  expect(await screen.findByRole('status')).toHaveTextContent('Fondos insuficientes');
+  expect(screen.queryByText(/El enlace vence/)).not.toBeInTheDocument();
+});
+
+it('con la suscripción pausada no pide los planes ni ofrece anular la baja', async () => {
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path) =>
+      Promise.resolve(
+        path === '/planes'
+          ? plans
+          : { ...history, pendingPlan: plans[1], pendingEffectiveAt: simulation.effectiveAt },
+      ),
+    );
+  renderWithQueryClient(<PlanChange subscription={{ ...current, status: 'paused' }} />);
+  expect(await screen.findByText(/Baja a Ampliado programada/)).toBeVisible();
+  expect(screen.queryByText(/Elegí el plan vigente/)).not.toBeInTheDocument();
+  expect(apiGet).not.toHaveBeenCalledWith('/planes', expect.anything());
+});

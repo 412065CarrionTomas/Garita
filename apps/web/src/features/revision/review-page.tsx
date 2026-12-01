@@ -43,11 +43,13 @@ function useReviewQueue(filters: Record<string, string> & { estado: Estado }) {
   return useQuery({
     queryKey: ['revision', 'queue', query.toString()],
     queryFn: () => apiGet(`/ventanas-ronda/en-revision?${query.toString()}`, queueSchema),
-    // Otro filtro de la misma lista no la vacía; pendientes y resueltas nunca se mezclan.
-    placeholderData: (previous, previousQuery) =>
-      new URLSearchParams(previousQuery?.queryKey[2]).get('estado') === filters.estado
-        ? previous
-        : undefined,
+    // Otro filtro de la misma lista no la vacía; pendientes y resueltas nunca se mezclan. Una página
+    // vacía fuera de rango no sirve: al volver a la última, un "no hay" falso parpadearía.
+    placeholderData: (previous, previousQuery) => {
+      const shown = new URLSearchParams(previousQuery?.queryKey[2]);
+      const usable = Boolean(previous?.items.length) || shown.get('pagina') === '1';
+      return shown.get('estado') === filters.estado && usable ? previous : undefined;
+    },
     refetchInterval: 30_000,
   });
 }
@@ -329,7 +331,7 @@ export function ReviewPage() {
           </Button>
         </Alert>
       )}
-      {data && !selectedId && !queue.isPlaceholderData && (
+      {data && !selectedId && !outOfRange && items.length === 0 && (
         <EmptyState
           action={
             hasFilters ? (
@@ -352,7 +354,7 @@ export function ReviewPage() {
           }
         />
       )}
-      {data && (Boolean(selectedId) || queue.isPlaceholderData) && (
+      {data && (Boolean(selectedId) || (queue.isPlaceholderData && items.length > 0)) && (
         <div
           ref={measure}
           aria-busy={queue.isPlaceholderData}

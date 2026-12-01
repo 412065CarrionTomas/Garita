@@ -256,6 +256,29 @@ it('al cambiar de filtro no pide la primera ventana de la bandeja anterior', asy
   expect(screen.queryByText('No hay rondas en revisión')).not.toBeInTheDocument();
 });
 
+it('con la bandeja vacía, cambiar un filtro no abre un panel dividido vacío', async () => {
+  const user = userEvent.setup();
+  const empty = { ...queue, count: 0, overdue: 0, total: 0, items: [] };
+  jest.mocked(apiGet).mockImplementation((url, schema) => {
+    // La consulta con predio tarda: lo que se ve mientras tanto es la bandeja vacía anterior.
+    if (url.includes('predio=p1')) return new Promise<never>(() => undefined);
+    const body = url.startsWith('/ventanas-ronda/en-revision')
+      ? empty
+      : url.startsWith('/predios')
+        ? [{ id: 'p1', name: 'Depósito' }]
+        : detail;
+    return Promise.resolve(schema.parse(body) as never);
+  });
+  renderWithQueryClient(<ReviewPage />);
+  expect(await screen.findByText('No hay rondas en revisión')).toBeVisible();
+  await user.selectOptions(await screen.findByLabelText('Predio'), 'p1');
+  await waitFor(() => {
+    expect(apiGet).toHaveBeenCalledWith(expect.stringContaining('predio=p1'), expect.anything());
+  });
+  expect(screen.getByText('Ninguna ventana coincide con los filtros')).toBeVisible();
+  expect(screen.queryByText('No quedan otras rondas en revisión.')).not.toBeInTheDocument();
+});
+
 it('una página fuera de rango vuelve a la última sin cerrar la decisión abierta', async () => {
   // Página 2 de 25 ventanas: al resolverse casi todas, la página deja de existir.
   window.history.replaceState({}, '', '/revision?pagina=2');
@@ -282,6 +305,23 @@ it('una página fuera de rango vuelve a la última sin cerrar la decisión abier
   });
   expect(mockNavigate).not.toHaveBeenCalled();
   expect(screen.getByRole('dialog')).toBeInTheDocument();
+});
+
+it('al entrar a una página que ya no existe carga la primera sin mostrar un vacío falso', async () => {
+  window.history.replaceState({}, '', '/revision?pagina=2');
+  const outOfRange = { ...queue, total: 5, items: [] };
+  jest.mocked(apiGet).mockImplementation((url, schema) => {
+    if (url.startsWith('/ventanas-ronda/en-revision')) {
+      // La primera página tarda: mientras tanto no hay nada que decir de la bandeja.
+      if (url.includes('pagina=1&')) return new Promise<never>(() => undefined);
+      return Promise.resolve(schema.parse(outOfRange) as never);
+    }
+    return Promise.resolve(schema.parse(url.startsWith('/predios') ? [] : detail) as never);
+  });
+  renderWithQueryClient(<ReviewPage />);
+  expect(await screen.findByText('Cargando ventanas…')).toBeInTheDocument();
+  expect(screen.queryByText('No hay rondas en revisión')).not.toBeInTheDocument();
+  expect(screen.queryByText('No quedan otras rondas en revisión.')).not.toBeInTheDocument();
 });
 
 it('si invalidar varias falla a mitad, avisa y el reintento no repite las guardadas', async () => {

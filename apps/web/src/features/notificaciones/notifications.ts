@@ -150,12 +150,16 @@ export class NotificationSetupError extends Error {}
 
 /** getToken falla mientras el service worker se instala: espera a que quede activo. */
 function whenActive(registration: ServiceWorkerRegistration): Promise<void> {
-  const worker = registration.installing ?? registration.waiting;
-  if (registration.active || !worker) return Promise.resolve();
+  // `active` ya existe mientras el worker está "activating": hay que esperar a "activated".
+  if (registration.active?.state === 'activated') return Promise.resolve();
+  const worker = registration.installing ?? registration.waiting ?? registration.active;
+  if (!worker) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const settle = () => {
+      if (worker.state !== 'activated' && worker.state !== 'redundant') return;
+      worker.removeEventListener('statechange', settle);
       if (worker.state === 'activated') resolve();
-      else if (worker.state === 'redundant')
+      else
         reject(
           new NotificationSetupError('No pudimos preparar las notificaciones. Volvé a intentar.'),
         );
@@ -211,6 +215,23 @@ export async function activateNotifications(): Promise<void> {
   statusChanged();
 }
 
+/** Quita el token y la suscripción push de este navegador. Si falla, FCM invalida el token solo. */
+export async function releasePushSubscription(): Promise<void> {
+  if (!env.VITE_FIREBASE_MESSAGING_SENDER_ID || !env.VITE_FIREBASE_VAPID_KEY) return;
+  try {
+    const { deleteToken, getMessaging, isSupported } = await import('firebase/messaging');
+    if (await isSupported()) {
+      try {
+        await deleteToken(getMessaging(auth.app));
+      } finally {
+        await unsubscribePush();
+      }
+    }
+  } catch {
+    // El dispositivo ya se eliminó de la API; un token local fallido quedará inválido en FCM.
+  }
+}
+
 export async function unregisterCurrentDevice(): Promise<void> {
   const id = currentDeviceId();
   if (!id) return;
@@ -218,19 +239,6 @@ export async function unregisterCurrentDevice(): Promise<void> {
     await apiDelete(`/dispositivos/${encodeURIComponent(id)}`, deletedSchema);
   } finally {
     forgetCurrentDevice();
-    if (env.VITE_FIREBASE_MESSAGING_SENDER_ID && env.VITE_FIREBASE_VAPID_KEY) {
-      try {
-        const { deleteToken, getMessaging, isSupported } = await import('firebase/messaging');
-        if (await isSupported()) {
-          try {
-            await deleteToken(getMessaging(auth.app));
-          } finally {
-            await unsubscribePush();
-          }
-        }
-      } catch {
-        // El dispositivo ya se eliminó de la API; un token local fallido quedará inválido en FCM.
-      }
-    }
+    await releasePushSubscription();
   }
 }

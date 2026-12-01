@@ -13,6 +13,11 @@ export interface DateRange {
 /** Un año a medio escribir ("0002") es una fecha válida para el navegador, pero no para filtrar. */
 const isUsable = (value: string) =>
   isCalendarDate(value) && value >= '2000-01-01' && value <= '2100-12-31';
+/** Un año completo fuera de rango (no uno a medio escribir, como "0002"). */
+const isWrongYear = (value: string) =>
+  (value >= '1000' && isCalendarDate(value)) || /^\d{5,}-\d{2}-\d{2}$/.test(value);
+/** Para los límites del otro campo: un borrador a medio escribir no se propaga. */
+const usableOr = (value: string) => (isUsable(value) ? value : '');
 
 /**
  * Par de fechas (las dos incluidas) de una barra de filtros. Lo que se escribe queda acá hasta que
@@ -62,11 +67,9 @@ export function DateRangeFilter({
       return;
     }
     const dates = [next.desde, next.hasta].filter(Boolean);
-    if (!dates.every(isUsable)) {
-      // Un año completo fuera de 2000–2100 se avisa; uno a medio escribir ("0002") no.
-      setError(
-        dates.some((date) => date >= '1000' && isCalendarDate(date)) ? 'Revisá el año.' : '',
-      );
+    const unusable = dates.filter((date) => !isUsable(date));
+    if (unusable.length > 0) {
+      setError(unusable.some(isWrongYear) ? 'Revisá el año.' : '');
       return;
     }
     const problem =
@@ -86,8 +89,8 @@ export function DateRangeFilter({
       aria-invalid={error ? true : undefined}
       aria-describedby={error ? errorId : undefined}
       className="w-auto"
-      min={key === 'hasta' ? draft.desde || undefined : undefined}
-      max={key === 'desde' ? [draft.hasta, max].filter(Boolean).sort()[0] : max}
+      min={key === 'hasta' ? usableOr(draft.desde) || undefined : undefined}
+      max={key === 'desde' ? [usableOr(draft.hasta), max].filter(Boolean).sort()[0] : max}
       value={draft[key]}
       onChange={(event) => {
         // A medio borrar el valor es "" pero el campo no está vacío: no es "sin fecha".

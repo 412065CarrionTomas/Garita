@@ -1,5 +1,6 @@
-import { screen, within, waitFor, fireEvent } from '@testing-library/react';
+import { act, render, screen, within, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import { computeCompliance, type ComplianceReport } from '@garita/shared';
 import { apiGet } from '@/lib/api-client';
@@ -168,6 +169,68 @@ it('cada filtro consulta solo, sin botón, con el "hasta" incluido', async () =>
     );
   });
 });
+it('limpiar con fechas propias y predio no pide puntos ni tiempos con el período viejo', async () => {
+  const user = userEvent.setup();
+  // Los informes responden con el período que pidieron; el de "limpiar" queda colgado hasta soltarlo.
+  let clearing = false;
+  let releaseCleared: (value: unknown) => void = () => undefined;
+  const base = jest.mocked(apiGet).getMockImplementation();
+  jest.mocked(apiGet).mockImplementation((path, schema) => {
+    if (clearing && path === '/reportes/rondas?')
+      return new Promise((resolve) => {
+        releaseCleared = resolve;
+      });
+    if (path.startsWith('/reportes/rondas?')) {
+      const params = new URLSearchParams(path.split('?')[1]);
+      return Promise.resolve({
+        ...report,
+        desde: params.get('desde') ?? report.desde,
+        hasta: params.get('hasta') ?? report.hasta,
+      });
+    }
+    return base ? base(path, schema) : Promise.resolve(report);
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <ReportsPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  await screen.findByText(/18 completas de 20/);
+  fireEvent.change(screen.getByLabelText('Hasta'), { target: { value: '2026-10-15' } });
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Predio' }), 'p1');
+  await waitFor(() => {
+    expect(apiGet).toHaveBeenCalledWith(
+      expect.stringContaining('desde=2026-10-01&hasta=2026-10-16&predio=p1'),
+      expect.anything(),
+    );
+  });
+  // El informe sin filtros ya no está en caché (pasó su tiempo de caché): al limpiar, espera la API.
+  client.removeQueries({ queryKey: ['reports', 'rounds', ''] });
+  jest.mocked(apiGet).mockClear();
+  clearing = true;
+  await user.click(screen.getByRole('button', { name: 'Limpiar filtros' }));
+  await waitFor(() => {
+    expect(apiGet).toHaveBeenCalledWith('/reportes/rondas?', expect.anything());
+  });
+  // Mientras llega el informe limpio, ningún pedido de período o predio sale con lo viejo.
+  const during = jest.mocked(apiGet).mock.calls.map(([path]) => path);
+  expect(during.filter((path) => /tiempos-de-respuesta|puntos-marcas/.test(path))).toEqual([]);
+  act(() => {
+    releaseCleared(report);
+  });
+  await waitFor(() => {
+    expect(apiGet).toHaveBeenCalledWith(
+      '/reportes/tiempos-de-respuesta?desde=2026-10-01&hasta=2026-11-01',
+      expect.anything(),
+    );
+  });
+  const calls = jest.mocked(apiGet).mock.calls.map(([path]) => path);
+  expect(calls.some((path) => path.includes('predio=') || path.includes('2026-10-16'))).toBe(false);
+});
+
 it('rechaza un período invertido antes de consultar la API', async () => {
   renderWithQueryClient(
     <MemoryRouter>

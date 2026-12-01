@@ -46,7 +46,12 @@ export function OpenFollowUps({
             to={`/incidentes?${list.toString()}`}
             className="font-semibold underline-offset-4 hover:underline"
           >
-            {byClient ? 'Ver todos los abiertos' : `Ver los ${String(report.openFollowUpsTotal)}`} →
+            {byClient
+              ? 'Ver todos los abiertos'
+              : report.openFollowUpsTotal === 1
+                ? 'Ver el seguimiento'
+                : `Ver los ${String(report.openFollowUpsTotal)}`}{' '}
+            →
           </Link>
         )
       }

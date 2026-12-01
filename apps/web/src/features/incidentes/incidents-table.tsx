@@ -7,6 +7,7 @@ import {
   INCIDENT_TYPE_LABELS,
   INCIDENT_TYPES,
   incidentListResponseSchema,
+  incidentSortSchema,
   type IncidentListItem,
 } from '@garita/shared';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
@@ -57,15 +58,23 @@ const SORT_IDS: Record<string, string> = {
   site: 'predio',
   severity: 'gravedad',
 };
+// Lo que la API acepta en cada filtro de lista: otro valor en la URL se ignora, no responde 400.
+const FILTER_VALUES: Partial<Record<FilterKey, readonly string[]>> = {
+  tipo: INCIDENT_TYPES,
+  gravedad: INCIDENT_SEVERITIES,
+  clasificacion: Object.keys(INCIDENT_CLASSIFICATION_LABELS),
+  seguimiento: INCIDENT_FOLLOW_UP_STATUSES,
+};
 
 /** Archivo de incidentes: una barra de filtros, la tabla y la paginación. Todo vive en la URL. */
 export function IncidentsTable() {
   const [params, setParams] = useSearchParams();
   const value = (key: FilterKey) => params.get(key) ?? '';
   const asked = Number(params.get('pagina'));
-  const page = Number.isInteger(asked) && asked >= 1 ? asked : 1;
+  const page = Number.isInteger(asked) && asked >= 1 && asked <= 100_000 ? asked : 1;
   const pageSize = parsePageSize(params.get('porPagina'));
-  const orden = params.get('orden') ?? 'fecha:desc';
+  const rawOrden = params.get('orden') ?? '';
+  const orden = incidentSortSchema.safeParse(rawOrden).success ? rawOrden : 'fecha:desc';
   const update = (changes: Record<string, string | number | null>, resetPage = true) => {
     setParams(
       (old) => {
@@ -81,16 +90,21 @@ export function IncidentsTable() {
       { replace: true },
     );
   };
-  const [searchInput, setSearchInput] = useSearchDraft(value('q'), (q) => {
-    update({ q });
-  });
   // Una fecha mal escrita o un rango invertido en la URL no filtran, igual que en Revisión.
   const dateValue = (key: 'desde' | 'hasta') => (isCalendarDate(value(key)) ? value(key) : '');
   const invertedDates = Boolean(
     dateValue('desde') && dateValue('hasta') && dateValue('desde') > dateValue('hasta'),
   );
-  const active = (key: FilterKey) =>
-    key === 'desde' || key === 'hasta' ? (invertedDates ? '' : dateValue(key)) : value(key);
+  // Lo que se aplica: un valor inválido en la URL no filtra ni cuenta como filtro.
+  const active = (key: FilterKey) => {
+    if (key === 'desde' || key === 'hasta') return invertedDates ? '' : dateValue(key);
+    if (key === 'q') return value('q').trim().slice(0, 100);
+    const allowed = FILTER_VALUES[key];
+    return !allowed || allowed.includes(value(key)) ? value(key) : '';
+  };
+  const [searchInput, setSearchInput] = useSearchDraft(active('q'), (q) => {
+    update({ q });
+  });
 
   const query = new URLSearchParams({
     pagina: String(page),
@@ -133,13 +147,13 @@ export function IncidentsTable() {
       count={count}
       label={label}
       tone={tone}
-      pressed={value(key) === target}
+      pressed={active(key) === target}
       onToggle={() => {
-        update({ [key]: value(key) === target ? null : target });
+        update({ [key]: active(key) === target ? null : target });
       }}
     />
   );
-  const more = (['gravedad', 'clasificacion', 'seguimiento'] as const).filter((key) => value(key));
+  const more = (['gravedad', 'clasificacion', 'seguimiento'] as const).filter((key) => active(key));
 
   return (
     <div className="space-y-4">
@@ -180,7 +194,7 @@ export function IncidentsTable() {
         />
         <FilterSelect
           label="Tipo"
-          value={value('tipo')}
+          value={active('tipo')}
           options={INCIDENT_TYPES.map((type) => [type, INCIDENT_TYPE_LABELS[type]])}
           onChange={(tipo) => {
             update({ tipo });
@@ -200,7 +214,7 @@ export function IncidentsTable() {
             label="Gravedad"
             all="Gravedad: todas"
             className="sm:w-full"
-            value={value('gravedad')}
+            value={active('gravedad')}
             options={INCIDENT_SEVERITIES.map((s) => [s, INCIDENT_SEVERITY_LABELS[s]])}
             onChange={(gravedad) => {
               update({ gravedad });
@@ -210,7 +224,7 @@ export function IncidentsTable() {
             label="Clasificación"
             all="Clasificación: todas"
             className="sm:w-full"
-            value={value('clasificacion')}
+            value={active('clasificacion')}
             options={Object.entries(INCIDENT_CLASSIFICATION_LABELS)}
             onChange={(clasificacion) => {
               update({ clasificacion });
@@ -219,7 +233,7 @@ export function IncidentsTable() {
           <FilterSelect
             label="Seguimiento"
             className="sm:w-full"
-            value={value('seguimiento')}
+            value={active('seguimiento')}
             options={INCIDENT_FOLLOW_UP_STATUSES.map((s) => [s, INCIDENT_FOLLOW_UP_LABELS[s]])}
             onChange={(seguimiento) => {
               update({ seguimiento });
@@ -236,7 +250,7 @@ export function IncidentsTable() {
             Reintentar
           </Button>
         </Alert>
-      ) : list.data.items.length === 0 ? (
+      ) : list.data.total === 0 ? (
         <EmptyState
           title={
             hasFilters ? 'Ningún incidente coincide con los filtros' : 'Todavía no hay incidentes'

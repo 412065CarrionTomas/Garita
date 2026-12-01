@@ -181,7 +181,7 @@ export function ComplianceChart({
         </div>
       )}
       {bare ? (
-        <div className="sr-only">{table}</div>
+        rows.length > 0 && <div className="sr-only">{table}</div>
       ) : (
         <details>
           <summary className="cursor-pointer text-sm font-semibold underline-offset-4 hover:underline">

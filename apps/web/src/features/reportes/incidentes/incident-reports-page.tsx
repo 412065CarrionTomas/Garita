@@ -161,8 +161,15 @@ export function IncidentReportsPage() {
     update({ desde: addDays(today, 1 - chosen.days), hasta: addDays(today, 1) });
   };
   const open = (kind: Segment['kind'], title: string, segmentFilters: Record<string, string>) => {
-    // Con datos del período anterior, el detalle mezclaría fechas viejas con filtros nuevos.
-    if (incidents.isPlaceholderData) return;
+    // Con datos del período anterior (en cualquiera de las tres) el detalle mezclaría fechas viejas
+    // con filtros nuevos; con un período inválido no hay detalle que abrir.
+    if (
+      !valid.success ||
+      incidents.isPlaceholderData ||
+      times.isPlaceholderData ||
+      panic.isPlaceholderData
+    )
+      return;
     setSegment({ kind, title, filters: segmentFilters });
   };
   const fetching = incidents.isFetching || times.isFetching || panic.isFetching;

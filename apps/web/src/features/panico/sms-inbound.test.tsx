@@ -15,6 +15,10 @@ it('expone las tres indicaciones por texto', () => {
 });
 const resumen = { valid: 3, unverified: 1, unknown: 2 };
 it('filtra por estado, contadores y búsqueda, y salta de página por número', async () => {
+  // Sin resultados, el total también es 0 (la pantalla decide por el total, no por la página).
+  jest
+    .mocked(apiGet)
+    .mockResolvedValueOnce({ items: [], total: 0, page: 1, pageSize: 20, resumen });
   jest.mocked(apiGet).mockResolvedValue({ items: [], total: 30, page: 1, pageSize: 20, resumen });
   renderWithQueryClient(
     <MemoryRouter>
@@ -26,14 +30,14 @@ it('filtra por estado, contadores y búsqueda, y salta de página por número', 
   await user.click(screen.getByRole('button', { name: /Desconocidos/ }));
   await waitFor(() => {
     expect(apiGet).toHaveBeenLastCalledWith(
-      '/sms-recibidos?pagina=1&porPagina=10&estado=unknown',
+      '/sms-recibidos?pagina=1&porPagina=10&estado=unknown&orden=recibido&sentido=desc',
       expect.anything(),
     );
   });
   await user.click(screen.getByRole('button', { name: 'Página 2' }));
   await waitFor(() => {
     expect(apiGet).toHaveBeenLastCalledWith(
-      '/sms-recibidos?pagina=2&porPagina=10&estado=unknown',
+      '/sms-recibidos?pagina=2&porPagina=10&estado=unknown&orden=recibido&sentido=desc',
       expect.anything(),
     );
   });
@@ -44,7 +48,7 @@ it('filtra por estado, contadores y búsqueda, y salta de página por número', 
   await user.type(screen.getByRole('searchbox', { name: 'Buscar SMS' }), 'ayuda');
   await waitFor(() => {
     expect(apiGet).toHaveBeenLastCalledWith(
-      '/sms-recibidos?pagina=1&porPagina=10&buscar=ayuda',
+      '/sms-recibidos?pagina=1&porPagina=10&buscar=ayuda&orden=recibido&sentido=desc',
       expect.anything(),
     );
   });

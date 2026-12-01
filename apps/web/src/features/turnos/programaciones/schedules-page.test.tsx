@@ -167,6 +167,17 @@ it('filtra por vencer desde el resumen y guarda el filtro en la URL', async () =
   });
 });
 
+it('la búsqueda de la URL se recorta a 100 caracteres sin espacios en los extremos', async () => {
+  window.history.replaceState({}, '', `/programaciones-turnos?q=%20${'c'.repeat(120)}`);
+  renderWithQueryClient(<SchedulesPage />);
+  await waitFor(() => {
+    expect(apiGet).toHaveBeenCalledWith(
+      `/programaciones-turnos?q=${'c'.repeat(100)}&pagina=1&porPagina=10`,
+      expect.anything(),
+    );
+  });
+});
+
 it('abre el modal, calcula la vista previa sola, la invalida al cambiar datos y confirma', async () => {
   jest.mocked(apiPost).mockResolvedValue({
     ...preview,

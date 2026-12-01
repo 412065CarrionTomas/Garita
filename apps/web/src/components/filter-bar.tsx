@@ -47,7 +47,7 @@ export function FilterBar({
         </Button>
       )}
       {counters && (
-        <div className="flex shrink-0 flex-wrap items-center gap-2 xl:ml-auto min-[90rem]:flex-nowrap">
+        <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2 xl:ml-auto min-[90rem]:flex-nowrap">
           {counters}
         </div>
       )}

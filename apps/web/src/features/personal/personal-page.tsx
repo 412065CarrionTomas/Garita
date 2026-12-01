@@ -369,7 +369,7 @@ export function PersonalPage() {
       <FilterBar
         label="Filtrar personal"
         onClear={
-          role || status || search
+          role || status || searchInput
             ? () => {
                 setRole('');
                 clearSearch();
@@ -543,7 +543,7 @@ export function PersonalPage() {
         </Alert>
       ) : (
         <div className="space-y-4">
-          {result.data.items.length === 0 ? (
+          {result.data.total === 0 ? (
             <EmptyState
               title="No hay personal para mostrar"
               description="Revisá los filtros o agregá personal a tu empresa."

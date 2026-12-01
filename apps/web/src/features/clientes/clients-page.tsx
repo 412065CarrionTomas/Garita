@@ -295,7 +295,7 @@ export function ClientsPage() {
       <FilterBar
         label="Filtrar clientes"
         onClear={
-          status || search
+          status || searchInput
             ? () => {
                 clearSearch();
                 changeStatus('');
@@ -350,13 +350,14 @@ export function ClientsPage() {
         <Alert variant="destructive">No se pudieron cargar los clientes.</Alert>
       ) : (
         <div className="space-y-4">
-          {clients.data.items.length > 0 ? (
+          {clients.data.total > 0 ? (
             <div className="overflow-x-auto border-[1.5px] border-input">
               <DataTable
                 label="Clientes"
                 sort={sort}
                 onSortChange={(next) => {
-                  setSort(next);
+                  // Sin orden la API ya muestra A–Z: el clic va directo a A–Z, sin un paso sin efecto.
+                  setSort(next ?? { id: 'nombre', dir: 'asc' });
                   setPage(1);
                 }}
                 rows={clients.data.items}

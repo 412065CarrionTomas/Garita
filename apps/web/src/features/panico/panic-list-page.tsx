@@ -183,7 +183,7 @@ export function PanicListPage() {
             Reintentar
           </Button>
         </Alert>
-      ) : list.data.items.length === 0 ? (
+      ) : list.data.total === 0 ? (
         <EmptyState
           title={
             hasFilters || filters.estado !== 'open'
@@ -229,10 +229,10 @@ export function PanicListPage() {
                   cell: (alert) => (
                     <time
                       dateTime={alert.triggeredAt}
-                      title={fullDateTime(alert.triggeredAt)}
+                      title={fullDateTime(alert.triggeredAt, timezone)}
                       className="tabular-nums"
                     >
-                      {shortDateTime(alert.triggeredAt)}
+                      {shortDateTime(alert.triggeredAt, timezone)}
                     </time>
                   ),
                 },
@@ -257,7 +257,7 @@ export function PanicListPage() {
                   className: 'whitespace-normal',
                   cell: (alert) => (
                     <span className="flex flex-wrap items-center gap-x-2 gap-y-1 tabular-nums">
-                      <span title={`Recibida: ${fullDateTime(alert.receivedAt)}`}>
+                      <span title={`Recibida: ${fullDateTime(alert.receivedAt, timezone)}`}>
                         {channelText(alert)}
                       </span>
                       {/* El canal ya está dicho: el sello queda para lo que hay que desconfiar. */}
@@ -275,7 +275,7 @@ export function PanicListPage() {
                   width: 240,
                   cell: (alert) =>
                     alert.confirmedAt ? (
-                      <span title={`Confirmada: ${fullDateTime(alert.confirmedAt)}`}>
+                      <span title={`Confirmada: ${fullDateTime(alert.confirmedAt, timezone)}`}>
                         {alert.confirmedBy?.name ?? 'Confirmada'}
                         <span className="text-muted-foreground tabular-nums">
                           {' '}

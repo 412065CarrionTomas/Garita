@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { ApiError, apiGet, apiPost } from '@/lib/api-client';
+import { useAccountSuspension } from '@/features/cuenta/suspendida/use-account-suspension';
 import { renderWithQueryClient } from '@/test/render';
 import { SupervisionPage } from './supervision-page';
 import { ShiftDetailPage } from './shift-detail-page';
@@ -141,6 +142,23 @@ beforeEach(() => {
             : [liveRow]) as never,
       ),
     );
+});
+
+it('con la cuenta suspendida no pide los predios: la API los rechazaría', async () => {
+  jest.mocked(useAccountSuspension).mockReturnValue(true);
+  try {
+    renderWithQueryClient(
+      <MemoryRouter>
+        <SupervisionPage />
+      </MemoryRouter>,
+    );
+    await waitFor(() => {
+      expect(apiGet).toHaveBeenCalledWith('/supervision/turnos', expect.anything());
+    });
+    expect(apiGet).not.toHaveBeenCalledWith('/predios', expect.anything());
+  } finally {
+    jest.mocked(useAccountSuspension).mockReturnValue(false);
+  }
 });
 
 it('muestra estados, hora de contacto y filtros operables con teclado', async () => {
@@ -532,6 +550,24 @@ it('un predio elegido que deja la lista no filtra ni se muestra, y vuelve si rea
   });
   expect(await screen.findByRole('link', { name: 'Depósito Ruta 9' })).toBeInTheDocument();
   expect(screen.getByLabelText('Predio')).toHaveValue('');
+});
+
+it('si no carga el turno, la sección sigue nombrada y ofrece reintentar', async () => {
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path) =>
+      path.endsWith('/detalle')
+        ? Promise.reject(new ApiError('caído', 500))
+        : Promise.resolve([] as never),
+    );
+  renderWithQueryClient(
+    <MemoryRouter>
+      <ShiftDetailPage />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByRole('region', { name: 'Detalle del turno' })).toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent('No pudimos cargar el turno.');
+  expect(screen.getByRole('button', { name: 'Reintentar' })).toBeInTheDocument();
 });
 
 it('arma la foja: camino, tabla de puntos con hora registrada y faltante tras el cierre', async () => {

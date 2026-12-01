@@ -23,6 +23,7 @@ import { useFloatingNotice } from '@/lib/use-floating-notice';
 import { GuardSelectionStep } from './guard-selection-step';
 import { openCheckoutTab, sendToCheckout } from './checkout-redirect';
 import { formatMoney } from './money';
+import { paymentDetail } from './payment-detail';
 import { usePlanChangeHistory } from './use-plan-change-history';
 
 export function PlanChange({
@@ -39,9 +40,11 @@ export function PlanChange({
   const [required, setRequired] = useState<GuardSelectionRequired | null>(null);
   const { notice, notify, close } = useFloatingNotice();
   const history = usePlanChangeHistory();
+  const canChange = subscription.status === 'authorized' && !subscription.cancelAt;
   const plans = useQuery({
     queryKey: ['planes'],
     queryFn: () => apiGet('/planes', plansResponseSchema),
+    enabled: canChange,
   });
   const simulation = useQuery({
     queryKey: ['simular-cambio-plan', subscription.id, subscription.plan.id, planId],
@@ -84,7 +87,6 @@ export function PlanChange({
       }
     },
   });
-  const canChange = subscription.status === 'authorized' && !subscription.cancelAt;
   const pending = history.data?.payments.find((payment) => payment.status === 'pending');
   const updating = history.data?.payments.some((payment) => payment.amountUpdatePending);
   if (!canChange && !history.isError && !pending && !updating && !history.data?.pendingPlan)
@@ -97,8 +99,10 @@ export function PlanChange({
         )}
         {pending && (
           <Alert role="status">
-            Hay un pago de {formatMoney(pending.amount)} pendiente. El enlace vence el{' '}
-            {fullDateTime(pending.expiresAt)}; hasta que se resuelva no se puede pedir otro cambio.
+            Hay un pago de {formatMoney(pending.amount)} pendiente.{' '}
+            {pending.rejectionReason
+              ? paymentDetail(pending.rejectionReason)
+              : `El enlace vence el ${fullDateTime(pending.expiresAt)}; hasta que se resuelva no se puede pedir otro cambio.`}
           </Alert>
         )}
         {updating && (
@@ -113,7 +117,8 @@ export function PlanChange({
             {history.data.pendingEffectiveAt
               ? fullDateTime(history.data.pendingEffectiveAt)
               : 'próximo ciclo'}
-            . Las altas ya respetan el cupo menor. Elegí el plan vigente para anularla.
+            . Las altas ya respetan el cupo menor.
+            {canChange && ' Elegí el plan vigente para anularla.'}
           </Alert>
         )}
         {canChange && (

@@ -86,8 +86,9 @@ export function ShiftsPage() {
   const client = useQueryClient();
   const value = (key: string) => params.get(key) ?? '';
   const view: View = params.get('vista') === 'lista' ? 'lista' : 'planilla';
-  const estado: ShiftListState | '' =
-    value('estado') in SHIFT_LIST_STATES ? (value('estado') as ShiftListState) : '';
+  const estado: ShiftListState | '' = Object.hasOwn(SHIFT_LIST_STATES, value('estado'))
+    ? (value('estado') as ShiftListState)
+    : '';
   const date = (key: 'semana' | 'desde' | 'hasta') =>
     isCalendarDate(value(key)) ? value(key) : '';
   const update = (changes: Record<string, string | null>, resetPage = true) => {
@@ -140,8 +141,10 @@ export function ShiftsPage() {
     const number = Number(raw);
     return Number.isInteger(number) && number >= 1 && number <= max ? number : fallback;
   };
-  const page = positive(value('pagina'), 1, Number.MAX_SAFE_INTEGER);
+  const page = positive(value('pagina'), 1, 100_000);
   const pageSize = parsePageSize(value('porPagina'));
+  // La API rechaza con 400 un texto de más de 100 caracteres (también en la URL editada a mano).
+  const q = value('q').trim().slice(0, 100);
   const orden = (SHIFT_LIST_ORDERS as readonly string[]).includes(value('orden'))
     ? value('orden')
     : 'inicio:desc';
@@ -157,8 +160,9 @@ export function ShiftsPage() {
     porPagina: String(pageSize),
     orden,
   });
-  for (const key of ['predio', 'vigilador', 'q'] as const)
+  for (const key of ['predio', 'vigilador'] as const)
     if (value(key)) listQuery.set(key, value(key));
+  if (q) listQuery.set('q', q);
   if (estado) listQuery.set('estado', estado);
   if (rangeFrom) listQuery.set('desde', localDateTimeToUtc(rangeFrom, 0, timezone).toISOString());
   if (rangeTo)
@@ -186,8 +190,8 @@ export function ShiftsPage() {
   const sortId = Object.entries(LIST_SORT_IDS).find(([, field]) => field === sortField)?.[0];
   const sort: DataSort = sortId ? { id: sortId, dir: sortDir === 'asc' ? 'asc' : 'desc' } : null;
 
-  const [searchInput, setSearchInput] = useSearchDraft(value('q'), (q) => {
-    update({ q });
+  const [searchInput, setSearchInput] = useSearchDraft(q, (next) => {
+    update({ q: next });
   });
 
   const cancel = useMutation({
@@ -235,7 +239,7 @@ export function ShiftsPage() {
     { day: 'numeric', month: 'short', year: 'numeric' },
   )}`;
   const summary = board.data?.summary;
-  const focus = value('foco') in BOARD_FOCUS ? (value('foco') as BoardFocus) : null;
+  const focus = Object.hasOwn(BOARD_FOCUS, value('foco')) ? (value('foco') as BoardFocus) : null;
   const boardFilter =
     focus || estado
       ? (cell: ShiftBoardCell) =>
@@ -253,7 +257,7 @@ export function ShiftsPage() {
     vigilador: value('vigilador'),
     estado,
     foco: focus ?? '',
-    q: value('q'),
+    q,
     desde: rangeFrom,
     hasta: rangeTo,
   };
@@ -363,7 +367,7 @@ export function ShiftsPage() {
             >
               <ChevronRight aria-hidden="true" />
             </Button>
-            {value('semana') && (
+            {date('semana') && (
               <Button
                 variant="ghost"
                 onClick={() => {

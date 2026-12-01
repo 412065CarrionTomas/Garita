@@ -128,6 +128,7 @@ export function ReportsPage() {
   const loadedPeriod: Record<string, string> =
     data && !report.isPlaceholderData ? { desde: data.desde, hasta: data.hasta } : {};
   // Sin fechas elegidas rige el período por defecto, que es el de `data` aun mientras llega el nuevo informe.
+  // Mientras llega, las consultas de período y predio no se piden: serían con fechas viejas.
   const periodParams: Record<string, string> =
     filters.desde && filters.hasta
       ? { desde: filters.desde, hasta: filters.hasta }
@@ -359,6 +360,7 @@ export function ReportsPage() {
               period={periodParams}
               predio={filters.predio}
               timezone={data.timezone}
+              enabled={!report.isPlaceholderData}
             />
             <Panel
               title="Quién, dónde y cuándo"
@@ -382,7 +384,11 @@ export function ReportsPage() {
             </Panel>
             {/* Toma el alto de la tabla: las dos columnas terminan a la misma altura. */}
             <div className="relative min-w-0 xl:min-h-112">
-              <FrequentPoints period={periodParams} predio={filters.predio} />
+              <FrequentPoints
+                period={periodParams}
+                predio={filters.predio}
+                enabled={!report.isPlaceholderData}
+              />
             </div>
           </div>
           {segment && (

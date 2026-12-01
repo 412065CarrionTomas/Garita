@@ -165,7 +165,7 @@ it('resume lo abierto por antigüedad y enlaza a la lista completa', async () =>
   ).toBeInTheDocument();
   expect(screen.getByText('menos de 7 días').nextSibling).toHaveTextContent('1');
   expect(screen.getByText('Se pidió presupuesto del cerco')).toBeInTheDocument();
-  expect(screen.getByRole('link', { name: 'Ver los 1 →' })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: 'Ver el seguimiento →' })).toHaveAttribute(
     'href',
     '/incidentes?vista=todos&seguimiento=open&orden=fecha%3Aasc',
   );

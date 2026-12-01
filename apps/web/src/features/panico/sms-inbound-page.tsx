@@ -29,8 +29,8 @@ export function SmsInboundPage() {
   const [estado, setEstado] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
-  // Orden elegido en el encabezado; sin elegir, lo más nuevo primero.
-  const [sort, setSort] = useState<DataSort>(null);
+  // Lo más nuevo primero, salvo que se elija otro orden en el encabezado.
+  const [sort, setSort] = useState<DataSort>({ id: 'recibido', dir: 'desc' });
   // Busca solo cuando se deja de tipear, sin botón de buscar.
   const {
     input: searchInput,
@@ -118,13 +118,15 @@ export function SmsInboundPage() {
         </Alert>
       ) : (
         <div className="space-y-4">
-          {list.data.items.length ? (
+          {list.data.total > 0 ? (
             <div className="overflow-x-auto border-[1.5px] border-input">
               <DataTable
                 label="SMS recibidos"
                 sort={sort}
                 onSortChange={(next) => {
-                  setSort(next);
+                  // Quitar un orden vuelve a lo más nuevo; si ya era ese, pasa a lo más viejo.
+                  const newestFirst = sort?.id === 'recibido' && sort.dir === 'desc';
+                  setSort(next ?? { id: 'recibido', dir: newestFirst ? 'asc' : 'desc' });
                   setPage(1);
                 }}
                 rows={list.data.items}

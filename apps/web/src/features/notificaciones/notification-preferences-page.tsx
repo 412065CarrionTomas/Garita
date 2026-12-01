@@ -19,7 +19,12 @@ import { apiDelete, apiGet, apiPut } from '@/lib/api-client';
 import { fullDateTime } from '@/lib/format-date';
 import { useFloatingNotice, type NoticeTone } from '@/lib/use-floating-notice';
 import { Panel } from '@/components/panel';
-import { currentDeviceId, describeStatus, forgetCurrentDevice } from './notifications';
+import {
+  currentDeviceId,
+  describeStatus,
+  forgetCurrentDevice,
+  releasePushSubscription,
+} from './notifications';
 import { useActivateNotifications } from './use-activate-notifications';
 import { useNotificationStatus } from './use-notification-status';
 
@@ -91,6 +96,7 @@ const PLATFORMS: Record<Device['platform'], string> = {
 const deviceName = (device: Device) => device.label ?? PLATFORMS[device.platform];
 
 function DeviceSection({ notify }: { notify: Notify }) {
+  const client = useQueryClient();
   const status = useNotificationStatus();
   const { busy, activate } = useActivateNotifications(notify);
   const { summary, help } = describeStatus(status);
@@ -118,7 +124,14 @@ function DeviceSection({ notify }: { notify: Notify }) {
           {help}
         </p>
         {canActivate && (
-          <Button disabled={busy} onClick={() => void activate()}>
+          <Button
+            disabled={busy}
+            onClick={() => {
+              void activate().then((active) => {
+                if (active) void client.invalidateQueries({ queryKey: ['dispositivos'] });
+              });
+            }}
+          >
             {busy ? 'Activando…' : 'Activar notificaciones'}
           </Button>
         )}
@@ -220,17 +233,18 @@ function KindsSection({ notify }: { notify: Notify }) {
 
 function DevicesSection({ notify }: { notify: Notify }) {
   const client = useQueryClient();
-  // Al activar o quitar cambia este equipo: se vuelve a renderizar y la lista se pide de nuevo.
+  // Al activar o quitar cambia este equipo: se vuelve a renderizar sin pedir la lista de nuevo.
   useNotificationStatus();
   const current = currentDeviceId();
   const devices = useQuery({
-    queryKey: ['dispositivos', current],
+    queryKey: ['dispositivos'],
     staleTime: 0,
     queryFn: async () => {
+      const before = currentDeviceId();
       const list = await apiGet('/dispositivos', devicesSchema);
       // Se quitó desde otro equipo: este navegador ya no recibe nada, aunque creía que sí.
       // Si en el medio se activó otro equipo, ese registro no se toca.
-      if (current && currentDeviceId() === current && !list.some((d) => d.id === current))
+      if (before && currentDeviceId() === before && !list.some((d) => d.id === before))
         forgetCurrentDevice();
       return list;
     },
@@ -238,9 +252,12 @@ function DevicesSection({ notify }: { notify: Notify }) {
   const remove = useMutation({
     mutationFn: (id: string) =>
       apiDelete(`/dispositivos/${encodeURIComponent(id)}`, z.object({ ok: z.literal(true) })),
-    onSuccess: (_result, id) => {
-      if (id === currentDeviceId()) forgetCurrentDevice();
+    onSuccess: async (_result, id) => {
       notify('Dispositivo quitado: ya no le llegan notificaciones.');
+      if (id !== currentDeviceId()) return;
+      // Antes de olvidarlo: si se reactivara en el medio, se borraría el token nuevo.
+      await releasePushSubscription();
+      forgetCurrentDevice();
     },
     onError: () => {
       notify('No pudimos quitar el dispositivo. Volvé a intentar.', 'danger');

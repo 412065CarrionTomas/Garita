@@ -152,8 +152,10 @@ export function SchedulesPage() {
   const estado = (SCHEDULE_LIST_STATES as readonly string[]).includes(value('estado'))
     ? value('estado')
     : '';
-  const [searchInput, setSearchInput] = useSearchDraft(value('q'), (q) => {
-    update({ q });
+  // La API rechaza con 400 un texto de más de 100 caracteres (también en la URL editada a mano).
+  const q = value('q').trim().slice(0, 100);
+  const [searchInput, setSearchInput] = useSearchDraft(q, (next) => {
+    update({ q: next });
   });
 
   const [formTarget, setFormTarget] = useState<{ editing: Schedule | null } | null>(null);
@@ -164,7 +166,8 @@ export function SchedulesPage() {
   const { notice, notify, close } = useFloatingNotice();
 
   const query = new URLSearchParams();
-  for (const key of FILTER_KEYS) if (value(key)) query.set(key, value(key));
+  if (q) query.set('q', q);
+  for (const key of FILTER_KEYS) if (key !== 'q' && value(key)) query.set(key, value(key));
   // "Vigente" es el estado por defecto y uno desconocido no se manda: la API respondería 400.
   if (!estado || estado === 'vigente') query.delete('estado');
   // Entero entre 1 y el tope de la API: otro valor en la URL respondería 400.
@@ -220,8 +223,7 @@ export function SchedulesPage() {
 
   // Con los valores ya validados: "vigentes" es el estado por defecto, no un filtro.
   const hasFilters =
-    Boolean(value('q') || value('predio') || value('vigilador')) ||
-    Boolean(estado && estado !== 'vigente');
+    Boolean(q || value('predio') || value('vigilador')) || Boolean(estado && estado !== 'vigente');
   const expiring = schedules.data?.expiring ?? 0;
 
   return (

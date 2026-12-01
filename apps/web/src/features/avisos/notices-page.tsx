@@ -315,7 +315,7 @@ export function NoticesPage() {
             Reintentar
           </Button>
         </Alert>
-      ) : notices.data.items.length === 0 ? (
+      ) : (notices.data.total ?? notices.data.items.length) === 0 ? (
         <EmptyState
           title={
             filters.status === 'unseen' && !hasFilters

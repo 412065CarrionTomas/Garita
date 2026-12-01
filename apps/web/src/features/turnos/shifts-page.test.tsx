@@ -181,9 +181,12 @@ describe('<ShiftsPage /> planilla', () => {
     expect(within(grid).getByRole('button', { name: 'Cubrir' })).toBeInTheDocument();
   });
 
-  it('un estado desconocido en la URL no rompe la pantalla', async () => {
+  it.each([
+    '/turnos?estado=sin_vigilador&semana=2030-02-31',
+    '/turnos?estado=constructor&foco=constructor',
+  ])('un estado desconocido en la URL no rompe la pantalla (%s)', async (url) => {
     mockQueries({ board: boardWith(days.map((_, i) => (i === 0 ? [cell()] : []))) });
-    renderPage('/turnos?estado=sin_vigilador&semana=2030-02-31');
+    renderPage(url);
     const grid = await screen.findByRole('table', { name: 'Planilla semanal' });
     expect(within(grid).getByText('Pedro Díaz')).toBeInTheDocument();
     expect(apiGet).toHaveBeenCalledWith('/turnos/planilla?', expect.anything());
@@ -354,6 +357,16 @@ describe('<ShiftsPage /> lista', () => {
       expect.anything(),
     );
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('la página y la búsqueda de la URL se acotan a lo que la API acepta', async () => {
+    mockQueries({ list: [listRow()] });
+    renderPage(`/turnos?vista=lista&pagina=999999999&q=%20${'b'.repeat(120)}`);
+    expect(await screen.findByRole('table', { name: 'Turnos' })).toBeInTheDocument();
+    expect(apiGet).toHaveBeenCalledWith(
+      `/turnos?pagina=1&porPagina=10&orden=inicio%3Adesc&q=${'b'.repeat(100)}`,
+      expect.anything(),
+    );
   });
 
   it('si la página pedida ya no tiene turnos, vuelve a la última que tenga', async () => {

@@ -23,7 +23,12 @@ const scopeQuery = (period: Record<string, string>, predio?: string) =>
   new URLSearchParams({ ...period, ...(predio ? { predio } : {}) }).toString();
 
 /** Lo que espera una decisión del supervisor: son los pendientes propios de las rondas. */
-export function SupervisorPending({ period, predio, timezone }: Scope & { timezone: string }) {
+export function SupervisorPending({
+  period,
+  predio,
+  timezone,
+  enabled,
+}: Scope & { timezone: string; enabled: boolean }) {
   const pending = useQuery({
     queryKey: ['reports', 'pending', predio],
     queryFn: () =>
@@ -40,6 +45,7 @@ export function SupervisorPending({ period, predio, timezone }: Scope & { timezo
         responseTimesReportSchema,
       ),
     placeholderData: keepPreviousData,
+    enabled,
   });
   const missed = times.data?.totals.missedRound;
   const date = (value: string | null) => (value ? fullDateTime(value, timezone) : 'Sin pendientes');
@@ -132,7 +138,7 @@ export function SupervisorPending({ period, predio, timezone }: Scope & { timezo
 }
 
 /** Los diez puntos con mayor proporción de lecturas marcadas, y si el problema es del punto o de alguien. */
-export function FrequentPoints({ period, predio }: Scope) {
+export function FrequentPoints({ period, predio, enabled }: Scope & { enabled: boolean }) {
   const points = useQuery({
     queryKey: ['reports', 'points', period, predio],
     queryFn: () =>
@@ -141,6 +147,7 @@ export function FrequentPoints({ period, predio }: Scope) {
         reportPointsResponseSchema,
       ),
     placeholderData: keepPreviousData,
+    enabled,
   });
   return (
     <Panel title="Puntos con marcas frecuentes" className="xl:absolute xl:inset-0">

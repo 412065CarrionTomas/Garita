@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import type { z } from 'zod';
 import type { noticeSchema } from '@garita/shared';
+import { deleteToken } from 'firebase/messaging';
+import { env } from '@/config/env';
 import { apiDelete, apiGet, apiPut, apiPost } from '@/lib/api-client';
 import { renderWithQueryClient } from '@/test/render';
 import { NoticeActions } from './notice-actions';
@@ -10,6 +12,11 @@ import { NoticeRow } from './notice-row';
 import { NotificationPreferencesPage } from '../notificaciones/notification-preferences-page';
 import { STATUS_EVENT } from '../notificaciones/notifications';
 
+jest.mock('firebase/messaging', () => ({
+  deleteToken: jest.fn().mockResolvedValue(true),
+  getMessaging: jest.fn(),
+  isSupported: jest.fn().mockResolvedValue(true),
+}));
 jest.mock('@/lib/api-client', () => ({
   apiGet: jest.fn(),
   apiPut: jest.fn(),
@@ -214,8 +221,50 @@ it('un equipo activado mientras se pedía la lista no se borra con esa respuesta
     window.dispatchEvent(new Event(STATUS_EVENT));
   });
   answers[0]?.([]);
-  await waitFor(() => {
-    expect(answers).toHaveLength(2);
-  });
   expect(localStorage.getItem('garita-notification-device-id')).toBe('d2');
+});
+
+it('al quitar este equipo también borra su token push y la lista se pide una sola vez más', async () => {
+  env.VITE_FIREBASE_MESSAGING_SENDER_ID = 'sender';
+  env.VITE_FIREBASE_VAPID_KEY = 'vapid';
+  localStorage.setItem('garita-notification-device-id', 'd1');
+  const device = {
+    id: 'd1',
+    kind: 'web',
+    platform: 'web',
+    label: 'Chrome en Windows',
+    createdAt: '2026-11-01T10:00:00Z',
+    lastSeenAt: '2026-11-20T10:00:00Z',
+  };
+  let devices = [device];
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path) =>
+      Promise.resolve((path === '/dispositivos' ? devices : { shift_not_started: true }) as never),
+    );
+  jest.mocked(apiDelete).mockImplementation(() => {
+    devices = [];
+    return Promise.resolve({ ok: true } as never);
+  });
+  const listRequests = () =>
+    jest.mocked(apiGet).mock.calls.filter(([path]) => path === '/dispositivos').length;
+  renderWithQueryClient(
+    <MemoryRouter>
+      <NotificationPreferencesPage />
+    </MemoryRouter>,
+  );
+  await userEvent
+    .setup()
+    .click(await screen.findByRole('button', { name: /^Quitar Chrome en Windows,/ }));
+  await waitFor(() => {
+    expect(
+      screen.queryByRole('button', { name: /^Quitar Chrome en Windows,/ }),
+    ).not.toBeInTheDocument();
+  });
+  await waitFor(() => {
+    expect(deleteToken).toHaveBeenCalled();
+  });
+  expect(listRequests()).toBe(2);
+  env.VITE_FIREBASE_MESSAGING_SENDER_ID = '';
+  env.VITE_FIREBASE_VAPID_KEY = '';
 });

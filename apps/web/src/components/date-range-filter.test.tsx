@@ -56,6 +56,25 @@ it('avisa un año completo fuera de 2000–2100 sin aplicarlo', () => {
   expect(onChange).not.toHaveBeenCalled();
 });
 
+it('un año a medio escribir en "hasta" no avisa aunque "desde" ya esté cargada', () => {
+  const onChange = jest.fn();
+  render(<DateRangeFilter desde="2026-11-01" hasta="" onChange={onChange} />);
+  type('Hasta', '0002-11-05');
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Desde')).not.toHaveAttribute('max');
+  expect(onChange).not.toHaveBeenCalled();
+  type('Desde', '0002-11-05');
+  expect(screen.getByLabelText('Hasta')).not.toHaveAttribute('min');
+});
+
+it('un año de cinco dígitos avisa', () => {
+  const onChange = jest.fn();
+  render(<DateRangeFilter desde="2026-11-01" hasta="" onChange={onChange} />);
+  type('Hasta', '20260-11-05');
+  expect(screen.getByRole('alert')).toHaveTextContent('Revisá el año.');
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 it('con las dos obligatorias avisa si se borra una', () => {
   const onChange = jest.fn();
   render(<DateRangeFilter required desde="2026-11-01" hasta="2026-11-05" onChange={onChange} />);

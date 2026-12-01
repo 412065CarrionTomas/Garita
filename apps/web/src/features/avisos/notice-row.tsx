@@ -24,7 +24,13 @@ const detailsSchema = z.object({
   late: z.boolean().optional(),
 });
 /** El aviso completo: qué pasó, en qué turno y qué se puede hacer. Verlo lo marca como visto. */
-export function NoticeRow({ notice }: { notice: z.infer<typeof noticeSchema> }) {
+export function NoticeRow({
+  notice,
+  suspended = false,
+}: {
+  notice: z.infer<typeof noticeSchema>;
+  suspended?: boolean;
+}) {
   const client = useQueryClient();
   const seen = useMutation({
     mutationFn: () =>
@@ -86,7 +92,7 @@ export function NoticeRow({ notice }: { notice: z.infer<typeof noticeSchema> }) 
           <Button asChild variant="outline">
             <Link to={`/supervision/turnos/${encodeURIComponent(notice.shiftId)}`}>Ver turno</Link>
           </Button>
-          <NoticeActions notice={notice} />
+          <NoticeActions notice={notice} suspended={suspended} />
         </div>
       </header>
       <dl className="grid gap-x-8 gap-y-4 px-5 py-4 text-base sm:grid-cols-2 xl:grid-cols-3">

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { fieldLocationSchema } from './field/shift-execution';
 import { deviceClockSchema } from './field/trusted-time';
-import { pageSizeSchema } from './pagination';
+import { pageNumberSchema, pageSizeSchema } from './pagination';
 
 export const INCIDENT_TYPES = [
   'intrusion',
@@ -88,6 +88,9 @@ export const incidentReclassificationSchema = incidentClassificationSchema.exten
 });
 
 export const INCIDENT_SORT_FIELDS = ['fecha', 'tipo', 'predio', 'gravedad'] as const;
+export const incidentSortSchema = z
+  .string()
+  .regex(new RegExp(`^(${INCIDENT_SORT_FIELDS.join('|')}):(asc|desc)$`));
 export const incidentListQuerySchema = z
   .object({
     q: z.string().trim().min(1).max(100).optional(),
@@ -98,11 +101,8 @@ export const incidentListQuerySchema = z
     clasificacion: z.enum(['pending', ...INCIDENT_CLASSIFICATIONS]).optional(),
     gravedad: z.enum(INCIDENT_SEVERITIES).optional(),
     seguimiento: z.enum(INCIDENT_FOLLOW_UP_STATUSES).optional(),
-    orden: z
-      .string()
-      .regex(new RegExp(`^(${INCIDENT_SORT_FIELDS.join('|')}):(asc|desc)$`))
-      .optional(),
-    pagina: z.coerce.number().int().min(1).default(1),
+    orden: incidentSortSchema.optional(),
+    pagina: pageNumberSchema,
     porPagina: pageSizeSchema,
   })
   .strict();

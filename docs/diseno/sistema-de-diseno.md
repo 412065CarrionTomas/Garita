@@ -263,7 +263,7 @@ Barra de 52 px en tinta con el logotipo (ícono y GARITA en condensada con track
 
 ### Chips y filtros
 
-Todos los filtros de una pantalla van en **una sola barra** (`FilterBar`): una línea desde 1280 px, con el rótulo dentro de cada desplegable ("Predio: todos"), lo secundario en "Más filtros" y los contadores a la derecha. Las fechas usan `DateRangeFilter`, que no consulta lo que está a medio escribir. En un desplegable, tipear solo resalta: se elige con clic o Enter. Los listados abren en 10 por página (`DEFAULT_PAGE_SIZE`) y los resultados de una acción se avisan con `FloatingNotice`, que se cierra solo.
+Todos los filtros de una pantalla van en **una sola barra** (`FilterBar`): una línea desde 1440 px, con el rótulo dentro de cada desplegable ("Predio: todos"), lo secundario en "Más filtros" y los contadores a la derecha. Las fechas usan `DateRangeFilter`, que no consulta lo que está a medio escribir. En un desplegable, tipear solo resalta: se elige con clic o Enter. Los listados abren en 10 por página (`DEFAULT_PAGE_SIZE`) y los resultados de una acción se avisan con `FloatingNotice`, que se cierra solo.
 
 Control segmentado: bordes de 1,5 px en filete fuerte, esquinas redondeadas solo en los extremos; el seleccionado se invierte (fondo tinta, texto papel). Siempre con `aria-pressed`.
 

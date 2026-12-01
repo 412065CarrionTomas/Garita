@@ -35,14 +35,18 @@ export function useActivePanicAlerts(enabled: boolean) {
 
 /** Todos los vigiladores, también los dados de baja: el historial puede tener sus alertas. */
 export async function loadAllGuards() {
-  const guards: z.infer<typeof personnelUserSchema>[] = [];
+  // Por id: un alta entre dos páginas corre los resultados y el mismo vigilador vendría dos veces.
+  const guards = new Map<string, z.infer<typeof personnelUserSchema>>();
   let page = 1;
   let pages: number;
   do {
-    const result = await apiGet(`/usuarios?rol=guard&porPagina=50&pagina=${page}`, usersPageSchema);
-    guards.push(...result.items);
+    const result = await apiGet(
+      `/usuarios?rol=guard&orden=nombre&sentido=asc&porPagina=50&pagina=${page}`,
+      usersPageSchema,
+    );
+    for (const guard of result.items) guards.set(guard.id, guard);
     pages = result.paginas;
     page++;
   } while (page <= pages);
-  return guards;
+  return [...guards.values()];
 }

@@ -1,5 +1,7 @@
 import {
+  clockTime,
   durationText,
+  fullDate,
   fullDateTime,
   isCalendarDate,
   shortDateTime,
@@ -24,6 +26,13 @@ it('acorta el rango que empieza y termina el mismo día', () => {
   expect(shortRange('2020-06-11T01:00:00Z', '2020-06-11T09:00:00Z', TZ)).toBe(
     '10/06/2020, 22:00 – 11/06/2020, 06:00',
   );
+});
+
+it('no muestra "Invalid Date" con una fecha que no se entiende', () => {
+  expect(fullDateTime('no es fecha', TZ)).toBe('—');
+  expect(fullDate('no es fecha', TZ)).toBe('—');
+  expect(clockTime('no es fecha', TZ)).toBe('—');
+  expect(shortRange('no es fecha', 'no es fecha', TZ)).not.toContain('Invalid');
 });
 
 it('escribe demoras legibles', () => {

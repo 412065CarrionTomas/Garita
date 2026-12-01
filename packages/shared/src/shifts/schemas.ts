@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { pageSizeSchema } from '../pagination';
+import { pageNumberSchema, pageSizeSchema } from '../pagination';
 
 const isoDateTime = z.iso.datetime({ offset: true });
 
@@ -64,7 +64,7 @@ export const shiftListQuerySchema = z.object({
     .optional(),
   q: z.string().trim().max(100).optional(),
   orden: z.enum(SHIFT_LIST_ORDERS).default('inicio:desc'),
-  pagina: z.coerce.number().int().min(1).default(1),
+  pagina: pageNumberSchema,
   porPagina: pageSizeSchema,
 });
 export type ShiftListQuery = z.infer<typeof shiftListQuerySchema>;

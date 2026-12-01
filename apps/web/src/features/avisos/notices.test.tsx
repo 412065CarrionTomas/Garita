@@ -8,6 +8,7 @@ import { RoleLayout } from '@/features/auth/routes';
 import type { noticeSchema } from '@garita/shared';
 import type { z } from 'zod';
 import { NoticeDetailPage } from './notice-detail-page';
+import { NoticeRow } from './notice-row';
 import { NoticesPage } from './notices-page';
 import { CloseShiftDialog } from './close-without-data-dialog';
 
@@ -324,6 +325,23 @@ it('al entrar desde una notificación marca visto y ofrece cierre desde el aviso
   });
   await userEvent.click(screen.getByRole('button', { name: 'Cerrar sin datos' }));
   expect(screen.getByRole('dialog')).toBeInTheDocument();
+});
+
+it('con la cuenta suspendida no ofrece reasignar, pero cerrar sin datos sigue disponible', () => {
+  const seen = '2030-01-02T02:00:00Z';
+  const { unmount } = renderWithQueryClient(
+    <MemoryRouter>
+      <NoticeRow notice={{ ...notice, kind: 'shift_closed_early', seenAt: seen }} suspended />
+    </MemoryRouter>,
+  );
+  expect(screen.queryByRole('button', { name: 'Cubrir el resto' })).not.toBeInTheDocument();
+  unmount();
+  renderWithQueryClient(
+    <MemoryRouter>
+      <NoticeRow notice={{ ...unsynced, seenAt: seen }} suspended />
+    </MemoryRouter>,
+  );
+  expect(screen.getByRole('button', { name: 'Cerrar sin datos' })).toBeInTheDocument();
 });
 
 it('rechaza 4 caracteres y falta de confirmación, envía el motivo válido y conserva el 409', async () => {

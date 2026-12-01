@@ -368,7 +368,7 @@ it('filtra el historial por vigilador, también si ya fue dado de baja', async (
   );
   await screen.findByRole('link', { name: alert.site.name });
   expect(apiGet).toHaveBeenCalledWith(
-    '/usuarios?rol=guard&porPagina=50&pagina=1',
+    '/usuarios?rol=guard&orden=nombre&sentido=asc&porPagina=50&pagina=1',
     expect.anything(),
   );
   fireEvent.change(screen.getByRole('combobox', { name: 'Vigilador' }), {
