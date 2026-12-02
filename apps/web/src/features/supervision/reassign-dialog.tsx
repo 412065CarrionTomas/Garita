@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  formatDuration,
   reassignShiftRequestSchema,
   reassignShiftResponseSchema,
   replacementMidWindow,
@@ -178,8 +179,8 @@ export function ReassignDialog({
             <Alert role="status" className="border-warning bg-warning-soft text-warning">
               {warningReceived && !lateReceived && 'Turno reasignado. '}
               El reemplazo entra a mitad de la vuelta {midWindow.label} de {midWindow.roundName}: va
-              a tener {midWindow.minutesLeft} minutos. Si no llega, podés validar la vuelta desde la
-              revisión.
+              a tener {formatDuration(midWindow.minutesLeft)}. Si no llega, podés validar la vuelta
+              desde la revisión.
               {!warningReceived && ' Podés confirmar igual.'}
             </Alert>
           )}
