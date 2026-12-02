@@ -1,9 +1,11 @@
+import { formatMoney } from './money';
 import { paymentDetail } from './payment-detail';
 import { PlanChange } from './plan-change';
+import { ChangesPanel, ChargesPanel } from './subscription-history';
 import { GraceActions } from './grace-actions';
 import { SuspensionPayment } from './suspension-payment';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { z } from 'zod';
 import {
   cancelSubscriptionRequestSchema,
@@ -14,14 +16,12 @@ import {
   guardSelectionRequiredSchema,
   type GuardSelection,
   type GuardSelectionRequired,
-  type SubscriptionChargeStatus,
   type SubscriptionResponse,
   type SubscriptionStatus,
 } from '@garita/shared';
 
-import { EmptyState } from '@/components/empty-state';
 import { PageHeader } from '@/components/page-header';
-import { Stamp } from '@/components/stamp';
+import { Panel } from '@/components/panel';
 import { StatusBadge, type StatusTone } from '@/components/status-badge';
 import { Alert } from '@/components/ui/alert';
 import {
@@ -33,22 +33,16 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 import { ApiError, apiGet, apiPost } from '@/lib/api-client';
 import { errorMessage } from '@/lib/error-message';
+import { fullDate } from '@/lib/format-date';
+import { cn } from '@/lib/utils';
 import { useAuth } from '../auth/auth-context';
+import { useAccountState } from '../cuenta/use-account-state';
 import { openCheckoutTab, sendToCheckout } from './checkout-redirect';
 import { GuardSelectionStep } from './guard-selection-step';
 
@@ -59,34 +53,21 @@ const SUBSCRIPTION_STATUS: Record<SubscriptionStatus, { label: string; tone: Sta
   cancelled: { label: 'Cancelada', tone: 'neutral' },
 };
 
-const CHARGE_STATUS: Record<SubscriptionChargeStatus, { label: string; tone: StatusTone }> = {
-  approved: { label: 'Aprobado', tone: 'success' },
-  rejected: { label: 'Rechazado', tone: 'danger' },
-  pending: { label: 'Pendiente', tone: 'neutral' },
-};
-
-const money = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' });
-const formatMoney = (amount: string) => money.format(Number(amount));
-const formatDate = (iso: string) =>
-  new Date(iso).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+const formatDate = (iso: string) => fullDate(iso);
 
 export function SubscriptionPage() {
-  const [chargePage, setChargePage] = useState(1);
   const subscription = useQuery({
-    queryKey: chargePage === 1 ? ['suscripcion'] : ['suscripcion', chargePage],
-    queryFn: () =>
-      apiGet(
-        chargePage === 1 ? '/suscripcion' : `/suscripcion?chargePage=${chargePage}`,
-        subscriptionResponseSchema,
-      ),
+    queryKey: ['suscripcion'],
+    queryFn: () => apiGet('/suscripcion', subscriptionResponseSchema),
     // Always stale: coming back from the Mercado Pago tab refetches, and the API syncs on read.
     staleTime: 0,
   });
   const current = subscription.data?.subscription;
+  const canChangePlan = current?.status === 'authorized' && !current.cancelAt;
   const canSubscribe = !current || current.status === 'pending' || current.status === 'cancelled';
 
   return (
-    <section aria-labelledby="subscription-title" className="space-y-6">
+    <section aria-labelledby="subscription-title" className="space-y-4">
       <PageHeader
         id="subscription-title"
         title="Suscripción y cobros"
@@ -106,19 +87,25 @@ export function SubscriptionPage() {
       ) : (
         <>
           {current && (
-            <CurrentSubscription
-              subscription={current}
-              chargePage={chargePage}
-              onPageChange={setChargePage}
-            />
+            <div
+              className={cn(
+                'grid gap-4',
+                canChangePlan && 'xl:grid-cols-[minmax(0,1fr)_--spacing(112)]',
+              )}
+            >
+              <CurrentSubscription subscription={current} />
+              {/* Se muestra aunque no pueda cambiar: sus avisos (cupo, baja programada) siguen vigentes. */}
+              <PlanChange subscription={current} />
+            </div>
           )}
-          {current && <PlanChange subscription={current} />}
           {canSubscribe && (
             <SubscribeForm
               trialEndsAt={subscription.data.trialEndsAt}
               lastPayerEmail={current?.payerEmail}
             />
           )}
+          {current && <ChargesPanel subscription={current} />}
+          {current && <ChangesPanel />}
         </>
       )}
     </section>
@@ -127,13 +114,10 @@ export function SubscriptionPage() {
 
 function CurrentSubscription({
   subscription,
-  chargePage,
-  onPageChange,
 }: {
   subscription: NonNullable<SubscriptionResponse['subscription']>;
-  chargePage: number;
-  onPageChange: (page: number) => void;
 }) {
+  const account = useAccountState(true);
   const cancelAt = subscription.status === 'cancelled' ? null : subscription.cancelAt;
   // Mercado Pago cancels the subscription itself when the first payment is rejected.
   const rejected =
@@ -150,44 +134,69 @@ function CurrentSubscription({
       ? { label: 'No se activó', tone: 'neutral' as const }
       : SUBSCRIPTION_STATUS[subscription.status];
   return (
-    <Card>
-      <CardHeader>
-        <h2 className="t-headline">Tu suscripción</h2>
-      </CardHeader>
-      <CardContent className="space-y-5">
-        <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div>
-            <dt className="t-label text-muted-foreground">Plan</dt>
-            <dd className="font-semibold">{subscription.plan.name}</dd>
-          </div>
-          <div>
-            <dt className="t-label text-muted-foreground">Estado</dt>
-            <dd>
-              <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
-            </dd>
-          </div>
-          <div>
-            <dt className="t-label text-muted-foreground">Próximo cobro</dt>
-            <dd>
-              {cancelAt ? (
-                'Sin más cobros'
-              ) : subscription.status === 'authorized' && subscription.nextChargeAt ? (
-                <Stamp>{formatDate(subscription.nextChargeAt)}</Stamp>
-              ) : (
-                '—'
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt className="t-label text-muted-foreground">Cuenta de Mercado Pago</dt>
-            <dd className="break-all">{subscription.payerEmail}</dd>
-          </div>
+    <Panel
+      title="Tu suscripción"
+      actions={
+        !cancelAt &&
+        subscription.status === 'authorized' && (
+          <CancelSubscription paidUntil={subscription.nextChargeAt} />
+        )
+      }
+    >
+      <div className="space-y-4 p-4">
+        <dl className="grid gap-x-8 gap-y-5 sm:grid-cols-2 lg:grid-cols-3">
+          <Fact label="Plan">
+            <span className="t-title">{subscription.plan.name}</span>
+          </Fact>
+          <Fact label="Precio por mes">
+            <span className="t-title">{formatMoney(subscription.plan.monthlyPrice)}</span>
+          </Fact>
+          <Fact label="Estado">
+            <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+          </Fact>
+          {/* Sin suscripción autorizada, el cupo que rige es el del plan básico, no el de este plan. */}
+          {account.data && (
+            <Fact
+              label={
+                subscription.status === 'authorized'
+                  ? 'Vigiladores del plan'
+                  : 'Vigiladores habilitados'
+              }
+            >
+              <span className="flex flex-wrap items-center gap-3">
+                <span className="t-title tabular-nums">
+                  {account.data.guardsCounted} / {account.data.guardLimit}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="block h-2.5 w-32 border-[1.5px] border-foreground"
+                >
+                  <span
+                    className="block h-full bg-foreground"
+                    style={{
+                      width: `${String(Math.min(100, (account.data.guardsCounted / Math.max(1, account.data.guardLimit)) * 100))}%`,
+                    }}
+                  />
+                </span>
+              </span>
+              <span className="block text-sm text-muted-foreground">
+                Activos o con invitación pendiente
+              </span>
+            </Fact>
+          )}
+          <Fact label="Próximo cobro">
+            <span className="t-title tabular-nums">
+              {cancelAt
+                ? 'Sin más cobros'
+                : subscription.status === 'authorized' && subscription.nextChargeAt
+                  ? formatDate(subscription.nextChargeAt)
+                  : '—'}
+            </span>
+          </Fact>
+          <Fact label="Cuenta de Mercado Pago">
+            <span className="text-base break-all">{subscription.payerEmail}</span>
+          </Fact>
         </dl>
-        <p className="text-sm text-muted-foreground">
-          Tu plan permite hasta {subscription.plan.maxGuards} vigiladores activos o con invitación
-          pendiente. Si alcanzaste el límite y necesitás ampliarlo, contactá a la plataforma para
-          subir de plan.
-        </p>
         {rejected ? (
           <Alert variant="destructive">
             Mercado Pago rechazó el pago: {paymentDetail(subscription.lastFailureReason)}. La
@@ -202,74 +211,18 @@ function CurrentSubscription({
             </p>
           )
         )}
-        {cancelAt ? (
-          <RevertCancellation cancelAt={cancelAt} />
-        ) : (
-          subscription.status === 'authorized' && (
-            <CancelSubscription paidUntil={subscription.nextChargeAt} />
-          )
-        )}
-        <div className="space-y-2">
-          <h3 className="t-label text-muted-foreground">Historial de cobros</h3>
-          {subscription.charges.length === 0 ? (
-            <EmptyState
-              title="Todavía no hay cobros"
-              description="Cada débito mensual aparece acá con su resultado."
-            />
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Fecha</TableHead>
-                  <TableHead>Monto</TableHead>
-                  <TableHead>Estado</TableHead>
-                  <TableHead>Detalle</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {subscription.charges.map((charge) => (
-                  <TableRow key={charge.id}>
-                    <TableCell>
-                      {charge.chargedAt ? <Stamp>{formatDate(charge.chargedAt)}</Stamp> : '—'}
-                    </TableCell>
-                    <TableCell className="t-numeral">{formatMoney(charge.amount)}</TableCell>
-                    <TableCell>
-                      <StatusBadge tone={CHARGE_STATUS[charge.status].tone}>
-                        {CHARGE_STATUS[charge.status].label}
-                      </StatusBadge>
-                    </TableCell>
-                    <TableCell>{paymentDetail(charge.statusDetail)}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </div>
-        {(chargePage > 1 || subscription.hasMoreCharges) && (
-          <nav aria-label="Páginas del historial" className="flex items-center justify-end gap-3">
-            <Button
-              variant="outline"
-              disabled={chargePage === 1}
-              onClick={() => {
-                onPageChange(chargePage - 1);
-              }}
-            >
-              Anterior
-            </Button>
-            <span>Página {chargePage}</span>
-            <Button
-              variant="outline"
-              disabled={!subscription.hasMoreCharges}
-              onClick={() => {
-                onPageChange(chargePage + 1);
-              }}
-            >
-              Siguiente
-            </Button>
-          </nav>
-        )}
-      </CardContent>
-    </Card>
+        {cancelAt && <RevertCancellation cancelAt={cancelAt} />}
+      </div>
+    </Panel>
+  );
+}
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="space-y-1">
+      <dt className="t-label text-muted-foreground">{label}</dt>
+      <dd>{children}</dd>
+    </div>
   );
 }
 
@@ -282,11 +235,12 @@ function useUpdateSubscription(
     mutationFn,
     onSuccess: (data) => {
       queryClient.setQueryData(['suscripcion'], data);
-      // The response is page 1; any other page of charges on screen has to be read again.
+      // The change history is another query under the same key.
       void queryClient.invalidateQueries({
         queryKey: ['suscripcion'],
         predicate: (query) => query.queryKey.length > 1,
       });
+      void queryClient.invalidateQueries({ queryKey: ['cuenta'] });
       onDone?.();
     },
   });
@@ -309,11 +263,9 @@ function CancelSubscription({ paidUntil }: { paidUntil: string | null }) {
   );
   return (
     <AlertDialog open={open} onOpenChange={setOpen}>
-      <div className="flex justify-end">
-        <AlertDialogTrigger asChild>
-          <Button variant="outline">Cancelar suscripción</Button>
-        </AlertDialogTrigger>
-      </div>
+      <AlertDialogTrigger asChild>
+        <Button variant="outline">Cancelar suscripción</Button>
+      </AlertDialogTrigger>
       <AlertDialogContent className="space-y-4">
         <AlertDialogTitle>Cancelar la suscripción</AlertDialogTitle>
         <AlertDialogDescription>
@@ -448,148 +400,143 @@ function SubscribeForm({
   if (plans.isError) return <Alert variant="destructive">No se pudieron cargar los planes.</Alert>;
 
   return (
-    <Card>
-      <CardHeader>
-        <h2 className="t-headline">Elegí tu plan</h2>
-      </CardHeader>
-      <CardContent>
-        <form
-          className="space-y-5"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const body = {
-              planId,
-              payerEmail,
-              keepTrial: inTrial && keepTrial,
-              ...(requiredSelection ? { guardSelection } : {}),
-            };
-            const parsed = createSubscriptionRequestSchema.safeParse(body);
-            if (!parsed.success) {
-              setFormError(planId ? 'Ingresá un email válido.' : 'Elegí un plan.');
-              return;
-            }
-            if (requiredSelection && guardSelection.guardsToKeep.length === 0) {
-              setFormError('Elegí al menos un vigilador que siga activo.');
-              return;
-            }
-            setFormError('');
-            subscribe.mutate({ body: parsed.data, tab: openCheckoutTab() });
-          }}
-        >
+    <Panel title="Elegí tu plan">
+      <form
+        className="space-y-5 p-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const body = {
+            planId,
+            payerEmail,
+            keepTrial: inTrial && keepTrial,
+            ...(requiredSelection ? { guardSelection } : {}),
+          };
+          const parsed = createSubscriptionRequestSchema.safeParse(body);
+          if (!parsed.success) {
+            setFormError(planId ? 'Ingresá un email válido.' : 'Elegí un plan.');
+            return;
+          }
+          if (requiredSelection && guardSelection.guardsToKeep.length === 0) {
+            setFormError('Elegí al menos un vigilador que siga activo.');
+            return;
+          }
+          setFormError('');
+          subscribe.mutate({ body: parsed.data, tab: openCheckoutTab() });
+        }}
+      >
+        <fieldset className="space-y-2">
+          <legend className="t-label mb-1 text-muted-foreground">Plan</legend>
+          <div className="grid gap-2.5 sm:grid-cols-3">
+            {plans.data.map((plan) => (
+              <label key={plan.id} className={optionClass}>
+                <input
+                  type="radio"
+                  name="plan"
+                  value={plan.id}
+                  checked={planId === plan.id}
+                  onChange={() => {
+                    setPlanId(plan.id);
+                    setRequiredSelection(null);
+                  }}
+                  className="absolute opacity-0"
+                />
+                <span className="font-bold">{plan.name}</span>
+                <span className="t-numeral">{formatMoney(plan.monthlyPrice)}</span>
+                <span className="text-sm text-muted-foreground">
+                  por mes, hasta {plan.maxGuards} vigiladores
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
+        <div className="grid max-w-md gap-2">
+          <Label htmlFor="payer-email">Email de tu cuenta de Mercado Pago</Label>
+          <Input
+            id="payer-email"
+            type="email"
+            required
+            aria-describedby="payer-email-hint"
+            value={payerEmail}
+            onChange={(event) => {
+              setPayerEmail(event.target.value);
+            }}
+          />
+          <p id="payer-email-hint" className="text-sm text-muted-foreground">
+            Tiene que ser la cuenta con la que vas a pagar; puede ser distinta de tu email de
+            Garita.
+          </p>
+        </div>
+
+        {inTrial && (
           <fieldset className="space-y-2">
-            <legend className="t-label mb-1 text-muted-foreground">Plan</legend>
-            <div className="grid gap-2.5 sm:grid-cols-3">
-              {plans.data.map((plan) => (
-                <label key={plan.id} className={optionClass}>
-                  <input
-                    type="radio"
-                    name="plan"
-                    value={plan.id}
-                    checked={planId === plan.id}
-                    onChange={() => {
-                      setPlanId(plan.id);
-                      setRequiredSelection(null);
-                    }}
-                    className="absolute opacity-0"
-                  />
-                  <span className="font-bold">{plan.name}</span>
-                  <span className="t-numeral">{formatMoney(plan.monthlyPrice)}</span>
-                  <span className="text-sm text-muted-foreground">
-                    por mes, hasta {plan.maxGuards} vigiladores
-                  </span>
-                </label>
-              ))}
+            <legend className="t-label mb-1 text-muted-foreground">Prueba gratis</legend>
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              <label className={optionClass}>
+                <input
+                  type="radio"
+                  name="trial"
+                  checked={keepTrial}
+                  onChange={() => {
+                    setKeepTrial(true);
+                  }}
+                  className="absolute opacity-0"
+                />
+                <span className="font-bold">Seguir con la prueba</span>
+                <span className="text-sm text-muted-foreground">
+                  El primer cobro es el {formatDate(trialEndsAt)}.
+                </span>
+              </label>
+              <label className={optionClass}>
+                <input
+                  type="radio"
+                  name="trial"
+                  checked={!keepTrial}
+                  onChange={() => {
+                    setKeepTrial(false);
+                  }}
+                  className="absolute opacity-0"
+                />
+                <span className="font-bold">Pagar ahora</span>
+                <span className="text-sm text-muted-foreground">
+                  Se cobra hoy y terminan los días de prueba que quedan.
+                </span>
+              </label>
             </div>
           </fieldset>
+        )}
 
-          <div className="grid max-w-md gap-2">
-            <Label htmlFor="payer-email">Email de tu cuenta de Mercado Pago</Label>
-            <Input
-              id="payer-email"
-              type="email"
-              required
-              aria-describedby="payer-email-hint"
-              value={payerEmail}
-              onChange={(event) => {
-                setPayerEmail(event.target.value);
-              }}
-            />
-            <p id="payer-email-hint" className="text-sm text-muted-foreground">
-              Tiene que ser la cuenta con la que vas a pagar; puede ser distinta de tu email de
-              Garita.
-            </p>
-          </div>
-
-          {inTrial && (
-            <fieldset className="space-y-2">
-              <legend className="t-label mb-1 text-muted-foreground">Prueba gratis</legend>
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                <label className={optionClass}>
-                  <input
-                    type="radio"
-                    name="trial"
-                    checked={keepTrial}
-                    onChange={() => {
-                      setKeepTrial(true);
-                    }}
-                    className="absolute opacity-0"
-                  />
-                  <span className="font-bold">Seguir con la prueba</span>
-                  <span className="text-sm text-muted-foreground">
-                    El primer cobro es el {formatDate(trialEndsAt)}.
-                  </span>
-                </label>
-                <label className={optionClass}>
-                  <input
-                    type="radio"
-                    name="trial"
-                    checked={!keepTrial}
-                    onChange={() => {
-                      setKeepTrial(false);
-                    }}
-                    className="absolute opacity-0"
-                  />
-                  <span className="font-bold">Pagar ahora</span>
-                  <span className="text-sm text-muted-foreground">
-                    Se cobra hoy y terminan los días de prueba que quedan.
-                  </span>
-                </label>
-              </div>
-            </fieldset>
-          )}
-
-          {requiredSelection && (
-            <GuardSelectionStep
-              required={requiredSelection}
-              value={guardSelection}
-              onChange={setGuardSelection}
-            />
-          )}
-          {formError && <Alert variant="destructive">{formError}</Alert>}
-          {subscribe.error && (
-            <Alert variant="destructive">
-              {subscribe.error instanceof ApiError && subscribe.error.status === 502
-                ? 'Mercado Pago no aceptó la suscripción. Revisá que el email sea el de tu cuenta de Mercado Pago.'
-                : guardSelectionRequiredSchema.safeParse(
-                      subscribe.error instanceof ApiError ? subscribe.error.body : null,
-                    ).success
-                  ? 'Elegí qué vigiladores siguen activos y confirmá la decisión sobre sus turnos antes de continuar.'
-                  : errorMessage(subscribe.error, 'Tu empresa ya tiene una suscripción activa.')}
-            </Alert>
-          )}
-          {subscribe.isSuccess && (
-            <Alert role="status">
-              Abrimos Mercado Pago en otra pestaña. Completá el pago ahí y volvé a esta pestaña: el
-              estado se actualiza solo.
-            </Alert>
-          )}
-          <div className="flex justify-end">
-            <Button disabled={subscribe.isPending}>
-              {subscribe.isPending ? 'Abriendo Mercado Pago…' : 'Suscribirme'}
-            </Button>
-          </div>
-        </form>
-      </CardContent>
-    </Card>
+        {requiredSelection && (
+          <GuardSelectionStep
+            required={requiredSelection}
+            value={guardSelection}
+            onChange={setGuardSelection}
+          />
+        )}
+        {formError && <Alert variant="destructive">{formError}</Alert>}
+        {subscribe.error && (
+          <Alert variant="destructive">
+            {subscribe.error instanceof ApiError && subscribe.error.status === 502
+              ? 'Mercado Pago no aceptó la suscripción. Revisá que el email sea el de tu cuenta de Mercado Pago.'
+              : guardSelectionRequiredSchema.safeParse(
+                    subscribe.error instanceof ApiError ? subscribe.error.body : null,
+                  ).success
+                ? 'Elegí qué vigiladores siguen activos y confirmá la decisión sobre sus turnos antes de continuar.'
+                : errorMessage(subscribe.error, 'Tu empresa ya tiene una suscripción activa.')}
+          </Alert>
+        )}
+        {subscribe.isSuccess && (
+          <Alert role="status">
+            Abrimos Mercado Pago en otra pestaña. Completá el pago ahí y volvé a esta pestaña: el
+            estado se actualiza solo.
+          </Alert>
+        )}
+        <div className="flex justify-end">
+          <Button disabled={subscribe.isPending}>
+            {subscribe.isPending ? 'Abriendo Mercado Pago…' : 'Suscribirme'}
+          </Button>
+        </div>
+      </form>
+    </Panel>
   );
 }

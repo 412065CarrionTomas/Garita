@@ -221,6 +221,10 @@ export class ExpoFieldDatabase implements FieldDatabase, MigrationDatabase {
     await this.db.runAsync('DELETE FROM shift_checkpoints');
     await this.db.runAsync('DELETE FROM server_time');
     await this.db.runAsync('DELETE FROM checkpoint_records');
+    // Fotos de incidentes rechazados: nunca se suben y la cola de fotos no las ve.
+    await this.db.runAsync(
+      'DELETE FROM incident_photos WHERE incident_id IN (SELECT id FROM pending_events WHERE reject_reason IS NOT NULL)',
+    );
     await this.db.runAsync("DELETE FROM sync_state WHERE key IN ('synced_until', 'last_sync_at')");
     if (!data) return;
     await this.db.runAsync(

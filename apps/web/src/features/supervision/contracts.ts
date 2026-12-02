@@ -36,7 +36,10 @@ export const shiftListSchema = z.array(
     status: shiftStatusSchema,
     syncStatus: syncStatusSchema.nullable(),
     assignment: z
-      .object({ guard: z.object({ firstName: z.string(), lastName: z.string() }).nullable() })
+      .object({
+        guardId: z.string().nullish(),
+        guard: z.object({ firstName: z.string(), lastName: z.string() }).nullable(),
+      })
       .nullable(),
     windows: z.record(z.string(), z.number()),
   }),
@@ -140,7 +143,7 @@ export const shiftLabels: Record<z.infer<typeof shiftStatusSchema>, string> = {
   in_progress: 'En curso',
   uncovered: 'Sin cobertura',
   closed: 'Cerrado',
-  auto_closed: 'Cerrado automáticamente',
+  auto_closed: 'Cierre automático',
   no_show: 'No presentado',
   without_guard: 'Sin vigilador',
   unassigned: 'Sin vigilador',
@@ -203,6 +206,20 @@ export function syncLabel(value: ShiftRow['syncStatus']) {
       return 'Completo';
     case 'cerrado_sin_datos':
       return 'Cerrado sin datos';
+  }
+}
+
+/** Lo mismo en el ancho de una columna; el texto completo va en el `title`. */
+export function shortSyncLabel(value: ShiftRow['syncStatus']) {
+  switch (value?.status) {
+    case 'sin_contacto':
+      return `Desde las ${time(value.since)}`;
+    case 'esperando_hasta':
+      return `Sincroniza hasta ${time(value.deadline)}`;
+    case 'sincronizando':
+      return `Quedan ${String(value.pendingCount)} eventos`;
+    default:
+      return syncLabel(value ?? null);
   }
 }
 

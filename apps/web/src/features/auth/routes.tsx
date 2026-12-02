@@ -1,13 +1,14 @@
 import { GraceBanner } from '../cuenta/grace-banner';
 import { AccountSuspendedGate } from '../cuenta/suspendida/account-suspended-gate';
 import { useAccountSuspension } from '../cuenta/suspendida/use-account-suspension';
-import { NotificationPreferencesPage } from '../avisos/notification-preferences-page';
+import { NotificationPreferencesPage } from '../notificaciones/notification-preferences-page';
 import { TrialBanner } from '../cuenta/trial-banner';
 import { Navigate, Outlet, Route, Routes } from 'react-router';
 import type { ReactNode } from 'react';
 import { USER_ROLE_LABELS } from '@garita/shared';
 import type { UserRole } from '@garita/shared';
 
+import { FloatingNotice } from '@/components/floating-notice';
 import { AppShell } from '@/components/app-shell';
 import type { NavSection } from '@/components/app-shell';
 import { useAuth } from './auth-context';
@@ -44,6 +45,7 @@ import { IncidentReportsPage } from '../reportes/incidentes/incident-reports-pag
 import { SubscriptionPage } from '../suscripcion/subscription-page';
 import { PrivacyPage, TermsPage } from '../legal/legal-pages';
 import { LegalAcceptanceGate } from '../legal/legal-acceptance-gate';
+import { FaqPage, PublicFaqPage } from '../ayuda/faq-page';
 import { SummaryPage } from '../resumen/summary-page';
 
 function Protected({ roles, children }: { roles: UserRole[]; children: ReactNode }) {
@@ -154,9 +156,10 @@ export function RoleLayout() {
             : []
       }
       accountLinks={[
-        ...(staff ? [{ path: '/avisos/preferencias', title: 'Preferencias de notificación' }] : []),
         ...(user.role === 'admin' ? [{ path: '/suscripcion', title: 'Suscripción y cobros' }] : []),
+        { path: '/ayuda', title: 'Preguntas frecuentes' },
       ]}
+      notificationsPath={staff ? '/preferencias' : undefined}
       alert={staff ? { path: '/alertas-panico', title: 'Pánico', count: panicCount } : undefined}
       notice={staff && !realtime.connected ? 'Reconectando…' : undefined}
       userName={`${user.firstName} ${user.lastName}`}
@@ -168,19 +171,11 @@ export function RoleLayout() {
         {realtime.announcement}
       </p>
       {realtime.incident && (
-        <div
-          role="status"
-          className="rounded-md border-[1.5px] border-info bg-info-soft p-3 text-sm text-info"
-        >
-          <span>{realtime.incident}</span>{' '}
-          <button
-            type="button"
-            className="font-semibold underline"
-            onClick={realtime.dismissIncident}
-          >
-            Cerrar
-          </button>
-        </div>
+        <FloatingNotice
+          key={realtime.incident.id}
+          text={realtime.incident.text}
+          onClose={realtime.dismissIncident}
+        />
       )}
       {(user.role === 'admin' || user.role === 'supervisor') && (
         <PanicBanner alerts={panic.data?.items ?? []} count={panic.data?.activeCount ?? 0} />
@@ -196,6 +191,21 @@ export function RoleLayout() {
   );
 }
 
+/**
+ * La ayuda sin sesión. Espera a verificar la sesión para no mostrar la vista pública a quien ya
+ * ingresó; con sesión, `/ayuda` vive dentro del layout del panel (ver `AppRoutes`).
+ */
+export function PublicFaqRoute() {
+  const { loading } = useAuth();
+  if (loading)
+    return (
+      <p role="status" className="p-6">
+        Verificando sesión…
+      </p>
+    );
+  return <PublicFaqPage />;
+}
+
 /** Las rutas de cada sección quedan protegidas por rol dentro del layout autenticado. */
 export function AppRoutes() {
   const { user } = useAuth();
@@ -206,6 +216,8 @@ export function AppRoutes() {
       <Route path="/activar" element={<ActivationPage />} />
       <Route path="/terminos" element={<TermsPage />} />
       <Route path="/privacidad" element={<PrivacyPage />} />
+      {/* Con sesión va dentro del layout: una segunda instancia cortaría el pánico y el tiempo real. */}
+      {!user && <Route path="/ayuda" element={<PublicFaqRoute />} />}
       <Route
         path="/"
         element={<Navigate to={user ? homePathForRole(user.role) : '/ingresar'} replace />}
@@ -217,6 +229,7 @@ export function AppRoutes() {
           </Protected>
         }
       >
+        {user && <Route path="/ayuda" element={<FaqPage />} />}
         <Route
           path="/supervision"
           element={
@@ -281,8 +294,9 @@ export function AppRoutes() {
             </Protected>
           }
         />
+        <Route path="/avisos/preferencias" element={<Navigate to="/preferencias" replace />} />
         <Route
-          path="/avisos/preferencias"
+          path="/preferencias"
           element={
             <Protected roles={['admin', 'supervisor']}>
               <NotificationPreferencesPage />

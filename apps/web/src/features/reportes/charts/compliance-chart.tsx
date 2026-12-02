@@ -48,7 +48,8 @@ export function ComplianceChart({
   percentage = false,
   evolution = false,
   onSelect,
-  fill = false,
+  actionLabel = 'Ver ventanas',
+  bare = false,
   className,
 }: {
   title: string;
@@ -56,8 +57,10 @@ export function ComplianceChart({
   percentage?: boolean;
   evolution?: boolean;
   onSelect?: (id: string) => void;
-  /** Barras estiradas al alto de la celda (cuando el gráfico vecino es más alto). */
-  fill?: boolean;
+  /** Qué hace `onSelect`, en el botón de cada fila de la tabla equivalente. */
+  actionLabel?: string;
+  /** Solo el gráfico, al alto de su caja: el título y la tabla equivalente ya están en la pantalla. */
+  bare?: boolean;
   className?: string;
 }) {
   const titleId = useId();
@@ -105,79 +108,91 @@ export function ComplianceChart({
       />
     </LineChart>
   );
+  // En bare el gráfico está oculto para lectores de pantalla: esta tabla es su texto alternativo (sin botones).
+  const table = (
+    <Table aria-labelledby={titleId} containerClassName="mt-2 max-h-64 overflow-auto">
+      <TableHeader className="sticky top-0 z-10">
+        <TableRow>
+          <TableHead className="px-3">Indicador</TableHead>
+          <TableHead className="px-3 text-right">
+            {percentage ? 'Cumplimiento' : 'Ventanas'}
+          </TableHead>
+          {onSelect && !bare && (
+            <TableHead className="px-3">
+              <span className="sr-only">Detalle</span>
+            </TableHead>
+          )}
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {data.map((row) => (
+          <TableRow key={row.id}>
+            <TableCell className="h-9 px-3 py-1">
+              {row.name}
+              {row.description && (
+                <span className="block text-muted-foreground">{row.description}</span>
+              )}
+            </TableCell>
+            <TableCell className="h-9 px-3 py-1 text-right tabular-nums">
+              {format(row.value)}
+            </TableCell>
+            {onSelect && !bare && (
+              <TableCell className="h-9 px-3 py-1 text-right">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    onSelect(row.id);
+                  }}
+                  aria-label={`${actionLabel}: ${row.name}`}
+                >
+                  {actionLabel}
+                </Button>
+              </TableCell>
+            )}
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
   return (
     <section aria-labelledby={titleId} className={cn('flex min-w-0 flex-col gap-2 p-4', className)}>
-      <h3 id={titleId} className="t-label text-muted-foreground">
+      <h3 id={titleId} className={bare ? 'sr-only' : 't-title'}>
         {title}
       </h3>
       {rows.length === 0 ? (
         <p className="text-muted-foreground">Sin datos para este período.</p>
       ) : evolution ? (
-        <div aria-hidden="true" className={cn('h-52 w-full min-w-0', onSelect && 'cursor-pointer')}>
-          <ResponsiveContainer width="100%" height="100%">
-            {lineChart}
-          </ResponsiveContainer>
+        <div
+          aria-hidden="true"
+          className={cn(
+            'relative w-full min-w-0',
+            bare ? 'min-h-52 flex-1' : 'h-52',
+            onSelect && 'cursor-pointer',
+          )}
+        >
+          {/* Fuera del flujo: sin esto el gráfico no se achica cuando se achica su caja. */}
+          <div className="absolute inset-0">
+            <ResponsiveContainer width="100%" height="100%">
+              {lineChart}
+            </ResponsiveContainer>
+          </div>
         </div>
       ) : (
         <div className="min-h-0 flex-1">
-          <BarList
-            rows={data}
-            percentage={percentage}
-            format={format}
-            onSelect={onSelect}
-            fill={fill}
-          />
+          <BarList rows={data} percentage={percentage} format={format} onSelect={onSelect} />
         </div>
       )}
-      <details>
-        <summary className="cursor-pointer text-sm font-semibold underline-offset-4 hover:underline">
-          Ver datos
-        </summary>
-        <Table aria-labelledby={titleId} containerClassName="mt-2 max-h-64 overflow-auto">
-          <TableHeader className="sticky top-0 z-10">
-            <TableRow>
-              <TableHead className="px-3">Indicador</TableHead>
-              <TableHead className="px-3 text-right">
-                {percentage ? 'Cumplimiento' : 'Ventanas'}
-              </TableHead>
-              {onSelect && (
-                <TableHead className="px-3">
-                  <span className="sr-only">Detalle</span>
-                </TableHead>
-              )}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {data.map((row) => (
-              <TableRow key={row.id}>
-                <TableCell className="h-9 px-3 py-1">
-                  {row.name}
-                  {row.description && (
-                    <span className="block text-muted-foreground">{row.description}</span>
-                  )}
-                </TableCell>
-                <TableCell className="h-9 px-3 py-1 text-right tabular-nums">
-                  {format(row.value)}
-                </TableCell>
-                {onSelect && (
-                  <TableCell className="h-9 px-3 py-1 text-right">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        onSelect(row.id);
-                      }}
-                      aria-label={`Ver ventanas: ${row.name}`}
-                    >
-                      Ver ventanas
-                    </Button>
-                  </TableCell>
-                )}
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </details>
+      {bare ? (
+        rows.length > 0 && <div className="sr-only">{table}</div>
+      ) : (
+        <details>
+          <summary className="cursor-pointer text-sm font-semibold underline-offset-4 hover:underline">
+            Ver datos
+          </summary>
+          {table}
+        </details>
+      )}
     </section>
   );
 }

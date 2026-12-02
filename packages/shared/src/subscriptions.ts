@@ -54,10 +54,6 @@ export const guardSelectionRequiredSchema = z.object({
 });
 export type GuardSelectionRequired = z.infer<typeof guardSelectionRequiredSchema>;
 
-export const subscriptionQuerySchema = z.object({
-  chargePage: z.coerce.number().int().min(1).default(1),
-});
-
 export const createSubscriptionRequestSchema = z
   .object({
     planId: z.string().min(1),
@@ -97,6 +93,8 @@ export const subscriptionChargeResponseSchema = z.object({
   status: z.enum(SUBSCRIPTION_CHARGE_STATUSES),
   statusDetail: z.string().nullable(),
   chargedAt: z.string().nullable(),
+  /** Cuándo se generó: la fecha de un cobro que todavía no se hizo. */
+  createdAt: z.string().optional(),
 });
 export type SubscriptionChargeResponse = z.infer<typeof subscriptionChargeResponseSchema>;
 
@@ -114,9 +112,7 @@ export const subscriptionResponseSchema = z.object({
       /** Set when the admin cancelled: service runs until this date, then the subscription ends. */
       cancelAt: z.string().nullable(),
       charges: z.array(subscriptionChargeResponseSchema),
-      chargePage: z.number().int().optional(),
-      hasMoreCharges: z.boolean().optional(),
-      /** Over the whole history, not only the page of charges in this response. */
+      /** Over the whole history, not only the charges in this response. */
       hasApprovedCharge: z.boolean().optional(),
     })
     .nullable(),

@@ -53,7 +53,7 @@ export function GraceActions() {
   return (
     <Card>
       <CardHeader>
-        <h2 className="text-title">Regularizar el cobro</h2>
+        <h2 className="t-title">Regularizar el cobro</h2>
       </CardHeader>
       <CardContent className="space-y-4">
         <p>En Mercado Pago, ingresá a Suscripciones, elegí Garita y cambiá el medio de pago.</p>

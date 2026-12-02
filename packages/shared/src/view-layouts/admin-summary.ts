@@ -6,7 +6,7 @@ const period = z.enum(['7d', '30d']).default('30d');
 const none = z.object({});
 const ranking = z.object({
   sort: z.enum(['worst', 'name']).default('worst'),
-  limit: z.enum(['5', '10', 'all']).default('5'),
+  limit: z.enum(['5', '10', 'all']).default('10'),
 });
 
 /**

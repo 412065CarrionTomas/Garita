@@ -1,10 +1,11 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { apiGet, apiPatch, apiPost } from '@/lib/api-client';
+import { ApiError, apiGet, apiPatch, apiPost } from '@/lib/api-client';
 import { renderWithQueryClient } from '@/test/render';
 import { SchedulePreviewTable, WeekdaySelector } from './schedule-form-dialog';
-import { ScheduleResult, SchedulesPage } from './schedules-page';
+import { numericPeriod, scheduleResultText } from './schedule-format';
+import { SchedulesPage } from './schedules-page';
 
 jest.mock('@/lib/api-client', () => ({
   apiGet: jest.fn(),
@@ -47,6 +48,8 @@ const preview = {
       ],
     },
   ],
+  skippedDates: ['2030-10-04'],
+  roundsWithoutWindows: ['round'],
   uncoveredWindows: [
     {
       roundId: 'round',
@@ -125,15 +128,19 @@ it('resume la vista previa: conflictos primero y ventanas con el nombre de la ro
   );
   expect(screen.getByText(/Conflicto: no se generará 1 turno/)).toBeInTheDocument();
   expect(screen.getByText(/el vigilador ya tiene un turno de/)).toBeInTheDocument();
-  expect(screen.getByText(/Podés confirmar igualmente/)).toBeInTheDocument();
+  expect(screen.getByText(/ventanas que ningún turno cubre/)).toBeInTheDocument();
+  expect(screen.getByText(/El turno de hoy no se genera/)).toBeInTheDocument();
+  expect(screen.getByText(/Sin ventanas en este horario/)).toHaveTextContent('Perimetral');
   expect(screen.getByText(/04:00–07:00 · Perimetral/)).toBeInTheDocument();
 });
 
 it('informa los generados, afectados y conservados', () => {
-  render(<ScheduleResult result={result} />);
-  expect(screen.getByRole('status')).toHaveTextContent(
-    '1 turnos generados, 1 afectados y 1 conservados',
-  );
+  expect(scheduleResultText(result)).toContain('1 turnos generados, 1 afectados y 1 conservados');
+});
+
+it('escribe la vigencia en el ancho de la columna, con año solo si no es el actual', () => {
+  expect(numericPeriod('2026-10-27', '2027-01-06', 2026)).toBe('27/10 – 6/1/27');
+  expect(numericPeriod('2026-11-01', '2026-12-09', 2026)).toBe('1/11 – 9/12');
 });
 
 it('muestra la semana tipo, la vigencia y los turnos de cada programación', async () => {
@@ -154,7 +161,18 @@ it('filtra por vencer desde el resumen y guarda el filtro en la URL', async () =
   expect(window.location.search).toContain('estado=por_vencer');
   await waitFor(() => {
     expect(apiGet).toHaveBeenCalledWith(
-      '/programaciones-turnos?estado=por_vencer&pagina=1&porPagina=20',
+      '/programaciones-turnos?estado=por_vencer&pagina=1&porPagina=10',
+      expect.anything(),
+    );
+  });
+});
+
+it('la búsqueda de la URL se recorta a 100 caracteres sin espacios en los extremos', async () => {
+  window.history.replaceState({}, '', `/programaciones-turnos?q=%20${'c'.repeat(120)}`);
+  renderWithQueryClient(<SchedulesPage />);
+  await waitFor(() => {
+    expect(apiGet).toHaveBeenCalledWith(
+      `/programaciones-turnos?q=${'c'.repeat(100)}&pagina=1&porPagina=10`,
       expect.anything(),
     );
   });
@@ -245,6 +263,104 @@ it('extender empieza el día siguiente al fin actual', async () => {
   await user.click(screen.getByRole('menuitem', { name: 'Extender' }));
   expect(screen.getByLabelText('Nueva fecha final incluida')).toHaveAttribute('min', '2030-10-31');
   expect(screen.getByText(/Se agregan turnos desde el 31 oct/)).toBeInTheDocument();
+});
+
+it('con un horario que corta una vuelta no pide la vista previa y sugiere las horas válidas', async () => {
+  const fallback = jest.mocked(apiGet).getMockImplementation();
+  if (!fallback) throw new Error('Falta el mock de consultas');
+  jest.mocked(apiGet).mockImplementation((path, schema) =>
+    path.includes('/rondas')
+      ? Promise.resolve([
+          {
+            id: 'round',
+            name: 'Perimetral',
+            status: 'active',
+            currentVersion: {
+              windowStartLocal: '22:00',
+              windowEndLocal: '06:00',
+              frequencyMinutes: 120,
+            },
+          },
+        ] as never)
+      : fallback(path, schema),
+  );
+  renderWithQueryClient(<SchedulesPage />);
+  const user = userEvent.setup();
+  await openMenu(user);
+  await user.click(screen.getByRole('menuitem', { name: 'Modificar' }));
+  const panel = await screen.findByRole('dialog', { name: 'Modificar programación' });
+  fireEvent.change(within(panel).getByLabelText('Hora de inicio'), {
+    target: { value: '23:00' },
+  });
+  expect(
+    await within(panel).findByText('El turno corta la vuelta 22:00–00:00 de la ronda Perimetral.'),
+  ).toBeInTheDocument();
+  expect(within(panel).getByText('Corregí el horario para calcular los turnos.')).toBeVisible();
+  expect(within(panel).getByRole('button', { name: 'Confirmar modificación' })).toBeDisabled();
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(apiPost).not.toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ startTime: '23:00' }),
+    expect.anything(),
+    expect.anything(),
+    expect.anything(),
+  );
+  await user.click(
+    within(panel).getByRole('button', { name: /^Empezar el turno a las 00:00 \(ronda / }),
+  );
+  expect(within(panel).getByLabelText('Hora de inicio')).toHaveValue('00:00');
+  expect(within(panel).queryByText(/El turno corta la vuelta/)).not.toBeInTheDocument();
+});
+
+it('sin las rondas no pide la vista previa ni dice que está calculando', async () => {
+  const fallback = jest.mocked(apiGet).getMockImplementation();
+  if (!fallback) throw new Error('Falta el mock de consultas');
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path, schema) =>
+      path.includes('/rondas') ? Promise.reject(new Error('Sin conexión')) : fallback(path, schema),
+    );
+  renderWithQueryClient(<SchedulesPage />);
+  const user = userEvent.setup();
+  await openMenu(user);
+  await user.click(screen.getByRole('menuitem', { name: 'Modificar' }));
+  const panel = await screen.findByRole('dialog', { name: 'Modificar programación' });
+  expect(await within(panel).findByText(/No se pudieron cargar las rondas/)).toBeVisible();
+  expect(within(panel).queryByText('Calculando los turnos…')).not.toBeInTheDocument();
+  expect(apiPost).not.toHaveBeenCalled();
+});
+
+it('al extender una programación desalineada explica que hay que modificar el horario', async () => {
+  jest.mocked(apiPost).mockRejectedValueOnce(
+    Object.assign(new ApiError('desalineado'), {
+      status: 400,
+      body: {
+        code: 'SHIFT_MISALIGNED_WITH_ROUND',
+        message: 'El turno corta la vuelta 04:00–06:00 de la ronda Perimetral',
+        misaligned: [
+          {
+            roundId: 'round',
+            roundName: 'Perimetral',
+            border: 'end',
+            label: '04:00–06:00',
+            previousBorderUtc: '2030-11-01T07:00:00.000Z',
+            nextBorderUtc: '2030-11-01T09:00:00.000Z',
+          },
+        ],
+      },
+    }),
+  );
+  renderWithQueryClient(<SchedulesPage />);
+  const user = userEvent.setup();
+  await openMenu(user);
+  await user.click(screen.getByRole('menuitem', { name: 'Extender' }));
+  fireEvent.change(screen.getByLabelText('Nueva fecha final incluida'), {
+    target: { value: '2030-11-06' },
+  });
+  await user.click(screen.getByRole('button', { name: 'Confirmar' }));
+  expect(await screen.findByText(/modificá el horario antes de extenderla/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Modificar programación' }));
+  expect(await screen.findByRole('dialog', { name: 'Modificar programación' })).toBeVisible();
 });
 
 it('con las fechas al revés explica qué corregir en lugar de esperar la vista previa', async () => {

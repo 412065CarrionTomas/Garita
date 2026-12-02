@@ -31,9 +31,9 @@ Las escrituras se ejecutan con aislamiento serializable; se bloquea la fila de l
 
 ## Validación, conflictos y cobertura
 
-`ShiftsService.loadValidation` obtiene por lote predio, vigilador y rondas; `validatePrepared` aplica las mismas reglas a cada turno sin repetir consultas: predio activo y asignado al supervisor, vigilador activo o con invitación pendiente, rondas activas del predio y al menos una ventana que termine dentro del turno. Los esquemas de HU-09 controlan duración y rondas duplicadas.
+`ShiftsService.loadValidation` obtiene por lote predio, vigilador y rondas; `validatePrepared` aplica las mismas reglas a cada turno sin repetir consultas: predio activo y asignado al supervisor, vigilador activo o con invitación pendiente, rondas activas del predio y al menos una ventana que termine dentro del turno y ningún borde dentro de una ventana (`SHIFT_MISALIGNED_WITH_ROUND`). Una programación anterior a esa regla con un horario desalineado no se puede extender hasta modificar su horario. Los esquemas de HU-09 controlan duración y rondas duplicadas.
 
-Los conflictos se leen de las asignaciones activas del vigilador de la empresa, incluyendo otros predios. Cada candidato informa el ID y el intervalo del turno con el que se superpone; los conflictivos se omiten al confirmar. Se calculan las ventanas de los días de inicio y del anterior con las funciones de HU-09; `findUncoveredWindows` considera también los otros turnos del predio. Las ventanas sin cubrir son advertencias y permiten confirmar.
+Los conflictos se leen de las asignaciones activas del vigilador de la empresa, incluyendo otros predios. Cada candidato informa el ID y el intervalo del turno con el que se superpone; los conflictivos se omiten al confirmar. Se calculan las ventanas desde el día anterior al inicio hasta el día de fin con las funciones de HU-09; `findUncoveredWindows` considera también los otros turnos del predio. Las ventanas sin cubrir son advertencias y permiten confirmar.
 
 ## Regeneración y cancelación
 

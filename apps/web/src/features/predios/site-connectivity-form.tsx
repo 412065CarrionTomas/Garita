@@ -8,6 +8,7 @@ import {
 } from '@garita/shared';
 import { apiPut } from '@/lib/api-client';
 import { errorMessage } from '@/lib/error-message';
+import { FloatingNotice } from '@/components/floating-notice';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -187,9 +188,12 @@ export function SiteConnectivityForm({
           {save.isPending ? 'Guardando…' : 'Guardar conectividad'}
         </Button>
         {save.isSuccess && (
-          <p role="status" className="text-sm text-success">
-            Conectividad guardada
-          </p>
+          <FloatingNotice
+            text="Conectividad guardada."
+            onClose={() => {
+              save.reset();
+            }}
+          />
         )}
       </div>
     </form>

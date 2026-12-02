@@ -119,6 +119,7 @@ describe('HU-43 HTTP: permissions, started shifts and full-cycle recovery', () =
       .overrideProvider(FIREBASE_IDENTITY_PROVIDER)
       .useValue({
         verifyIdToken: (uid: string) => Promise.resolve({ uid }),
+        setEmail: () => Promise.resolve(),
         setDisabled: jest.fn(),
         revokeRefreshTokens: jest.fn(),
       })
@@ -156,7 +157,8 @@ describe('HU-43 HTTP: permissions, started shifts and full-cycle recovery', () =
         data: {
           companyId,
           name: 'Cliente HU43',
-          contactName: 'Contacto',
+          firstName: 'Contacto',
+          lastName: 'Prueba',
           phone: '+5493511234567',
           email: 'cliente@example.invalid',
         },

@@ -22,6 +22,7 @@ import {
   type FieldRepository,
   type LocalCheckpointRecord,
 } from '@/lib/db/database';
+import { holdEvent, releaseEvent } from '@/lib/cola/held-events';
 import { scheduleSyncRetry, notifySyncState } from '@/lib/cola/sync-service';
 import { getCurrentLocation, LocationError } from '@/lib/location';
 import { readClock } from '@/lib/clock/clock';
@@ -92,6 +93,15 @@ function generateUuid(): string {
   });
 }
 
+const NO_LOCATION: FieldLocation = {
+  status: 'unverifiable',
+  latitude: null,
+  longitude: null,
+  accuracyMeters: null,
+  simulation: 'unavailable',
+  takenAt: null,
+};
+
 async function readLocation(timeoutMs = 5000): Promise<FieldLocation> {
   let permission: FieldPermissionState;
   try {
@@ -136,14 +146,7 @@ async function readLocation(timeoutMs = 5000): Promise<FieldLocation> {
         takenAt: null,
       });
     }
-    return fieldLocationSchema.parse({
-      status: 'unverifiable',
-      latitude: null,
-      longitude: null,
-      accuracyMeters: null,
-      simulation: 'unavailable',
-      takenAt: null,
-    });
+    return NO_LOCATION;
   }
 }
 
@@ -182,6 +185,7 @@ export function setScanActionsForTesting(next: Partial<ScanActionsDependencies>)
 
 export function resetScanActionsForTesting(): void {
   overrides = {};
+  deliveries = Promise.resolve();
 }
 
 function deps(): ScanActionsDependencies {
@@ -225,7 +229,6 @@ export async function processScan(
 
   if (!parsed.valid) {
     const recordId = d.uuid();
-    const location = await d.location(method === 'nfc' ? 1500 : 5000);
     const phoneNfc = await d.nfc();
     const occurredAtDevice = now.toISOString();
 
@@ -237,28 +240,20 @@ export async function processScan(
       scannedValue,
       ...(sdmMessage ? { sdmMessage } : {}),
       occurredAtDevice,
-      location,
+      location: NO_LOCATION,
       phoneNfc,
     };
 
     const repository = await d.repository();
-    await repository.addPendingEvent({
-      id: recordId,
-      type: 'checkpoint_record',
-      payload: requestPayload,
-      occurredAtDevice,
-      createdAt: now.toISOString(),
-    });
-
     const attempt: ScanActionResult = {
       status: 'invalid_attempt',
       reason: parsed.reason,
       message: parsed.message,
       recordId,
     };
-    onSaved?.(attempt);
-
-    const response = await deliverScan(requestPayload, repository, d);
+    const response = await saveAndDeliver(requestPayload, now, repository, d, async () => {
+      onSaved?.(attempt);
+    });
     return response ? serverScanResult(response, shiftData, attempt) : attempt;
   }
 
@@ -312,7 +307,6 @@ export async function processScan(
   if (method === 'qr') await d.feedback();
 
   const recordId = d.uuid();
-  const location = await d.location(method === 'nfc' ? 1500 : 5000);
   const phoneNfc = await d.nfc();
   const occurredAtDevice = now.toISOString();
 
@@ -339,17 +333,9 @@ export async function processScan(
     scannedValue,
     ...(sdmMessage ? { sdmMessage } : {}),
     occurredAtDevice,
-    location,
+    location: NO_LOCATION,
     phoneNfc,
   };
-
-  await repository.addPendingEvent({
-    id: recordId,
-    type: 'checkpoint_record',
-    payload: requestPayload,
-    occurredAtDevice,
-    createdAt: now.toISOString(),
-  });
 
   const saved: ScanActionResult = isCounted
     ? {
@@ -367,12 +353,84 @@ export async function processScan(
         checkpointName: checkpoint.name,
         recordId,
       };
-  if (method === 'nfc') await d.feedback();
-  onSaved?.(saved);
-
-  notifySyncState();
-  const response = await deliverScan(requestPayload, repository, d);
+  const response = await saveAndDeliver(requestPayload, now, repository, d, async () => {
+    if (method === 'nfc') await d.feedback();
+    onSaved?.(saved);
+    notifySyncState();
+  });
   return response ? serverScanResult(response, shiftData, saved) : saved;
+}
+
+// Se envían en el orden en que se escanearon: el servidor compara cada lectura con la anterior.
+let deliveries: Promise<unknown> = Promise.resolve();
+
+/** Guarda la lectura y confirma enseguida; la ubicación se completa antes de enviarla. */
+async function saveAndDeliver(
+  request: CheckpointRecordRequest,
+  now: Date,
+  repository: FieldRepository,
+  d: ScanActionsDependencies,
+  confirm: () => Promise<void>,
+): Promise<CheckpointRecordResponse | null> {
+  const locating = d.location().catch(() => NO_LOCATION);
+  const complete = async (): Promise<CheckpointRecordRequest> => {
+    try {
+      const located = { ...request, location: await locating };
+      await repository.updatePendingEventPayload(request.recordId, located);
+      return located;
+    } catch {
+      // Queda guardada sin ubicación: se envía lo mismo que hay en la base.
+      return request;
+    }
+  };
+  holdEvent(request.recordId);
+  try {
+    await repository.addPendingEvent({
+      id: request.recordId,
+      type: 'checkpoint_record',
+      payload: request,
+      occurredAtDevice: request.occurredAtDevice,
+      createdAt: now.toISOString(),
+    });
+  } catch (error) {
+    releaseEvent(request.recordId);
+    throw error;
+  }
+  const completing = complete();
+  const previous = deliveries;
+  const delivery = (async () => {
+    try {
+      const located = await completing;
+      await previous;
+      return await deliverScan(located, repository, d);
+    } finally {
+      // Retenida hasta el final: así la cola no manda en paralelo esta lectura ni lo posterior.
+      releaseEvent(request.recordId);
+    }
+  })();
+  deliveries = delivery.catch(() => undefined);
+  await confirm();
+  return delivery;
+}
+
+const SEND_TIMEOUT_MS = 15_000;
+
+/** Una conexión colgada no puede dejar la cola retenida; si llega tarde, el reenvío es idempotente. */
+async function sendInTime(
+  request: CheckpointRecordRequest,
+  d: ScanActionsDependencies,
+): Promise<CheckpointRecordResponse> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      d.send(request),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('El envío tardó demasiado')), SEND_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const pendingClockSchema = z.object({
@@ -384,9 +442,20 @@ async function deliverScan(
   repository: FieldRepository,
   d: ScanActionsDependencies,
 ): Promise<CheckpointRecordResponse | null> {
+  // Se libera antes de avisar: si no, la cola podría correr con la lectura todavía retenida.
+  const resync = () => {
+    releaseEvent(request.recordId);
+    d.triggerSync();
+  };
   try {
-    if (request.clock?.timeStatus !== 'pending' && (await d.online())) {
-      const response = await d.send(request);
+    // Con algo anterior sin enviar, va todo por la cola, que respeta el orden.
+    const [next] = await repository.listPendingEvents({ limit: 1 });
+    if (
+      next?.id === request.recordId &&
+      request.clock?.timeStatus !== 'pending' &&
+      (await d.online())
+    ) {
+      const response = await sendInTime(request, d);
       await applyCheckpointRecordResponse(repository, request, response);
       await repository.markPendingEventSent(request.recordId);
       const pending = await repository.listPendingEvents();
@@ -402,13 +471,13 @@ async function deliverScan(
       if (syncedUntil) await repository.setSyncMeta('synced_until', syncedUntil);
       await repository.setSyncMeta('last_sync_at', d.now().toISOString());
       notifySyncState();
-      if (pending.length > 0) d.triggerSync();
+      if (pending.length > 0) resync();
       return response;
     }
   } catch {
     // El evento persiste hasta que la cola confirme la entrega.
   }
-  d.triggerSync();
+  resync();
   return null;
 }
 

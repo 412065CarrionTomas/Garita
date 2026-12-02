@@ -7,6 +7,9 @@ import {
 
 interface GaritaNativeModule {
   getCurrentLocation(options: { timeoutMs: number }): Promise<unknown>;
+  // Ausentes en iOS y en builds anteriores a la 1.2.0 del módulo.
+  startLocationUpdates?(): Promise<void>;
+  stopLocationUpdates?(): Promise<void>;
   getCapabilities(): Promise<NativeModuleCapabilities>;
 }
 
@@ -39,7 +42,8 @@ export async function getCurrentLocation(
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   try {
     const result = await Promise.race([
-      nativeModule.getCurrentLocation({ timeoutMs }),
+      // El módulo responde antes que este límite: al vencer entrega la mejor posición que tenga.
+      nativeModule.getCurrentLocation({ timeoutMs: Math.max(100, timeoutMs - 300) }),
       new Promise<never>((_, reject) => {
         timeoutId = setTimeout(
           () =>
@@ -67,6 +71,29 @@ export async function getCurrentLocation(
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
   }
+}
+
+let retained = 0;
+
+/** Mantiene lista la ubicación (en memoria del celular) hasta que se llame a lo que devuelve. */
+export function retainLocationUpdates(): () => void {
+  const run = (action: 'startLocationUpdates' | 'stopLocationUpdates') => {
+    try {
+      // Si falla, cada lectura pide su posición como siempre.
+      void (moduleOverride ?? loadModule())[action]?.().catch(() => undefined);
+    } catch {
+      // Sin módulo nativo (Expo Go o web) no hay nada que mantener.
+    }
+  };
+  let released = false;
+  retained += 1;
+  if (retained === 1) run('startLocationUpdates');
+  return () => {
+    if (released) return;
+    released = true;
+    retained -= 1;
+    if (retained === 0) run('stopLocationUpdates');
+  };
 }
 
 export async function getLocationCapabilities(): Promise<NativeModuleCapabilities> {

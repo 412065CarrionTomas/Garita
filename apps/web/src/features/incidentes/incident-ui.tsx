@@ -60,24 +60,7 @@ export function shortcutsBlocked(event: KeyboardEvent) {
   return typing || document.querySelector('[role="dialog"]') !== null;
 }
 
-const yearIn = (value: Date, timeZone: string) =>
-  new Intl.DateTimeFormat('en', { timeZone, year: 'numeric' }).format(value);
-
-/** "24/11 08:06"; con año solo si no es el actual en la zona de la empresa. */
-export function shortDateTime(value: Date, timeZone: string) {
-  const sameYear = yearIn(value, timeZone) === yearIn(new Date(), timeZone);
-  return value.toLocaleString('es-AR', {
-    timeZone,
-    day: '2-digit',
-    month: '2-digit',
-    ...(sameYear ? {} : { year: 'numeric' }),
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  });
-}
-export const fullDateTime = (value: Date, timeZone: string) =>
-  value.toLocaleString('es-AR', { timeZone, hourCycle: 'h23' });
+export { fullDateTime, shortDateTime } from '@/lib/format-date';
 
 /** Antigüedad legible: "hace 40 min", "hace 27 h", "hace 3 d". */
 export function ageText(ms: number) {

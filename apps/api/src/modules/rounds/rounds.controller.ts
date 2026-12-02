@@ -64,7 +64,11 @@ export class RoundsController {
   @ApiResponse({ status: 403 })
   @ApiResponse({ status: 404 })
   @ApiResponse({ status: 409 })
-  @ApiResponse({ status: 422, description: 'Secciones sin calcular; reenviar con allowStraight' })
+  @ApiResponse({
+    status: 422,
+    description:
+      'Secciones sin calcular (reenviar con allowStraight), turnos que quedan sin ventanas (allowShiftsWithoutWindows) o turnos que quedan cortando una vuelta (allowMisalignedShifts)',
+  })
   update(@Param('id') id: string, @Body() body: unknown, @CurrentUser() user: AuthenticatedUser) {
     const parsed = roundInputSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);

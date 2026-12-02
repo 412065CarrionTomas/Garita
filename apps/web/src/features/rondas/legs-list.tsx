@@ -141,7 +141,7 @@ export function LegsList({
                       </span>
                       <span
                         className={cn(
-                          'flex items-center gap-1 text-xs',
+                          'flex items-center gap-1 text-sm',
                           warn ? 'text-warning' : 'text-muted-foreground',
                         )}
                       >
@@ -205,7 +205,7 @@ export function LegsList({
                               onClick={() => {
                                 onSelect({ kind: 'via', l, s, i });
                               }}
-                              className="flex min-w-0 flex-1 items-center gap-2 py-0.5 text-left text-xs text-muted-foreground hover:text-foreground"
+                              className="flex min-w-0 flex-1 items-center gap-2 py-0.5 text-left text-sm text-muted-foreground hover:text-foreground"
                             >
                               <span className="font-cond w-5 text-right font-semibold text-foreground tabular-nums">
                                 {i + 1}

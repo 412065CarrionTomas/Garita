@@ -86,6 +86,7 @@ describe('HU-29 por HTTP (Mercado Pago simulado)', () => {
       .overrideProvider(FIREBASE_IDENTITY_PROVIDER)
       .useValue({
         verifyIdToken: (token: string) => Promise.resolve({ uid: token }),
+        setEmail: () => Promise.resolve(),
         setDisabled: jest.fn(),
         revokeRefreshTokens: jest.fn(),
       })
@@ -158,7 +159,8 @@ describe('HU-29 por HTTP (Mercado Pago simulado)', () => {
       data: {
         companyId,
         name: 'HU29',
-        contactName: 'Contacto',
+        firstName: 'Contacto',
+        lastName: 'Prueba',
         phone: '+541112345678',
         email: `${prefix}@example.invalid`,
       },
@@ -386,19 +388,18 @@ describe('HU-29 por HTTP (Mercado Pago simulado)', () => {
         status: 'approved' as const,
       })),
     });
-    const get = async (token: string, suffix = '') =>
+    const get = async (token: string) =>
       subscriptionResponseSchema.parse(
         (
           await request(app.getHttpServer())
-            .get(`/api/v1/suscripcion${suffix}`)
+            .get('/api/v1/suscripcion')
             .set('Authorization', `Bearer ${token}`)
             .expect(200)
         ).body,
       );
     const first = await get(adminId);
-    expect(first.subscription).toMatchObject({ status: 'authorized', hasMoreCharges: true });
-    expect(first.subscription?.charges).toHaveLength(24);
-    expect((await get(adminId, '?chargePage=2')).subscription?.charges).toHaveLength(1);
+    expect(first.subscription).toMatchObject({ status: 'authorized' });
+    expect(first.subscription?.charges).toHaveLength(25);
     expect((await get(`${prefix}-south-admin`)).subscription).toBeNull();
   });
 

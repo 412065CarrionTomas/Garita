@@ -4,6 +4,7 @@ import { SitesService } from './sites.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { TenantResourceService } from '../auth/tenant-resource.service';
 import type { ShiftExecutionService } from '../shift-execution/shift-execution.service';
+import type { UsersService } from '../users/users.service';
 import type { FirebaseIdentityProvider } from '../auth/auth.types';
 
 function setup() {
@@ -16,6 +17,10 @@ function setup() {
       create: jest.fn(),
     },
     client: {
+      findUniqueOrThrow: jest
+        .fn()
+        .mockResolvedValue({ id: 'client', email: 'old@example.invalid' }),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       update: jest.fn().mockResolvedValue({ id: 'client' }),
       count: jest.fn().mockResolvedValue(7),
       findMany: jest.fn().mockResolvedValue([]),
@@ -26,6 +31,8 @@ function setup() {
         { id: 'u1', firebaseUid: 'f1' },
         { id: 'u2', firebaseUid: 'f2' },
       ]),
+      findFirst: jest.fn().mockResolvedValue(null),
+      update: jest.fn().mockResolvedValue({ status: 'invitation_pending' }),
       updateMany: jest.fn(),
     },
     shift: {
@@ -40,7 +47,9 @@ function setup() {
     nfcTag: { updateMany: jest.fn() },
   };
   let inTransaction = false;
+  const systemUser = { findFirst: jest.fn().mockResolvedValue(null) };
   const prisma = {
+    systemPrisma: { user: systemUser },
     tenantPrisma: {
       ...db,
       $transaction: async (action: (tx: typeof db) => unknown) => {
@@ -61,7 +70,14 @@ function setup() {
   const weekly = { countForSite: jest.fn().mockResolvedValue(0), terminateForSites: jest.fn() };
   const progress = { closeForSites: jest.fn() };
   const execution = { notifyGuardToLeaveAfterCommit: jest.fn() };
+  const users = {
+    create: jest.fn(),
+    reactivate: jest.fn(),
+    resend: jest.fn().mockResolvedValue({ invitationStatus: 'sent' }),
+    detail: jest.fn().mockResolvedValue({ status: 'active' }),
+  };
   const firebase = {
+    setEmail: jest.fn(() => Promise.resolve()),
     setDisabled: jest.fn(() => {
       expect(inTransaction).toBe(false);
       return Promise.resolve();
@@ -79,15 +95,16 @@ function setup() {
     progress,
     execution as unknown as ShiftExecutionService,
     firebase as unknown as FirebaseIdentityProvider,
+    users as unknown as UsersService,
   );
-  return { service, db, resources, firebase };
+  return { service, db, resources, firebase, users, systemUser };
 }
 describe('SitesService audit regressions', () => {
   it('pagina clientes buscando cada palabra y no ordena por predios al supervisor', async () => {
     const { service, db } = setup();
-    db.client.count.mockResolvedValueOnce(4).mockResolvedValueOnce(3);
+    db.client.count.mockResolvedValueOnce(14).mockResolvedValueOnce(3);
     const page = await service.listClients(
-      { buscar: ' ferreyra  peralta ', orden: 'predios', pagina: 2, porPagina: 5 },
+      { buscar: ' ferreyra  peralta ', orden: 'predios', pagina: 2, porPagina: 10 },
       { role: 'supervisor', userId: 'sup' } as never,
     );
     const args = (db.client.findMany.mock.calls as unknown[][])[0]?.[0] as {
@@ -98,11 +115,11 @@ describe('SitesService audit regressions', () => {
     };
     expect(args.where.AND).toHaveLength(2);
     expect(args.where.AND[1]?.OR).toContainEqual({
-      contactName: { contains: 'peralta', mode: 'insensitive' },
+      lastName: { contains: 'peralta', mode: 'insensitive' },
     });
     expect(args.orderBy).toEqual([{ name: 'asc' }, { id: 'asc' }]);
-    expect(args).toMatchObject({ skip: 5, take: 5 });
-    expect(page).toMatchObject({ total: 7, paginas: 2, resumen: { active: 4, inactive: 3 } });
+    expect(args).toMatchObject({ skip: 10, take: 10 });
+    expect(page).toMatchObject({ total: 17, paginas: 2, resumen: { active: 14, inactive: 3 } });
   });
 
   it('ordena por predios descendente desempatando A–Z, y al supervisor solo por nombre', async () => {
@@ -192,6 +209,120 @@ describe('SitesService audit regressions', () => {
   });
 });
 
+describe('contacto único del cliente', () => {
+  const contact = {
+    id: 'u1',
+    firebaseUid: 'f1',
+    email: 'old@example.invalid',
+    status: 'invitation_pending',
+  };
+  const input = {
+    name: 'Cliente',
+    firstName: 'Ana',
+    lastName: 'Paz',
+    phone: '+541112345678',
+    email: 'new@example.invalid',
+    taxId: '',
+  };
+
+  it('al corregir el correo cambia el login, anula el enlace anterior y reenvía si está pendiente', async () => {
+    const { service, db, firebase, users } = setup();
+    db.user.findFirst.mockResolvedValue(contact);
+    await expect(service.updateClient('client', input, 'admin')).resolves.toMatchObject({
+      invitationStatus: 'sent',
+    });
+    expect(firebase.setEmail).toHaveBeenCalledWith('f1', 'new@example.invalid');
+    expect(db.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ email: 'new@example.invalid' }) as unknown,
+      }),
+    );
+    expect(db.invitation.updateMany).toHaveBeenCalled();
+    expect(users.resend).toHaveBeenCalledWith('u1', 'admin');
+    expect(db.client.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ taxId: null, position: null }) as unknown,
+      }),
+    );
+  });
+
+  it('no reenvía si la cuenta ya está activa ni toca Firebase si el correo no cambia', async () => {
+    const { service, db, firebase, users } = setup();
+    db.user.findFirst.mockResolvedValue({ ...contact, status: 'active' });
+    db.user.update.mockResolvedValue({ ...contact, status: 'active' });
+    await service.updateClient('client', input, 'admin');
+    expect(users.resend).not.toHaveBeenCalled();
+    firebase.setEmail.mockClear();
+    await service.updateClient('client', { ...input, email: contact.email }, 'admin');
+    expect(firebase.setEmail).not.toHaveBeenCalled();
+  });
+
+  it('no reenvía si activó su cuenta durante la edición ni cambia el acceso por mayúsculas', async () => {
+    const { service, db, firebase, users } = setup();
+    db.user.findFirst.mockResolvedValue(contact);
+    db.user.update.mockResolvedValueOnce({ ...contact, status: 'active' });
+    await expect(service.updateClient('client', input, 'admin')).resolves.toMatchObject({
+      invitationStatus: null,
+    });
+    firebase.setEmail.mockClear();
+    db.user.findFirst.mockResolvedValue({ ...contact, email: 'OLD@example.invalid' });
+    await service.updateClient('client', { ...input, email: 'old@example.invalid' }, 'admin');
+    expect(firebase.setEmail).not.toHaveBeenCalled();
+    expect(users.resend).not.toHaveBeenCalled();
+  });
+
+  it('rechaza un correo en uso y restaura Firebase si falla la base', async () => {
+    const { service, db, firebase, systemUser } = setup();
+    db.user.findFirst.mockResolvedValue(contact);
+    systemUser.findFirst.mockResolvedValueOnce({ id: 'otro' });
+    await expect(service.updateClient('client', input, 'admin')).rejects.toMatchObject({
+      status: 409,
+    });
+    expect(systemUser.findFirst).toHaveBeenCalledWith({
+      where: { email: { in: [input.email], mode: 'insensitive' } },
+    });
+    expect(firebase.setEmail).not.toHaveBeenCalled();
+    db.client.update.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('dup', {
+        code: 'P2002',
+        clientVersion: 'x',
+        meta: { target: ['companyId', 'taxId'] },
+      }),
+    );
+    await expect(service.updateClient('client', input, 'admin')).rejects.toThrow(
+      'Ya existe un cliente con ese CUIT',
+    );
+    expect(firebase.setEmail).toHaveBeenLastCalledWith('f1', 'old@example.invalid');
+  });
+
+  it('reactiva cliente, predios y contacto; informa la falla de acceso sin deshacer el cliente', async () => {
+    const { service, db, users } = setup();
+    db.user.findFirst.mockResolvedValue(contact);
+    await expect(service.reactivateClient('client', 'admin')).resolves.toMatchObject({
+      access: 'restored',
+    });
+    expect(db.site.updateMany).toHaveBeenCalledWith({
+      where: { clientId: 'client' },
+      data: { status: 'active' },
+    });
+    expect(users.reactivate).toHaveBeenCalledTimes(1);
+    users.detail.mockResolvedValueOnce({ status: 'invitation_pending' });
+    await expect(service.reactivateClient('client', 'admin')).resolves.toMatchObject({
+      access: 'invited',
+    });
+    const logger = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+    users.reactivate.mockRejectedValueOnce(new Error('Firebase'));
+    await expect(service.reactivateClient('client', 'admin')).resolves.toMatchObject({
+      access: 'failed',
+    });
+    logger.mockRestore();
+    db.client.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(service.reactivateClient('client', 'admin')).rejects.toMatchObject({
+      status: 409,
+    });
+  });
+});
+
 describe('sites for the guard', () => {
   it('lists own sites with next shift, rounds and supervisor names only', async () => {
     const findMany = jest.fn().mockResolvedValue([
@@ -223,6 +354,7 @@ describe('sites for the guard', () => {
       {} as never,
       {} as ShiftExecutionService,
       {} as FirebaseIdentityProvider,
+      {} as UsersService,
     );
     const sites = await service.listForGuard({
       userId: 'guard',

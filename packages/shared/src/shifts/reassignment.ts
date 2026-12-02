@@ -32,6 +32,10 @@ export const reassignShiftResponseSchema = z.object({
   shiftId: z.string(),
   assignmentId: z.string(),
   warning: z.literal('replacement_late').optional(),
+  /** El reemplazo entra a mitad de una vuelta: tiene menos tiempo que la frecuencia para hacerla. */
+  midWindow: z
+    .object({ roundName: z.string(), label: z.string(), minutesLeft: z.number().int() })
+    .optional(),
 });
 
 export type ReassignShiftRequest = z.infer<typeof reassignShiftRequestSchema>;

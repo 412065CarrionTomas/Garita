@@ -83,7 +83,8 @@ describe('HU-26 incidentes y respuesta por HTTP', () => {
         data: {
           companyId: 'norte-company',
           name: prefix,
-          contactName: 'Ana',
+          firstName: 'Ana',
+          lastName: 'Prueba',
           email: `${prefix}@example.invalid`,
           phone: '+541112345678',
         },

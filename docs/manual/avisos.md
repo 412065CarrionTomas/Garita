@@ -24,6 +24,12 @@ Usá esta acción cuando el turno sigue sin sincronizar y sus datos no van a lle
 
 Las ventanas pendientes pasan a no realizadas. El sistema registra tu usuario, la hora y el motivo. Si los datos llegan después, se vuelven a evaluar los registros reales y la decisión queda guardada. Si la API informa que el estado cambió (409), leé el mensaje y revisá el turno antes de intentar otra vez. Podés cancelar el diálogo con **Cancelar** o Escape.
 
+## Cerrar un turno en curso
+
+Si el vigilador no puede cerrar su turno (por ejemplo, perdió el celular), abrí **En vivo → Ver detalle** y elegí **Cerrar turno**. Escribí un motivo de entre 5 y 500 caracteres y confirmá. El turno termina en ese momento y lo que registre después no cuenta para el cumplimiento. Si todavía no llegó la hora de fin, podés usar **Cubrir el resto**.
+
+Si el vigilador todavía tiene su celular, primero pedile que abra el turno y toque **Recuperar turno**.
+
 ## Historial
 
 Elegí **Resueltos** en Estado. Cada aviso conserva su resolución y fecha, por ejemplo **Llegaron los datos** o **Cerrado sin datos**. Ver un aviso y resolverlo son decisiones distintas.

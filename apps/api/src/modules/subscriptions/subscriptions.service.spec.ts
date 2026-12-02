@@ -100,6 +100,7 @@ describe('SubscriptionsService.create', () => {
     const { service, db, mercadoPago } = setup({
       open: { id: 'sub-old', status: 'pending', mpPreapprovalId: 'mp-old' },
     });
+    mercadoPago.getPreapproval.mockResolvedValue({ id: 'mp-old', status: 'pending' });
     await expect(service.create('company-1', request, 'admin')).resolves.toEqual({
       initPoint: 'https://mp/checkout',
     });
@@ -116,6 +117,25 @@ describe('SubscriptionsService.create', () => {
         backUrl: 'http://localhost:5173/suscripcion',
       }),
     );
+  });
+
+  it('never replaces a checkout that turns out to be paid, or that cannot be checked', async () => {
+    const pending = { id: 'sub-old', status: 'pending', mpPreapprovalId: 'mp-old' };
+    const paid = setup({ open: pending });
+    paid.mercadoPago.getPreapproval.mockResolvedValue({ id: 'mp-old', status: 'authorized' });
+    paid.db.subscription.findFirst
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValueOnce({ ...pending, status: 'authorized' });
+    await expect(paid.service.create('company-1', request, 'admin')).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    const unknown = setup({ open: pending });
+    unknown.mercadoPago.getPreapproval.mockRejectedValue(new Error('MP caído'));
+    await expect(unknown.service.create('company-1', request, 'admin')).rejects.toThrow('MP caído');
+    for (const { mercadoPago } of [paid, unknown]) {
+      expect(mercadoPago.cancelPreapproval).not.toHaveBeenCalled();
+      expect(mercadoPago.createPreapproval).not.toHaveBeenCalled();
+    }
   });
 
   it('defers the first charge to the end of the trial only when the admin keeps it', async () => {
@@ -240,6 +260,23 @@ describe('SubscriptionsService.syncPreapproval', () => {
       where: { id: 'sub-1' },
       data: { status: 'paused', nextChargeAt: null, lastFailureReason: null },
     });
+  });
+
+  it('marks a subscription that was active and got cancelled in Mercado Pago, not an abandoned checkout', async () => {
+    for (const [before, data] of [
+      ['authorized', { cancelRequestedAt: NOW }],
+      ['pending', {}],
+    ] as const) {
+      const { service, db, mercadoPago } = setup({
+        local: { id: 'sub-1', companyId: 'company-1', status: before, cancelRequestedAt: null },
+      });
+      mercadoPago.getPreapproval.mockResolvedValue({ id: 'mp-1', status: 'cancelled' });
+      await service.syncPreapproval('mp-1');
+      expect(db.subscription.update).toHaveBeenCalledWith({
+        where: { id: 'sub-1' },
+        data: { status: 'cancelled', nextChargeAt: null, lastFailureReason: null, ...data },
+      });
+    }
   });
 
   it('links by external reference a webhook that arrives before the preapproval id is stored', async () => {
@@ -383,16 +420,15 @@ describe('SubscriptionsService cancellation', () => {
   });
 
   it('ends the subscription in Mercado Pago once the paid cycle is over', async () => {
-    const { service, db, mercadoPago } = setup({
-      open: {
-        id: 'sub-1',
-        status: 'paused',
-        mpPreapprovalId: 'mp-1',
-        cancelAt: new Date('2026-11-15T11:59:00.000Z'),
-      },
+    const { service, db, mercadoPago } = setup();
+    db.subscription.findFirst.mockResolvedValueOnce({
+      id: 'sub-1',
+      status: 'paused',
+      mpPreapprovalId: 'mp-1',
+      cancelAt: new Date('2026-11-15T11:59:00.000Z'),
     });
     const sync = jest.spyOn(service, 'syncPreapproval');
-    db.subscription.findUniqueOrThrow.mockResolvedValue({
+    db.subscription.findFirst.mockResolvedValueOnce({
       id: 'sub-1',
       status: 'cancelled',
       plan,

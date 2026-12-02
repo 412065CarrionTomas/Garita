@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { fieldLocationSchema } from './field/shift-execution';
 import { deviceClockSchema } from './field/trusted-time';
+import { pageSizeSchema } from './pagination';
 
 /**
  * Sprint 4 contract for the panic alert: the app sends it (HU-21, HU-22, HU-23), the panel attends it (HU-24) and the
@@ -57,15 +58,23 @@ export const resolvePanicAlertRequestSchema = z.object({
 });
 export type ResolvePanicAlertRequest = z.infer<typeof resolvePanicAlertRequestSchema>;
 
-/** Supervisor/admin inbox; the active count ignores the current filters. */
+/** Supervisor/admin inbox; the active and open counts ignore the current filters. */
 export const panicAlertsQuerySchema = z
   .object({
-    estado: z.enum(PANIC_STATUSES).optional(),
+    /** `open`: las que falta resolver (activas y confirmadas). */
+    estado: z.enum([...PANIC_STATUSES, 'open']).optional(),
     predio: z.string().min(1).max(100).optional(),
+    vigilador: z.string().min(1).max(100).optional(),
+    /** Día en que se envió, en la zona de la empresa; los dos incluidos. */
+    desde: z.iso.date().optional(),
+    hasta: z.iso.date().optional(),
     pagina: z.coerce.number().int().min(1).max(100000).default(1),
-    porPagina: z.coerce.number().int().min(1).max(50).default(25),
+    porPagina: pageSizeSchema,
   })
-  .strict();
+  .strict()
+  .refine((q) => !q.desde || !q.hasta || q.desde <= q.hasta, {
+    message: 'La fecha inicial debe ser anterior o igual a la final',
+  });
 
 export const panicAlertSummarySchema = z.object({
   id: z.uuid(),
@@ -78,7 +87,10 @@ export const panicAlertSummarySchema = z.object({
   site: z.object({ id: z.string(), name: z.string() }),
   guard: z.object({ name: z.string(), phone: z.string().nullable() }),
   confirmedAt: isoDateTime.nullable(),
+  confirmedBy: z.object({ id: z.string(), name: z.string() }).nullable().default(null),
   escalatedAt: isoDateTime.nullable(),
+  resolvedAt: isoDateTime.nullable().default(null),
+  outcome: z.enum(PANIC_OUTCOMES).nullable().default(null),
 });
 
 export const panicAlertDetailSchema = panicAlertSummarySchema.extend({
@@ -87,10 +99,7 @@ export const panicAlertDetailSchema = panicAlertSummarySchema.extend({
   latitude: z.number().nullable(),
   longitude: z.number().nullable(),
   accuracyMeters: z.number().nullable(),
-  confirmedBy: z.object({ id: z.string(), name: z.string() }).nullable(),
-  resolvedAt: isoDateTime.nullable(),
   resolvedBy: z.object({ id: z.string(), name: z.string() }).nullable(),
-  outcome: z.enum(PANIC_OUTCOMES).nullable(),
   resolutionComment: z.string().nullable(),
   smsDeliveries: z.array(
     z.object({

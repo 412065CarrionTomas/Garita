@@ -56,6 +56,8 @@ function toChargeStatus(
   return 'pending';
 }
 
+const CHARGES_LIMIT = 200;
+
 @Injectable()
 export class SubscriptionsService {
   private readonly logger = new Logger(SubscriptionsService.name);
@@ -88,9 +90,14 @@ export class SubscriptionsService {
     const plan = await db.plan.findFirst({ where: { id: input.planId, active: true } });
     if (!plan) throw new NotFoundException('El plan no existe');
 
-    const open = await db.subscription.findFirst({
-      where: { companyId, status: { in: OPEN_STATUSES } },
-    });
+    const findOpen = () =>
+      db.subscription.findFirst({ where: { companyId, status: { in: OPEN_STATUSES } } });
+    let open = await findOpen();
+    if (open?.status === 'pending' && open.mpPreapprovalId) {
+      // It may have been paid without us knowing: never cancel it without checking first.
+      await this.syncPreapproval(open.mpPreapprovalId);
+      open = await findOpen();
+    }
     if (open && open.status !== 'pending') {
       throw new ConflictException('La empresa ya tiene una suscripción activa');
     }
@@ -154,7 +161,7 @@ export class SubscriptionsService {
     }
   }
 
-  async get(companyId: string, chargePage = 1): Promise<SubscriptionResponse> {
+  async get(companyId: string): Promise<SubscriptionResponse> {
     const db = this.prisma.tenantPrisma;
     const company = await db.company.findUniqueOrThrow({
       where: { id: companyId },
@@ -171,20 +178,28 @@ export class SubscriptionsService {
         this.logger.warn(`No se pudo sincronizar ${latest.mpPreapprovalId}: ${String(error)}`);
       });
     }
-    const subscription = latest
-      ? await db.subscription.findUniqueOrThrow({
-          where: { id: latest.id },
-          include: {
-            plan: true,
-            _count: { select: { charges: { where: { status: 'approved' } } } },
-            charges: {
-              orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-              skip: (chargePage - 1) * 24,
-              take: 25,
-            },
-          },
-        })
-      : null;
+    const subscription = await db.subscription.findFirst({
+      where: {
+        companyId,
+        // Leaving the checkout without paying is not a subscription: show what there was before.
+        NOT: {
+          status: { in: ['pending', 'cancelled'] },
+          lastFailureReason: null,
+          cancelRequestedAt: null,
+          charges: { none: {} },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        plan: true,
+        _count: { select: { charges: { where: { status: 'approved' } } } },
+        charges: {
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          // Los más recientes. Un mes con reintentos rechazados suma más de un cobro: el tope cubre menos de 16 años.
+          take: CHARGES_LIMIT,
+        },
+      },
+    });
     return {
       trialEndsAt: company.trialEndsAt?.toISOString() ?? null,
       subscription: subscription && {
@@ -196,15 +211,14 @@ export class SubscriptionsService {
         nextChargeAt: subscription.nextChargeAt?.toISOString() ?? null,
         lastFailureReason: subscription.lastFailureReason,
         cancelAt: subscription.cancelAt?.toISOString() ?? null,
-        chargePage,
-        hasMoreCharges: subscription.charges.length > 24,
         hasApprovedCharge: subscription._count.charges > 0,
-        charges: subscription.charges.slice(0, 24).map((charge) => ({
+        charges: subscription.charges.map((charge) => ({
           id: charge.id,
           amount: charge.amount.toFixed(2),
           status: charge.status,
           statusDetail: charge.statusDetail,
           chargedAt: charge.chargedAt?.toISOString() ?? null,
+          createdAt: charge.createdAt.toISOString(),
         })),
       },
     };
@@ -395,6 +409,12 @@ export class SubscriptionsService {
         nextChargeAt,
         lastFailureReason:
           status === 'authorized' ? null : (lastRejected?.payment?.status_detail ?? null),
+        // Cancelled on Mercado Pago's side after being active: not an abandoned checkout, get() shows it.
+        ...(status === 'cancelled' &&
+        (subscription.status === 'authorized' || subscription.status === 'paused') &&
+        !subscription.cancelRequestedAt
+          ? { cancelRequestedAt: this.clock.now() }
+          : {}),
       },
     });
     if (

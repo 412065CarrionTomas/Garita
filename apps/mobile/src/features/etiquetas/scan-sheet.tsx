@@ -91,9 +91,7 @@ export function ScanSheet({
   return (
     <Modal visible transparent animationType="slide" onRequestClose={close}>
       <View style={styles.backdrop}>
-        <View
-          style={[StyleSheet.absoluteFill, styles.scrim, { backgroundColor: colors.foreground }]}
-        />
+        <View style={[StyleSheet.absoluteFill, styles.scrim, { backgroundColor: colors.bar }]} />
         <SafeAreaView
           edges={['bottom']}
           accessibilityViewIsModal
@@ -289,7 +287,7 @@ function PhaseMessage({ phase, point }: { phase: TagPhase; point: SheetPoint }) 
 
 const styles = StyleSheet.create({
   backdrop: { flex: 1, justifyContent: 'flex-end' },
-  scrim: { opacity: 0.4 },
+  scrim: { opacity: 0.7 },
   sheet: {
     borderTopWidth: 1.5,
     borderTopLeftRadius: radius.lg,

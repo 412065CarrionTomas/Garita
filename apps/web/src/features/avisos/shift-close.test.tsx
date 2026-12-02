@@ -3,12 +3,16 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { apiGet, apiPost } from '@/lib/api-client';
 import { renderWithQueryClient } from '@/test/render';
+import { useAccountSuspension } from '@/features/cuenta/suspendida/use-account-suspension';
 import { ShiftDetailPage } from '@/features/supervision/shift-detail-page';
 
 jest.mock('@/lib/api-client', () => ({
   apiGet: jest.fn(),
   apiPost: jest.fn(),
   ApiError: class extends Error {},
+}));
+jest.mock('@/features/cuenta/suspendida/use-account-suspension', () => ({
+  useAccountSuspension: jest.fn(() => false),
 }));
 jest.mock('react-router', () => ({
   ...jest.requireActual<Record<string, unknown>>('@/test/react-router'),
@@ -107,3 +111,72 @@ it.each([
     );
   },
 );
+
+it('cierra un turno en curso desde el panel, con motivo', async () => {
+  let status = 'in_progress';
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path) =>
+      Promise.resolve(
+        (path.startsWith('/avisos')
+          ? { items: [], openCount: 0, unseenOpenCount: 0 }
+          : path === '/predios'
+            ? []
+            : { ...detail, status }) as never,
+      ),
+    );
+  jest.mocked(apiPost).mockImplementation(() => {
+    status = 'closed';
+    return Promise.resolve({ shiftId: 's1' });
+  });
+  renderWithQueryClient(
+    <MemoryRouter>
+      <ShiftDetailPage />
+    </MemoryRouter>,
+  );
+  await userEvent.click(await screen.findByRole('button', { name: 'Cerrar turno' }));
+  const dialog = screen.getByRole('dialog');
+  await userEvent.type(screen.getByLabelText('Motivo del cierre'), 'Perdió el celular');
+  await userEvent.click(screen.getByLabelText('Confirmo el cierre de este turno'));
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Cerrar turno' }));
+  await waitFor(() => {
+    expect(screen.queryByRole('button', { name: 'Cerrar turno' })).not.toBeInTheDocument();
+  });
+  expect(apiPost).toHaveBeenCalledWith(
+    '/turnos/s1/cerrar-administrativo',
+    { reason: 'Perdió el celular' },
+    expect.anything(),
+    expect.anything(),
+  );
+});
+
+it('con la cuenta suspendida no ofrece cerrar ni cubrir; a término muestra el motivo', async () => {
+  jest.mocked(useAccountSuspension).mockReturnValue(true);
+  const actual = {
+    ...detail.actual,
+    closedAt: '2030-01-01T15:10:00Z',
+    closeReason: 'Perdió el celular',
+    closedBy: 'admin',
+  };
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path) =>
+      Promise.resolve(
+        (path.startsWith('/avisos')
+          ? { items: [], openCount: 0, unseenOpenCount: 0 }
+          : path === '/predios'
+            ? []
+            : { ...detail, status: 'in_progress', canCover: true, actual }) as never,
+      ),
+    );
+  renderWithQueryClient(
+    <MemoryRouter>
+      <ShiftDetailPage />
+    </MemoryRouter>,
+  );
+  expect(
+    await screen.findByText('Cierre a término · Motivo: Perdió el celular · Cerró: desde el panel'),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Cerrar turno' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Reasignar' })).not.toBeInTheDocument();
+});

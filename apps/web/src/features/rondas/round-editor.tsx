@@ -6,12 +6,16 @@ import {
   roundRoutePreviewInputSchema,
   roundRoutePreviewResponseSchema,
   routeFailuresErrorSchema,
+  shiftsMisalignedErrorSchema,
+  shiftsWithoutWindowsErrorSchema,
   staleLegs,
   type LngLat,
   type RoundRoutePreviewInput,
   type RouteFailure,
   type RouteInput,
   type RouteMode,
+  type ShiftsMisaligned,
+  type ShiftsWithoutWindows,
   type SpeedProfile,
 } from '@garita/shared';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
@@ -25,6 +29,7 @@ import { Label } from '@/components/ui/label';
 import { ApiError, apiPatch, apiPost } from '@/lib/api-client';
 import { useBusy } from '@/lib/use-busy';
 import { useFloatingNotice } from '@/lib/use-floating-notice';
+import { dateTime } from '../turnos/programaciones/schedule-format';
 import { EditorHelp } from './editor-help';
 import { LegsList } from './legs-list';
 import { OrderList } from './order-list';
@@ -196,6 +201,10 @@ export function RoundEditor({
       : undefined,
   );
   const [routeFailures, setRouteFailures] = useState<RouteFailure[]>();
+  const [withoutWindows, setWithoutWindows] = useState<ShiftsWithoutWindows | ShiftsMisaligned>();
+  // Franja con la que se aceptó cada aviso sobre turnos: si cambia, se vuelve a avisar.
+  const acceptedWindows = useRef('');
+  const acceptedMisaligned = useRef('');
   const { busy, run } = useBusy();
   const sectionRef = useRef<HTMLElement>(null);
 
@@ -405,6 +414,7 @@ export function RoundEditor({
     onClose();
   };
   const save = (allowStraight = false) => run(() => saveNow(allowStraight));
+  const windowsKey = `${start}|${end}|${String(frequency)}`;
   const saveNow = async (allowStraight: boolean) => {
     const parsed = roundInputSchema.safeParse({
       name,
@@ -418,6 +428,8 @@ export function RoundEditor({
       // Vacío: falta el dato (no «mínimo 5 km/h», que es lo que daría convertirlo a 0).
       ...(speed === 'custom' ? { maxSpeedKmh: customKmh.trim() || undefined } : {}),
       ...(allowStraight ? { allowStraight } : {}),
+      ...(acceptedWindows.current === windowsKey ? { allowShiftsWithoutWindows: true } : {}),
+      ...(acceptedMisaligned.current === windowsKey ? { allowMisalignedShifts: true } : {}),
     });
     if (!parsed.success) {
       const errors = parsed.error.issues.reduce<Record<string, string[]>>((all, issue) => {
@@ -438,6 +450,7 @@ export function RoundEditor({
     }
     setFieldErrors({});
     setRouteFailures(undefined);
+    setWithoutWindows(undefined);
     try {
       if (editing) await apiPatch(`/rondas/${editing.id}`, parsed.data, roundInputSchema, idSchema);
       else await apiPost(`/predios/${siteId}/rondas`, parsed.data, roundInputSchema, idSchema);
@@ -454,6 +467,15 @@ export function RoundEditor({
         const { failures } = routeError.data;
         setMemo((known) => rememberFailures(known, route, coords, failures));
         setRouteFailures(failures);
+        setMessage('');
+        return;
+      }
+      const lost =
+        error instanceof ApiError && error.status === 422
+          ? shiftsWithoutWindowsErrorSchema.or(shiftsMisalignedErrorSchema).safeParse(error.body)
+          : undefined;
+      if (lost?.success) {
+        setWithoutWindows(lost.data);
         setMessage('');
         return;
       }
@@ -521,6 +543,18 @@ export function RoundEditor({
             setStart(next.start);
             setEnd(next.end);
             setGrace(next.grace);
+            // El aviso de turnos afectados era del horario anterior: aceptarlo no vale para este.
+            setWithoutWindows(undefined);
+            // Los errores del último guardado tapan la ayuda en vivo, que ya mira el horario nuevo.
+            setFieldErrors(
+              ({
+                frequencyMinutes: _frequency,
+                windowStartLocal: _start,
+                windowEndLocal: _end,
+                graceMinutes: _grace,
+                ...rest
+              }) => rest,
+            );
           }}
         />
         <SpeedField
@@ -579,11 +613,74 @@ export function RoundEditor({
           ))}
         </Alert>
       )}
+      {withoutWindows && (
+        <Alert
+          role="alertdialog"
+          aria-label={
+            withoutWindows.code === 'SHIFTS_MISALIGNED'
+              ? 'Turnos que cortan una vuelta'
+              : 'Turnos sin ventanas'
+          }
+          className="m-3 mb-0 w-auto space-y-3"
+        >
+          <p className="font-medium">
+            {withoutWindows.code === 'SHIFTS_MISALIGNED'
+              ? withoutWindows.total === 1
+                ? 'Con este horario, 1 turno programado queda cortando una vuelta de esta ronda.'
+                : `Con este horario, ${String(withoutWindows.total)} turnos programados quedan cortando una vuelta de esta ronda.`
+              : withoutWindows.total === 1
+                ? 'Con este horario, 1 turno programado queda sin ventanas de esta ronda.'
+                : `Con este horario, ${String(withoutWindows.total)} turnos programados quedan sin ventanas de esta ronda.`}{' '}
+            No se guardó nada.
+          </p>
+          {withoutWindows.code === 'SHIFTS_MISALIGNED' && (
+            <p>
+              Si guardás igual, vas a tener que corregir estos turnos y sus programaciones: no se
+              pueden editar ni extender hasta que empiecen y terminen en el borde de una vuelta.
+            </p>
+          )}
+          <ul className="list-disc pl-5">
+            {withoutWindows.shifts.map((shift, i) => (
+              <li key={`${shift.startsAt}-${String(i)}`}>
+                {dateTime(shift.startsAt, withoutWindows.timezone)} a{' '}
+                {dateTime(shift.endsAt, withoutWindows.timezone)}
+              </li>
+            ))}
+          </ul>
+          {withoutWindows.total > withoutWindows.shifts.length && (
+            <p>y {withoutWindows.total - withoutWindows.shifts.length} más.</p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                if (withoutWindows.code === 'SHIFTS_MISALIGNED')
+                  acceptedMisaligned.current = windowsKey;
+                else acceptedWindows.current = windowsKey;
+                void save();
+              }}
+            >
+              Guardar igual
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                setWithoutWindows(undefined);
+              }}
+            >
+              Cerrar
+            </Button>
+          </div>
+        </Alert>
+      )}
       {routeFailures && (
         <Alert
           role="alertdialog"
           aria-label="No se pudo calcular el recorrido"
-          className="m-3 mb-0 space-y-3"
+          className="m-3 mb-0 w-auto space-y-3"
         >
           <p className="font-medium">
             Hubo un fallo al calcular el recorrido por calles. No se guardó nada.

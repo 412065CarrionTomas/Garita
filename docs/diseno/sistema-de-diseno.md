@@ -44,10 +44,11 @@ typography:
     lineHeight: 1.1
     letterSpacing: '0.04em'
   title:
-    fontFamily: 'Public Sans, system-ui, sans-serif'
-    fontSize: '15px'
+    fontFamily: 'Barlow Condensed, Arial Narrow, sans-serif'
+    fontSize: '20px'
     fontWeight: 600
-    lineHeight: 1.25
+    lineHeight: 1.2
+    letterSpacing: '0.04em'
   body:
     fontFamily: 'Public Sans, system-ui, sans-serif'
     fontSize: '14px'
@@ -55,10 +56,10 @@ typography:
     lineHeight: 1.45
   label:
     fontFamily: 'Barlow Condensed, Arial Narrow, sans-serif'
-    fontSize: '12px'
+    fontSize: '13px'
     fontWeight: 600
     lineHeight: 1.3
-    letterSpacing: '0.1em'
+    letterSpacing: '0.08em'
   stamp:
     fontFamily: 'Barlow Condensed, Arial Narrow, sans-serif'
     fontSize: '13px'
@@ -212,9 +213,9 @@ Cada color de estado tiene un fondo tenue (`*Soft`) derivado de mezclarlo con la
 
 - **Display** (600, 32 px, 1, +0.04em, mayúsculas): título de cada pantalla del panel. Una vez por pantalla.
 - **Headline** (600, 24 a 28 px, 1.1, +0.04em, mayúsculas): título de panel, de foja y de diálogo; en la app, 26 px y peso 700 para el título de pantalla.
-- **Title** (600, 15 px, 1.25): nombre del predio o punto en una fila; en la app, 17 px.
+- **Title** (600, 20 px, 1.2, +0.04em, condensada): título de una sección o dato principal dentro de una hoja (`t-title`). El nombre del predio o punto en una fila va en Body con peso 600; en la app, 17 px.
 - **Body** (400, 14 px, 1.45): texto corrido y celdas. Largo de línea 65 a 75 caracteres. En la app, 16 px como mínimo.
-- **Label** (600, 12 px, +0.1em, mayúsculas): encabezados de tabla, rótulos de campo y de metadato.
+- **Label** (600, 13 px, +0.08em, mayúsculas): encabezados de tabla, rótulos de campo y de metadato.
 - **Stamp** (600, 13 px, +0.07em, mayúsculas, tabulares): sellos de hora y de estado.
 - **Numeral** (600, 17 a 20 px, tabulares): número de punto, contadores y horas en filas.
 
@@ -261,6 +262,8 @@ Barra de 52 px en tinta con el logotipo (ícono y GARITA en condensada con track
 - **Hover / Foco:** hover aclara el fondo hacia la hoja teñida; foco visible de 3 px en tinta con 2 px de separación. En carga, el botón muestra un indicador y su etiqueta de acción en gerundio ("Creando…").
 
 ### Chips y filtros
+
+Todos los filtros de una pantalla van en **una sola barra** (`FilterBar`): una línea desde 1440 px, con el rótulo dentro de cada desplegable ("Predio: todos"), lo secundario en "Más filtros" y los contadores a la derecha. Las fechas usan `DateRangeFilter`, que no consulta lo que está a medio escribir. En un desplegable, tipear solo resalta: se elige con clic o Enter. Los listados abren en 10 por página (`DEFAULT_PAGE_SIZE`) y los resultados de una acción se avisan con `FloatingNotice`, que se cierra solo.
 
 Control segmentado: bordes de 1,5 px en filete fuerte, esquinas redondeadas solo en los extremos; el seleccionado se invierte (fondo tinta, texto papel). Siempre con `aria-pressed`.
 
@@ -338,7 +341,7 @@ Principios: movimiento funcional, una vez por acción, sin rebote. Estados 120 m
 - **Do** acompañar cada estado con forma y texto (tilde, tachado, punteado, invertido).
 - **Do** usar cifras tabulares en horas y contadores, y alinear columnas con grilla.
 - **Do** usar el camino lineal y la tabla de puntos juntos para cualquier ronda larga.
-- **Do** dejar que el usuario elija entre tabla, grilla y gráficos con un selector de vista, sin duplicar datos entre vistas.
+- **Do** usar el selector de vista para mirar lo mismo agrupado de otra forma (en Cumplimiento: predio, vigilador o día), sin duplicar datos entre vistas. El detalle de una cifra se abre en un panel al costado, no más abajo en la página.
 - **Do** armar las pantallas de resumen con bloques que el usuario pueda acomodar, con un diseño por defecto que funcione sin tocar nada.
 - **Do** dejar que cada pantalla ocupe todo el ancho y que el panel izquierdo y las columnas crezcan con la ventana.
 - **Do** mantener 44 px mínimos de zona táctil en la app y 56 px en la acción principal.

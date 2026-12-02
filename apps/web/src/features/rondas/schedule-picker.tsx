@@ -1,8 +1,16 @@
-import { defaultGraceMinutes, previewWindows } from '@garita/shared';
+import {
+  defaultGraceMinutes,
+  formatDuration,
+  previewWindows,
+  suggestedFrequencies,
+  windowSpanMinutes,
+} from '@garita/shared';
 import { ChevronDown } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { cn } from '@/lib/utils';
 
 export interface Schedule {
   frequency: number;
@@ -41,6 +49,17 @@ export function SchedulePicker({
     errors.windowEndLocal ??
     errors.graceMinutes,
   );
+  const validTime = (value: string) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+  // Con una frecuencia fuera de rango manda su propio error al guardar, no la ayuda de la franja.
+  const validFrequency =
+    Number.isInteger(schedule.frequency) && schedule.frequency >= 15 && schedule.frequency <= 1440;
+  const span =
+    validTime(schedule.start) && validTime(schedule.end) && validFrequency
+      ? windowSpanMinutes(schedule.start, schedule.end)
+      : null;
+  const divides = span !== null && span % schedule.frequency === 0;
+  const suggested = span !== null && !divides ? suggestedFrequencies(span) : [];
+  const laps = span !== null ? span / schedule.frequency : 0;
   const labels = previewWindows({
     windowStartLocal: schedule.start,
     windowEndLocal: schedule.end,
@@ -140,9 +159,38 @@ export function SchedulePicker({
         <p id="round-grace-help" className="text-sm text-muted-foreground">
           Gracia: minutos después del fin de cada ventana en que un escaneo todavía cuenta, marcado
           como tarde. Sugerida {defaultGraceMinutes(schedule.frequency)}, entre 0 y{' '}
-          {Math.min(60, schedule.frequency / 2)}.
+          {Math.min(60, Math.floor(schedule.frequency / 2))}.
           {schedule.start === schedule.end && ' Todo el día (24 h).'}
         </p>
+        {span !== null && !errors.frequencyMinutes && (
+          <p
+            id="round-span-help"
+            className={cn(
+              'flex flex-wrap items-center gap-1.5 text-sm',
+              divides ? 'text-muted-foreground' : 'text-warning',
+            )}
+          >
+            La franja dura {formatDuration(span)}
+            {divides
+              ? `: ${laps === 1 ? 'una sola vuelta' : `${String(laps)} vueltas iguales`}.`
+              : `: con esta frecuencia la última vuelta queda más corta.${suggested.length ? ' Frecuencias que la dividen:' : ' Cambiá la franja o la frecuencia para que la divida.'}`}
+            {suggested.map((frequency) => (
+              <Button
+                key={frequency}
+                type="button"
+                size="sm"
+                variant="outline"
+                className="tabular-nums"
+                aria-label={`Usar una frecuencia de ${String(frequency)} minutos`}
+                onClick={() => {
+                  onChange({ ...schedule, frequency, grace: defaultGraceMinutes(frequency) });
+                }}
+              >
+                {frequency}
+              </Button>
+            ))}
+          </p>
+        )}
         {errorOf('frequencyMinutes', 'round-frequency-error')}
         {errorOf('windowStartLocal', 'round-start-error')}
         {errorOf('windowEndLocal', 'round-end-error')}

@@ -231,6 +231,7 @@ class TestOnlyUserController {
 })
 class TestOnlyModule {}
 
+import { ResendInvitationMailer } from '../src/modules/users/email.service';
 import { AppModule } from '../src/app.module';
 import { setupApp } from '../src/setup-app';
 import { FIREBASE_IDENTITY_PROVIDER } from '../src/modules/auth/auth.types';
@@ -380,8 +381,9 @@ describe('Aplicación (e2e)', () => {
     const round = await prisma.round.findUniqueOrThrow({
       where: { siteId_name: { siteId: northAssignedSiteId, name: 'Perimetral' } },
     });
+    // De 19:00 a 04:00 locales: termina en el borde de una vuelta de las rondas del seed (22–06).
     const startsAt = new Date('2036-01-01T22:00:00Z'),
-      endsAt = new Date('2036-01-02T06:00:00Z');
+      endsAt = new Date('2036-01-02T07:00:00Z');
     const shift = await prisma.shift.create({
       data: {
         companyId: 'norte-company',
@@ -668,6 +670,8 @@ describe('Aplicación (e2e)', () => {
       .useValue({})
       .overrideProvider(MercadoPagoReconciliationProcessor)
       .useValue({})
+      .overrideProvider(ResendInvitationMailer)
+      .useValue({ sendInvitation: () => Promise.resolve({ id: 'mail' }) })
       .overrideProvider(FIREBASE_IDENTITY_PROVIDER)
       .useValue({
         verifyIdToken: (token: string) => {
@@ -691,6 +695,7 @@ describe('Aplicación (e2e)', () => {
           if (token === 'token-south-admin') return Promise.resolve({ uid: 'seed-sur-admin' });
           return Promise.reject(new Error('Token inválido'));
         },
+        setEmail: () => Promise.resolve(),
         setDisabled: jest.fn(() => Promise.resolve()),
         revokeRefreshTokens: jest.fn(() => Promise.resolve()),
         createDisabledUser: jest.fn((email: string) => Promise.resolve({ uid: email })),
@@ -1521,7 +1526,7 @@ describe('Aplicación (e2e)', () => {
       .send({ text: 'Volvieron a forzar el cerco' })
       .expect(201);
     const followUpFiltered = await client
-      .get(`/api/v1/incidentes?gravedad=medium&seguimiento=open&orden=gravedad:desc&porPagina=100`)
+      .get(`/api/v1/incidentes?gravedad=medium&seguimiento=open&orden=gravedad:desc&porPagina=50`)
       .set('Authorization', 'Bearer token-supervisor')
       .expect(200);
     expect(
@@ -2598,6 +2603,7 @@ describe('Aplicación (e2e)', () => {
         '/api/v1/predios/{id}/baja',
         '/api/v1/clientes/{id}/impacto-baja',
         '/api/v1/clientes/{id}/baja',
+        '/api/v1/clientes/{id}/reactivar',
       ]),
     );
     expect(z.record(z.string(), z.unknown()).parse(swaggerPaths['/api/v1/turnos'])).toHaveProperty(
@@ -3099,12 +3105,24 @@ describe('Aplicación (e2e)', () => {
     await request(app.getHttpServer())
       .post('/api/v1/clientes')
       .set('Authorization', 'Bearer token-guard')
-      .send({ name: 'No', contactName: 'No', phone: '123', email: 'n@example.invalid' })
+      .send({
+        name: 'No',
+        firstName: 'No',
+        lastName: 'Prueba',
+        phone: '123',
+        email: 'n@example.invalid',
+      })
       .expect(403);
     await request(app.getHttpServer())
       .post('/api/v1/clientes')
       .set('Authorization', 'Bearer token-client')
-      .send({ name: 'No', contactName: 'No', phone: '123', email: 'n@example.invalid' })
+      .send({
+        name: 'No',
+        firstName: 'No',
+        lastName: 'Prueba',
+        phone: '123',
+        email: 'n@example.invalid',
+      })
       .expect(403);
     await request(app.getHttpServer())
       .put(`/api/v1/predios/${northAssignedSiteId}/supervisores`)
@@ -3358,7 +3376,8 @@ describe('Aplicación (e2e)', () => {
       });
       const body = {
         name: 'Sin permiso',
-        contactName: 'Nadie',
+        firstName: 'Nadie',
+        lastName: 'Prueba',
         phone: '12345678',
         email: 'n@example.invalid',
       };
@@ -3456,9 +3475,10 @@ describe('Aplicación (e2e)', () => {
     const name = `Cliente e2e ${randomUUID()}`;
     const body = {
       name,
-      contactName: 'Contacto E2E',
+      firstName: 'Contacto E2E',
+      lastName: 'Prueba',
       phone: '+541112345678',
-      email: 'e2e@example.invalid',
+      email: `e2e-${randomUUID()}@example.invalid`,
     };
     const createdClient = await request(app.getHttpServer())
       .post('/api/v1/clientes')
@@ -3473,7 +3493,7 @@ describe('Aplicación (e2e)', () => {
     await request(app.getHttpServer())
       .post('/api/v1/clientes')
       .set('Authorization', 'Bearer token-south-admin')
-      .send(body)
+      .send({ ...body, email: `e2e-${randomUUID()}@example.invalid` })
       .expect(201);
     const clientId = z.object({ id: z.string() }).parse(createdClient.body).id;
     const siteBody = {
@@ -3502,6 +3522,7 @@ describe('Aplicación (e2e)', () => {
     await request(app.getHttpServer())
       .post(`/api/v1/clientes/${clientId}/baja`)
       .set('Authorization', 'Bearer token-admin')
+      .send({ confirm: true })
       .expect(201);
     const prisma = app.get(PrismaService).systemPrisma;
     await expect(prisma.site.findUniqueOrThrow({ where: { id: siteId } })).resolves.toMatchObject({
@@ -6563,7 +6584,7 @@ describe('Aplicación (e2e)', () => {
     };
     try {
       testNow = new Date('2030-01-01T20:20:00Z');
-      const shift = await makeShift('2030-01-01T20:00:00Z', '2030-01-02T08:00:00Z');
+      const shift = await makeShift('2030-01-01T20:00:00Z', '2030-01-02T09:00:00Z');
       const old = await prisma.shiftAssignment.findFirstOrThrow({ where: { shiftId: shift.id } });
       const path = `/api/v1/turnos/${shift.id}/reasignar`;
       for (const suffix of ['asignaciones', 'reemplazos']) {
@@ -6636,7 +6657,7 @@ describe('Aplicación (e2e)', () => {
         .expect(400);
       const overlapped = await makeShift(
         '2030-01-01T22:00:00Z',
-        '2030-01-02T08:00:00Z',
+        '2030-01-02T09:00:00Z',
         replacement.id,
       );
       const unavailable = await client
@@ -6755,7 +6776,7 @@ describe('Aplicación (e2e)', () => {
         })
         .expect(201);
       testNow = new Date('2030-01-02T20:10:00Z');
-      const race = await makeShift('2030-01-02T20:00:00Z', '2030-01-03T08:00:00Z');
+      const race = await makeShift('2030-01-02T20:00:00Z', '2030-01-03T09:00:00Z');
       const [startRace, reassignRace] = await Promise.all([
         client
           .post(`/api/v1/turnos/${race.id}/iniciar`)
@@ -6779,7 +6800,7 @@ describe('Aplicación (e2e)', () => {
       await prisma.shift.update({ where: { id: race.id }, data: { status: 'closed' } });
 
       testNow = new Date('2030-01-04T20:20:00Z');
-      const repeated = await makeShift('2030-01-04T20:00:00Z', '2030-01-05T08:00:00Z');
+      const repeated = await makeShift('2030-01-04T20:00:00Z', '2030-01-05T09:00:00Z');
       await client
         .post(`/api/v1/turnos/${repeated.id}/reasignar`)
         .set('Authorization', 'Bearer token-admin')
@@ -6826,7 +6847,7 @@ describe('Aplicación (e2e)', () => {
       ).toEqual(['absent', 'replaced', 'absent', 'scheduled']);
 
       testNow = new Date('2030-01-06T20:05:00Z');
-      const early = await makeShift('2030-01-06T20:00:00Z', '2030-01-07T08:00:00Z');
+      const early = await makeShift('2030-01-06T20:00:00Z', '2030-01-07T09:00:00Z');
       await client
         .post(`/api/v1/turnos/${early.id}/iniciar`)
         .set('Authorization', 'Bearer token-reassignment-source')
@@ -6897,7 +6918,7 @@ describe('Aplicación (e2e)', () => {
       );
 
       testNow = new Date('2030-01-08T20:20:00Z');
-      const unassigned = await makeShift('2030-01-08T20:00:00Z', '2030-01-09T08:00:00Z', null);
+      const unassigned = await makeShift('2030-01-08T20:00:00Z', '2030-01-09T09:00:00Z', null);
       const site = await prisma.site.findUniqueOrThrow({ where: { id: northAssignedSiteId } });
       try {
         await prisma.site.update({

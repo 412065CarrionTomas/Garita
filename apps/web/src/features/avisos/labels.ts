@@ -23,3 +23,12 @@ export const resolutionLabels: Record<NoticeResolution, string> = {
   guard_assigned: 'Vigilador asignado',
   closed_without_data: 'Cerrado sin datos',
 };
+/** La forma acompaña al color: la gravedad del tipo de aviso se distingue sin él. */
+export const noticeMark: Record<
+  'danger' | 'warning' | 'neutral',
+  { shape: string; className: string; label: string }
+> = {
+  danger: { shape: '▲', className: 'text-danger', label: 'Grave' },
+  warning: { shape: '◆', className: 'text-warning', label: 'Demora' },
+  neutral: { shape: '●', className: 'text-muted-foreground', label: 'Faltan datos' },
+};

@@ -135,6 +135,44 @@ describe('ExpoFieldDatabase with real SQLite engine (H-5)', () => {
     expect(await repository.getShiftData()).toBeNull();
     expect(rawDb.prepare('SELECT * FROM current_shift').all()).toEqual([]);
   });
+  it('al liberar el turno borra las fotos de incidentes rechazados y conserva las demás', async () => {
+    const { adapter, rawDb } = createNodeSqliteExpoAdapter();
+    await migrateDatabase(new ExpoFieldDatabase(adapter));
+    const repository = createFieldRepository(new ExpoFieldDatabase(adapter));
+    const insert = rawDb.prepare(
+      'INSERT INTO pending_events (id, type, payload, occurred_at_device, created_at, sent, reject_reason) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    );
+    insert.run(
+      'inc-rechazado',
+      'incident',
+      '{}',
+      '2035-01-01T00:00:00Z',
+      '2035-01-01T00:00:00Z',
+      0,
+      'Turno anulado',
+    );
+    insert.run(
+      'inc-enviado',
+      'incident',
+      '{}',
+      '2035-01-01T00:00:00Z',
+      '2035-01-01T00:00:00Z',
+      1,
+      null,
+    );
+    const photo = rawDb.prepare(
+      'INSERT INTO incident_photos (photo_id, incident_id, uri, attempts) VALUES (?, ?, ?, 0)',
+    );
+    photo.run('foto-rechazada', 'inc-rechazado', 'file:///a.jpg');
+    photo.run('foto-viva', 'inc-enviado', 'file:///b.jpg');
+
+    await repository.clearShiftData();
+
+    expect(rawDb.prepare('SELECT photo_id FROM incident_photos').all()).toEqual([
+      { photo_id: 'foto-viva' },
+    ]);
+  });
+
   it('persists a panic alert before transport and restores it after reopening', async () => {
     const { adapter } = createNodeSqliteExpoAdapter();
     await migrateDatabase(new ExpoFieldDatabase(adapter));

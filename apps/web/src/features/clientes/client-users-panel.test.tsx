@@ -36,7 +36,7 @@ it('muestra estado con texto, cargo y ultimo ingreso; valida los campos antes de
   expect(screen.getByText('Invitación pendiente')).toBeInTheDocument();
   expect(screen.getByText('Jefa')).toBeInTheDocument();
   expect(screen.getByText('Sin ingresos')).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: 'Dar acceso' }));
+  await user.click(screen.getByRole('button', { name: 'Agregar otra persona' }));
   fireEvent.submit(screen.getByRole('form', { name: 'Alta de usuario de cliente' }));
   expect(screen.getByLabelText('Nombre')).toHaveAttribute('aria-invalid', 'true');
   expect(screen.getByLabelText('Nombre')).toHaveAttribute(
@@ -51,7 +51,7 @@ it('muestra estado con texto, cargo y ultimo ingreso; valida los campos antes de
     ['Correo', 'ana@example.invalid'],
     ['Cargo (opcional)', 'Gerente'],
   ])
-    fireEvent.change(screen.getByLabelText(label ?? ''), { target: { value } });
+    fireEvent.change(screen.getByRole('textbox', { name: label }), { target: { value } });
   await user.click(screen.getByRole('button', { name: 'Enviar invitación' }));
   await waitFor(() => {
     expect(apiPost).toHaveBeenCalledWith(
@@ -117,7 +117,7 @@ it('muestra error de envio, fecha de ingreso y fallo de accion sin cerrar la con
 it('cliente inactivo no permite altas ni reactivar; soporta listado vacio y error', async () => {
   jest.mocked(apiGet).mockResolvedValue([{ ...person, status: 'deactivated' }]);
   renderWithQueryClient(<ClientUsersPanel clientId="client-1" active={false} />);
-  expect(screen.getByRole('button', { name: 'Dar acceso' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Agregar otra persona' })).toBeDisabled();
   expect(await screen.findByRole('button', { name: 'Reactivar' })).toBeDisabled();
 });
 
@@ -125,14 +125,24 @@ it('muestra el error del alta sin perder el formulario', async () => {
   jest.mocked(apiPost).mockRejectedValue(new Error('Correo en uso'));
   const user = userEvent.setup();
   renderWithQueryClient(<ClientUsersPanel clientId="client-1" active />);
-  await user.click(screen.getByRole('button', { name: 'Dar acceso' }));
+  await user.click(screen.getByRole('button', { name: 'Agregar otra persona' }));
   for (const [label, value] of [
     ['Nombre', 'Ana'],
     ['Apellido', 'Perez'],
     ['Correo', 'ana@example.invalid'],
   ])
-    fireEvent.change(screen.getByLabelText(label ?? ''), { target: { value } });
+    fireEvent.change(screen.getByRole('textbox', { name: label }), { target: { value } });
   await user.click(screen.getByRole('button', { name: 'Enviar invitación' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Correo en uso');
-  expect(screen.getByLabelText('Correo')).toHaveValue('ana@example.invalid');
+  expect(screen.getByRole('textbox', { name: 'Correo' })).toHaveValue('ana@example.invalid');
+});
+
+it('avisa cuando el reenvío vuelve a fallar', async () => {
+  jest.mocked(apiPost).mockResolvedValue({ ...person, invitationStatus: 'failed' });
+  const user = userEvent.setup();
+  renderWithQueryClient(<ClientUsersPanel clientId="client-1" active />);
+  await user.click(await screen.findByRole('button', { name: 'Reenviar invitación' }));
+  await user.click(screen.getByRole('button', { name: 'Confirmar' }));
+  expect(await screen.findByText(/No pudimos enviar la invitación/)).toBeInTheDocument();
+  expect(screen.queryByText('Acceso actualizado.')).not.toBeInTheDocument();
 });

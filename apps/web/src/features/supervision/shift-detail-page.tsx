@@ -32,8 +32,9 @@ import {
   RouteSection,
   WindowsSection,
 } from './detail-sections';
-import { useOpenNotices } from '../avisos/queries';
-import { CloseWithoutDataDialog } from '../avisos/close-without-data-dialog';
+import { useAccountSuspension } from '../cuenta/suspendida/use-account-suspension';
+import { useShiftNotices } from '../avisos/queries';
+import { CloseShiftDialog } from '../avisos/close-without-data-dialog';
 import { LiveMap } from '../mapa/live-map';
 import { LiveLayout } from './live-layout';
 import { ReassignDialog } from './reassign-dialog';
@@ -70,8 +71,10 @@ function Foja({ detail, noticePending }: { detail: ShiftDetail; noticePending: b
   const [flaggedOnly, setFlaggedOnly] = useState(false);
   const [severity, setSeverity] = useState<'' | Severity>('');
   const [reassignOpen, setReassignOpen] = useState(false);
-  const [closeWithoutDataOpen, setCloseWithoutDataOpen] = useState(false);
+  const [closing, setClosing] = useState<'sin-datos' | 'administrativo' | null>(null);
   const coordinates = useSiteCoordinates();
+  // Con la cuenta suspendida la API rechaza cubrir y cerrar.
+  const suspended = useAccountSuspension();
   const { path, rows, done } = useMemo(() => foja(detail), [detail]);
   const windows = [...detail.windows].sort((a, b) => a.startsAt.localeCompare(b.startsAt));
   const completeWindows = windows.filter((w) => isCompleteWindow(w.status)).length;
@@ -122,7 +125,7 @@ function Foja({ detail, noticePending }: { detail: ShiftDetail; noticePending: b
           <Meta label="Vigilador">
             <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
               {guard ? `${guard.firstName} ${guard.lastName}` : 'Sin vigilador'}
-              {detail.canCover && (
+              {detail.canCover && !suspended && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -131,6 +134,17 @@ function Foja({ detail, noticePending }: { detail: ShiftDetail; noticePending: b
                   }}
                 >
                   {detail.status === 'uncovered' ? 'Cubrir el resto' : 'Reasignar'}
+                </Button>
+              )}
+              {detail.status === 'in_progress' && !suspended && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setClosing('administrativo');
+                  }}
+                >
+                  Cerrar turno
                 </Button>
               )}
             </span>
@@ -164,7 +178,7 @@ function Foja({ detail, noticePending }: { detail: ShiftDetail; noticePending: b
                   size="sm"
                   variant="outline"
                   onClick={() => {
-                    setCloseWithoutDataOpen(true);
+                    setClosing('sin-datos');
                   }}
                 >
                   Cerrar sin datos
@@ -211,11 +225,12 @@ function Foja({ detail, noticePending }: { detail: ShiftDetail; noticePending: b
           <RejectedSection detail={detail} />
         </div>
       </div>
-      {closeWithoutDataOpen && (
-        <CloseWithoutDataDialog
+      {closing && (
+        <CloseShiftDialog
+          mode={closing}
           shiftId={detail.id}
           onClose={() => {
-            setCloseWithoutDataOpen(false);
+            setClosing(null);
           }}
         />
       )}
@@ -267,7 +282,7 @@ function Foja({ detail, noticePending }: { detail: ShiftDetail; noticePending: b
 
 export function ShiftDetailPage() {
   const { id } = useParams();
-  const notices = useOpenNotices(Boolean(id));
+  const notices = useShiftNotices(id);
   const {
     data: detail,
     isPending,
@@ -287,16 +302,21 @@ export function ShiftDetailPage() {
           <>
             <div className="px-5 pt-3">{BACK}</div>
             {isError ? (
-              <Alert variant="destructive" role="alert" className="m-5 w-auto">
-                No pudimos cargar el turno.{' '}
-                <button
-                  type="button"
-                  className="font-semibold underline"
-                  onClick={() => void refetch()}
-                >
-                  Reintentar
-                </button>
-              </Alert>
+              <>
+                <h1 id="detail-title" className="sr-only">
+                  Detalle del turno
+                </h1>
+                <Alert variant="destructive" role="alert" className="m-5 w-auto">
+                  No pudimos cargar el turno.{' '}
+                  <button
+                    type="button"
+                    className="font-semibold underline"
+                    onClick={() => void refetch()}
+                  >
+                    Reintentar
+                  </button>
+                </Alert>
+              </>
             ) : (
               <div role="status" aria-label="Cargando detalle" className="space-y-3 p-5">
                 <h1 id="detail-title" className="sr-only">

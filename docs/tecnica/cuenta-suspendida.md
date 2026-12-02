@@ -92,6 +92,7 @@ La suite e2e enumera rutas de los controladores montados y contrasta el bloqueo 
 | GET    | /api/v1/turnos/:id/estado                                  | shift               |
 | POST   | /api/v1/turnos/:id/cerrar                                  | shift               |
 | POST   | /api/v1/turnos/:id/cerrar-sin-datos                        | pending-sync        |
+| POST   | /api/v1/turnos/:id/cerrar-administrativo                   | blocked             |
 | GET    | /api/v1/supervision/turnos                                 | shift               |
 | GET    | /api/v1/turnos/:id/detalle                                 | shift               |
 | GET    | /api/v1/turnos/:id/registros                               | blocked             |
@@ -107,6 +108,7 @@ La suite e2e enumera rutas de los controladores montados y contrasta el bloqueo 
 | POST   | /api/v1/clientes                                           | blocked             |
 | PATCH  | /api/v1/clientes/:id                                       | blocked             |
 | POST   | /api/v1/clientes/:id/baja                                  | blocked             |
+| POST   | /api/v1/clientes/:id/reactivar                             | blocked             |
 | GET    | /api/v1/clientes/:id/impacto-baja                          | blocked             |
 | GET    | /api/v1/clientes/:id                                       | blocked             |
 | GET    | /api/v1/predios                                            | blocked             |

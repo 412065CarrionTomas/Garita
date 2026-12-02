@@ -1,11 +1,16 @@
 import type { ReactNode } from 'react';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithQueryClient } from '@/test/render';
 import { useAuth } from '../auth/auth-context';
 import { apiGet, apiPut, apiPatch, apiPost } from '@/lib/api-client';
+import { fetchSiteAddress } from '../mapa/photon';
 import { SitesPage } from './sites-page';
 
+jest.mock('../mapa/photon', () => ({
+  ...jest.requireActual<object>('../mapa/photon'),
+  fetchSiteAddress: jest.fn(() => Promise.resolve(null)),
+}));
 jest.mock('../auth/auth-context', () => ({ useAuth: jest.fn() }));
 // Mapa caído: el formulario muestra la carga manual de coordenadas.
 jest.mock('@/features/mapa/site-location-map', () => ({
@@ -329,4 +334,55 @@ it('no guarda en cero y limpia el formulario despues del alta', async () => {
   await user.click(screen.getByRole('button', { name: 'Nuevo predio' }));
   expect(screen.getByLabelText('Nombre')).toHaveValue('');
   expect(screen.getByLabelText('Dirección')).toHaveValue('');
+});
+
+it('al mover la ubicación completa la dirección, conserva la altura y no pisa lo que se escribe', async () => {
+  jest.mocked(useAuth).mockReturnValue(profile('admin'));
+  const lookup = jest.mocked(fetchSiteAddress);
+  const user = userEvent.setup();
+  renderWithQueryClient(<SitesPage />);
+  await user.click(await screen.findByRole('button', { name: 'Nuevo predio' }));
+  const address = screen.getByLabelText('Dirección');
+  const latitude = await screen.findByLabelText('Latitud');
+  const move = (value: string) => {
+    fireEvent.change(latitude, { target: { value } });
+  };
+  lookup.mockResolvedValueOnce({
+    street: 'Victorica',
+    hasNumber: true,
+    label: 'Victorica 2689, Córdoba',
+  });
+  move('-31');
+  await waitFor(() => {
+    expect(address).toHaveValue('Victorica 2689, Córdoba');
+  });
+  lookup.mockResolvedValueOnce({
+    street: 'Victorica',
+    hasNumber: false,
+    label: 'Victorica, Córdoba',
+  });
+  move('-32');
+  await act(() => Promise.resolve());
+  expect(address).toHaveValue('Victorica 2689, Córdoba');
+  // Que el nombre empiece igual no la hace la misma calle.
+  lookup.mockResolvedValueOnce({ street: 'Victor', hasNumber: false, label: 'Victor, Córdoba' });
+  move('-32.5');
+  await waitFor(() => {
+    expect(address).toHaveValue('Victor, Córdoba');
+  });
+  // Se escribe mientras la búsqueda está en curso: gana lo escrito.
+  let resolve: (value: { street: string; hasNumber: boolean; label: string }) => void = () =>
+    undefined;
+  lookup.mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done;
+    }),
+  );
+  move('-33');
+  fireEvent.change(address, { target: { value: 'Ruta 9 km 4' } });
+  await act(async () => {
+    resolve({ street: 'Otra', hasNumber: true, label: 'Otra 1' });
+    await Promise.resolve();
+  });
+  expect(address).toHaveValue('Ruta 9 km 4');
 });

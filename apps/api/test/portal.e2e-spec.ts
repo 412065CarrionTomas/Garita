@@ -91,7 +91,8 @@ describe('HU-28 portal del cliente por HTTP', () => {
         data: {
           companyId,
           name: `${prefix}-${index}`,
-          contactName: 'Contacto',
+          firstName: 'Contacto',
+          lastName: 'Prueba',
           phone: '+541112345678',
           email: `${prefix}-${index}@example.invalid`,
         },
@@ -374,6 +375,10 @@ describe('HU-28 portal del cliente por HTTP', () => {
       evaluated: 20,
       percentage: 90,
     });
+    expect(report.bySite).toEqual([
+      { site: { id: siteId, name: 'Depósito Ruta 9' }, totals: report.totals },
+    ]);
+    expect(report.previous).toMatchObject({ hasta: report.desde, totals: { evaluated: 0 } });
     const day = portalDaySchema.parse(
       (await get(`rondas/dia?fecha=2026-10-01&pageSize=100`).expect(200)).body,
     );
@@ -399,6 +404,7 @@ describe('HU-28 portal del cliente por HTTP', () => {
           occurredAt: '2026-10-02T10:00:00.000Z',
         },
       ],
+      summary: { withPhotos: 1, topType: { count: 1 } },
     });
     const photos = portalPhotosSchema.parse(
       (await get(`incidentes/${visibleIncidentId}/fotos`).expect(200)).body,
@@ -414,7 +420,11 @@ describe('HU-28 portal del cliente por HTTP', () => {
     ).toEqual([]);
     expect(
       portalEmergenciesSchema.parse((await get(`emergencias?${period}`).expect(200)).body),
-    ).toMatchObject({ total: 1, items: [{ responseTimeMs: 45000 }] });
+    ).toMatchObject({
+      total: 1,
+      items: [{ responseTimeMs: 45000 }],
+      summary: { medianMs: 45000, maxMs: 45000 },
+    });
   });
   it('CA5: recorre TODAS las respuestas del portal y no encuentra datos trampa ni claves internas', async () => {
     const paths = [

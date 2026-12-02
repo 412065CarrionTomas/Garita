@@ -119,6 +119,13 @@ function Item({
   );
 }
 
+const closedByLabels: Record<string, string> = {
+  guard: 'vigilador',
+  // También cuando cierra un supervisor: se guarda como cierre desde el panel.
+  admin: 'desde el panel',
+  system: 'automático',
+};
+
 /** Cierre del turno, bajo los datos principales; solo aparece si el turno ya cerró. */
 export function CoverageNote({ detail }: { detail: ShiftDetail }) {
   if (!detail.actual.closedAt && detail.status !== 'uncovered') return null;
@@ -137,13 +144,16 @@ export function CoverageNote({ detail }: { detail: ShiftDetail }) {
           {detail.actual.closeReason ? ` · Motivo: ${detail.actual.closeReason}` : ''}
         </p>
       )}
-      {detail.actual.closedEarly && detail.status !== 'uncovered' && (
-        <p>
-          Cierre antes de hora
-          {detail.actual.closeReason ? ` · Motivo: ${detail.actual.closeReason}` : ''}
-          {detail.actual.closedBy ? ` · Cerró: ${detail.actual.closedBy}` : ''}
-        </p>
-      )}
+      {(detail.actual.closedEarly || detail.actual.closeReason) &&
+        detail.status !== 'uncovered' && (
+          <p>
+            {detail.actual.closedEarly ? 'Cierre antes de hora' : 'Cierre a término'}
+            {detail.actual.closeReason ? ` · Motivo: ${detail.actual.closeReason}` : ''}
+            {detail.actual.closedBy
+              ? ` · Cerró: ${closedByLabels[detail.actual.closedBy] ?? detail.actual.closedBy}`
+              : ''}
+          </p>
+        )}
     </div>
   );
 }

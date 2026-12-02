@@ -353,7 +353,7 @@ function IncidentDetailView({ id }: { id: string }) {
   const incident = detail.data;
   const pending = incident.classificationStatus === 'pending';
   return (
-    <main className="space-y-6">
+    <section className="space-y-6">
       <PageHeader
         title={INCIDENT_TYPE_LABELS[incident.type]}
         description={`${incident.site.name} · ${fullDateTime(incident.occurredAt, incident.timezone)} · ${incident.guardName}`}
@@ -426,6 +426,6 @@ function IncidentDetailView({ id }: { id: string }) {
           </DialogContent>
         </Dialog>
       )}
-    </main>
+    </section>
   );
 }

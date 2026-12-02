@@ -28,7 +28,9 @@ El administrador contrata un plan con débito automático mensual. Garita usa **
    - **Rechazado:** Mercado Pago **cancela la `preapproval`** al instante (observado en el entorno de prueba) y guarda el motivo en el `status_detail` del pago. El botón "Reintentar" de su página ya no sirve: el reintento se hace desde Garita con una suscripción nueva.
 7. Al volver a la pestaña de Garita, la consulta de la suscripción se vuelve a pedir (`staleTime: 0`) y la API sincroniza. El panel muestra "Activa" con el próximo cobro, o "No se activó" con el motivo traducido.
 
-Si había una suscripción `pending` abandonada, el alta nueva la cancela en los dos lados. Si una pestaña vieja completa luego ese checkout, la sincronización la cancela en Mercado Pago para no cobrar dos veces. Con una `authorized` vigente, el alta responde 409 (el cambio de plan es HU-42).
+Salir del checkout sin pagar no deja una suscripción a la vista: `GET /suscripcion` omite las que nunca tuvieron cobros, rechazo ni cancelación pedida, y muestra lo que había antes.
+
+Si había una suscripción `pending` abandonada, el alta nueva primero la sincroniza (si resultó pagada responde 409; si no se puede consultar, falla sin tocar nada) y después la cancela en los dos lados. Si una pestaña vieja completa luego ese checkout, la sincronización la cancela en Mercado Pago para no cobrar dos veces. Con una `authorized` vigente, el alta responde 409 (el cambio de plan es HU-42).
 
 ## Sincronización
 
@@ -127,7 +129,7 @@ El panel muestra casillas, contador N de M y la decisión de turnos de cada no e
 
 **Decisión del coordinador:** no modificar los cuatro caminos de cierre del turno. El job fijo `mercadopago-pending-guards` corre cada cinco minutos y también se ejecuta en el barrido diario; el vigilador en turno sigue activo y se desactiva en el siguiente barrido tras el cierre. Demora nominal máxima: cinco minutos, dependiente de disponibilidad de los workers. El comentario `shortcut` indica reemplazarlo por un gancho de cierre si se requiere menor demora. Las aplicaciones concurrentes se serializan por suscripción y el progreso queda persistido.
 
-`GET /suscripcion?chargePage=1` conserva plan, estado, próximo cobro y motivo; devuelve hasta 24 cobros, `chargePage` y `hasMoreCharges`. La pantalla permite avanzar y retroceder. Todo se aísla por empresa y requiere administrador; no se cambia la cancelación ni su reversión.
+`GET /suscripcion` devuelve plan, estado, próximo cobro, motivo y los cobros (hasta 200, el más nuevo primero). La pantalla los muestra junto con las diferencias de plan, de a 10. Todo se aísla por empresa y requiere administrador; no se cambia la cancelación ni su reversión.
 
 ## Fuentes oficiales verificadas
 

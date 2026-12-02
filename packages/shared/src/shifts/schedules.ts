@@ -80,6 +80,10 @@ export const schedulePreviewSchema = z.object({
       ),
     }),
   ),
+  /** Días que no se generan porque la hora de inicio ya pasó. */
+  skippedDates: z.array(z.iso.date()),
+  /** Rondas sin ninguna ventana que termine dentro del turno. */
+  roundsWithoutWindows: z.array(z.string()),
   uncoveredWindows: z.array(
     z.object({
       roundId: z.string(),

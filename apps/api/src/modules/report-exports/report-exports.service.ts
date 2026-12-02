@@ -21,6 +21,7 @@ import {
   portalDaySchema,
   portalIncidentsSchema,
   portalEmergenciesSchema,
+  medianMs,
   PORTAL_STATUS_LABELS,
   INCIDENT_FOLLOW_UP_LABELS,
   INCIDENT_SEVERITY_LABELS,
@@ -485,7 +486,7 @@ export class ReportExportsService {
       {
         title:
           report.openFollowUpsTotal > report.openFollowUps.length
-            ? `Seguimiento abierto hoy: los ${String(report.openFollowUps.length)} más prioritarios de ${String(report.openFollowUpsTotal)}`
+            ? `Seguimiento abierto hoy: los ${String(report.openFollowUps.length)} más antiguos de ${String(report.openFollowUpsTotal)}`
             : `Seguimiento abierto hoy (${String(report.openFollowUpsTotal)})`,
         columns: ['Predio', 'Tipo', 'Gravedad', 'Abierto desde', 'Última acción'],
         rows: report.openFollowUps.map((row) => [
@@ -572,6 +573,7 @@ export class ReportExportsService {
         columns: ['Indicador', 'Valor'],
         rows: [
           ['Cumplimiento', number(report.totals.percentage, ' %')],
+          ['Cumplimiento del período anterior', number(report.previous.totals.percentage, ' %')],
           ['Evaluadas', String(report.totals.evaluated)],
           ['Rondas en verificación', String(report.totals.en_verificacion)],
           ['Verificación', report.verificationMessage],
@@ -584,6 +586,20 @@ export class ReportExportsService {
           value: report.totals[key],
         })),
       ),
+      {
+        title: 'Cumplimiento por predio',
+        columns: ['Predio', 'Cumplimiento', 'Incompletas', 'No realizadas', 'Evaluadas'],
+        // Del más bajo al más alto, como en el portal; los que no tienen dato, al final.
+        rows: [...report.bySite]
+          .sort((a, b) => (a.totals.percentage ?? Infinity) - (b.totals.percentage ?? Infinity))
+          .map((row) => [
+            row.site.name,
+            number(row.totals.percentage, ' %'),
+            String(row.totals.incompleta),
+            String(row.totals.no_realizada),
+            String(row.totals.evaluated),
+          ]),
+      },
       countSection(
         'Evolución diaria del cumplimiento',
         report.daily.map((day) => ({ name: day.date, value: day.totals.percentage })),
@@ -609,6 +625,22 @@ export class ReportExportsService {
           row.clientNote ?? 'Sin nota para el cliente.',
           `${row.photoCount} fotos. Se consultan en el portal.`,
         ]),
+      },
+      {
+        title: 'Tiempo de respuesta a emergencias',
+        columns: ['Indicador', 'Valor'],
+        rows: [
+          ['Emergencias', String(emergencies.length)],
+          [
+            'Mediana',
+            number(
+              emergencies.length
+                ? (medianMs(emergencies.map((row) => row.responseTimeMs)) ?? 0) / 1000
+                : null,
+              ' segundos',
+            ),
+          ],
+        ],
       },
       {
         title: 'Emergencias reales',

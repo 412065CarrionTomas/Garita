@@ -76,6 +76,19 @@
     );
     background-attachment: fixed;
   }
+  /*
+   * Toda caja que recorta o desplaza ubica a sus hijos absolutos (p. ej. los `sr-only` de sus
+   * filas). Sin esto se ubican contra `main` y lo estiran: scroll vacío al final de la página.
+   * Las utilidades `absolute`, `fixed` y `sticky` siguen ganando: están en una capa posterior.
+   */
+  :where(
+    [class*='overflow-auto'],
+    [class*='overflow-x-auto'],
+    [class*='overflow-y-auto'],
+    [class*='overflow-hidden']
+  ) {
+    position: relative;
+  }
   :focus-visible {
     outline: 3px solid var(--ring);
     outline-offset: 2px;
@@ -93,13 +106,94 @@
   }
 }
 
+/*
+ * Desplegables. Con `base-select` escribir letras con la lista abierta solo resalta: elegir es un
+ * clic o Enter, y cerrar con Escape o un clic afuera no cambia nada (la lista del sistema, en
+ * Windows, elige lo resaltado). Sin soporte queda la lista del navegador.
+ */
+@layer components {
+  [data-slot='native-select'] {
+    appearance: none;
+  }
+  [data-slot='native-select-option'],
+  [data-slot='native-select-optgroup'] {
+    background: Canvas;
+    color: CanvasText;
+  }
+  @supports (appearance: base-select) {
+    [data-slot='native-select'],
+    [data-slot='native-select']::picker(select) {
+      appearance: base-select;
+    }
+    [data-slot='native-select'] {
+      display: block;
+      align-content: center;
+      overflow: clip;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      text-align: start;
+    }
+    /*
+     * `base-select` mide lo elegido, no la opción más larga: sin mínimo, la barra se movería. Va en
+     * el contenedor: un `min-w-*` de quien lo usa (capa de utilidades) tiene que poder ganarle.
+     */
+    [data-slot='native-select-wrapper'] {
+      min-inline-size: 8rem;
+    }
+    [data-slot='native-select-wrapper'][data-size='sm'] {
+      min-inline-size: 4.5rem;
+    }
+    [data-slot='native-select']::picker-icon {
+      display: none;
+    }
+    [data-slot='native-select']::picker(select) {
+      min-inline-size: anchor-size(self-inline);
+      max-inline-size: min(28rem, 100vw - 1.5rem);
+      max-block-size: min(22rem, 100dvh - 4rem);
+      margin-block: 4px;
+      padding: 4px;
+      overflow-y: auto;
+      border: 2px solid var(--primary);
+      border-radius: var(--radius-lg);
+      background: var(--popover);
+      color: var(--popover-foreground);
+      font-size: var(--text-sm);
+    }
+    [data-slot='native-select-option'] {
+      min-block-size: 2.25rem;
+      padding: 6px 10px;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      color: inherit;
+    }
+    [data-slot='native-select-optgroup'] {
+      background: transparent;
+      color: inherit;
+    }
+    [data-slot='native-select-option']:hover,
+    [data-slot='native-select-option']:focus {
+      background: var(--muted);
+    }
+    [data-slot='native-select-option']:focus {
+      outline: 2px solid var(--primary);
+      outline-offset: -2px;
+    }
+    [data-slot='native-select-option']:checked {
+      font-weight: 600;
+    }
+    [data-slot='native-select-option']:disabled {
+      opacity: 0.5;
+    }
+  }
+}
+
 /* Tipos de la foja: rótulo, sello y numeral usan la condensada y cifras tabulares. */
 @utility t-label {
   font-family: var(--font-cond);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 1.3;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 @utility t-stamp {
@@ -118,6 +212,13 @@
   line-height: 1.2;
   letter-spacing: 0.02em;
   font-variant-numeric: tabular-nums;
+}
+@utility t-title {
+  font-family: var(--font-cond);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.04em;
 }
 @utility t-display {
   font-family: var(--font-cond);

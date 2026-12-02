@@ -3,10 +3,16 @@ import type { z } from 'zod';
 import type { noticeSchema } from '@garita/shared';
 import { Button } from '@/components/ui/button';
 import { ReassignDialog } from '../supervision/reassign-dialog';
-import { CloseWithoutDataDialog } from './close-without-data-dialog';
+import { CloseShiftDialog } from './close-without-data-dialog';
 
 /** Acciones disponibles para cada aviso abierto. */
-export function NoticeActions({ notice }: { notice: z.infer<typeof noticeSchema> }) {
+export function NoticeActions({
+  notice,
+  suspended = false,
+}: {
+  notice: z.infer<typeof noticeSchema>;
+  suspended?: boolean;
+}) {
   const [closing, setClosing] = useState(false);
   if (notice.status !== 'open') return null;
   const coverageLabel =
@@ -17,7 +23,8 @@ export function NoticeActions({ notice }: { notice: z.infer<typeof noticeSchema>
         : notice.kind === 'shift_without_guard'
           ? 'Asignar vigilador'
           : null;
-  if (coverageLabel)
+  // Con la cuenta suspendida la API rechaza reasignar (402); cerrar sin datos sigue permitido.
+  if (coverageLabel && !suspended)
     return (
       <>
         <Button
@@ -52,7 +59,8 @@ export function NoticeActions({ notice }: { notice: z.infer<typeof noticeSchema>
         Cerrar sin datos
       </Button>
       {closing && (
-        <CloseWithoutDataDialog
+        <CloseShiftDialog
+          mode="sin-datos"
           shiftId={notice.shiftId}
           onClose={() => {
             setClosing(false);

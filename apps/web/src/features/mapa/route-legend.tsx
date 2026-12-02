@@ -89,7 +89,7 @@ export function RouteLegend({
   return (
     <details
       open
-      className="group absolute top-15 left-3.5 z-10 w-max max-w-[min(16rem,calc(100%-1.75rem))] rounded-md border-[1.5px] border-border bg-card/95 text-xs text-foreground shadow-sm"
+      className="group absolute top-15 left-3.5 z-10 w-max max-w-[min(16rem,calc(100%-1.75rem))] rounded-md border-[1.5px] border-border bg-card/95 text-sm text-foreground shadow-sm"
     >
       <summary className="t-label flex cursor-pointer list-none items-center justify-between gap-3 px-2.5 py-1.5 [&::-webkit-details-marker]:hidden">
         Leyenda
@@ -104,7 +104,7 @@ export function RouteLegend({
             {(markers || checkpoints) && (
               <Row
                 mark={
-                  <span className="font-cond grid size-4 place-items-center border-2 border-foreground bg-card text-xs font-semibold">
+                  <span className="font-cond grid size-4 place-items-center border-2 border-foreground bg-card text-sm font-semibold">
                     1
                   </span>
                 }

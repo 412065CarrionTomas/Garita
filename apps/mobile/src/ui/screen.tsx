@@ -22,10 +22,13 @@ export const ScreenEdges = EdgesContext.Provider;
 export function Screen({
   children,
   scroll = false,
+  top,
   style,
 }: {
   children: ReactNode;
   scroll?: boolean;
+  /** Queda fijo arriba del contenido que se desplaza. */
+  top?: ReactNode;
   style?: StyleProp<ViewStyle>;
 }) {
   const { colors } = useTheme();
@@ -36,6 +39,7 @@ export function Screen({
         style={styles.fill}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
+        {top ? <View style={styles.top}>{top}</View> : null}
         {scroll ? (
           <ScrollView
             keyboardShouldPersistTaps="handled"
@@ -53,5 +57,6 @@ export function Screen({
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  top: { paddingHorizontal: space[5], paddingTop: space[3] },
   content: { padding: space[5], gap: space[4] },
 });

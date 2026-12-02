@@ -62,7 +62,7 @@ export default function PermissionsScreen() {
       title: 'Ubicación precisa',
       granted: locationOk,
       action: 'Permitir ubicación precisa',
-      text: 'Se usa únicamente al iniciar y cerrar el turno y al registrar un punto. Se utiliza para verificar el recorrido informado, conforme a la finalidad comunicada bajo la Ley 25.326.',
+      text: 'Se registra al iniciar y cerrar el turno, al registrar un punto y al activar el pánico. En Android también se lee mientras escaneás, sin guardarla ni enviarla. Se utiliza para verificar el recorrido informado, conforme a la finalidad comunicada bajo la Ley 25.326.',
     },
     {
       key: 'camera',

@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  planChangeHistorySchema,
   planChangeRequestSchema,
   planChangeResponseSchema,
   planChangeSimulationSchema,
@@ -11,36 +10,21 @@ import {
   type GuardSelectionRequired,
   type SubscriptionResponse,
 } from '@garita/shared';
-import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { FloatingNotice } from '@/components/floating-notice';
+import { Panel } from '@/components/panel';
 import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/alert';
 import { Label } from '@/components/ui/label';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
-import { StatusBadge } from '@/components/status-badge';
 import { ApiError, apiGet, apiPost } from '@/lib/api-client';
 import { errorMessage } from '@/lib/error-message';
+import { fullDateTime } from '@/lib/format-date';
+import { useFloatingNotice } from '@/lib/use-floating-notice';
 import { GuardSelectionStep } from './guard-selection-step';
 import { openCheckoutTab, sendToCheckout } from './checkout-redirect';
+import { formatMoney } from './money';
 import { paymentDetail } from './payment-detail';
-
-const date = (iso: string) => new Date(iso).toLocaleString('es-AR');
-const money = (amount: string) =>
-  new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' }).format(Number(amount));
-const changeLabels = {
-  upgrade: 'Subida de plan',
-  downgrade_scheduled: 'Baja programada',
-  downgrade_applied: 'Baja aplicada',
-  cancellation: 'Cancelación',
-  cancellation_reverted: 'Cancelación revertida',
-};
+import { usePlanChangeHistory } from './use-plan-change-history';
 
 export function PlanChange({
   subscription,
@@ -54,15 +38,13 @@ export function PlanChange({
     shiftDecisions: [],
   });
   const [required, setRequired] = useState<GuardSelectionRequired | null>(null);
-  const [message, setMessage] = useState('');
-  const history = useQuery({
-    queryKey: ['suscripcion', 'cambios'],
-    queryFn: () => apiGet('/suscripcion/historial', planChangeHistorySchema),
-    refetchInterval: 10_000,
-  });
+  const { notice, notify, close } = useFloatingNotice();
+  const history = usePlanChangeHistory();
+  const canChange = subscription.status === 'authorized' && !subscription.cancelAt;
   const plans = useQuery({
     queryKey: ['planes'],
     queryFn: () => apiGet('/planes', plansResponseSchema),
+    enabled: canChange,
   });
   const simulation = useQuery({
     queryKey: ['simular-cambio-plan', subscription.id, subscription.plan.id, planId],
@@ -71,7 +53,7 @@ export function PlanChange({
         `/suscripcion/cambio-plan/simular?plan=${encodeURIComponent(planId)}`,
         planChangeSimulationSchema,
       ),
-    enabled: Boolean(planId),
+    enabled: canChange && Boolean(planId),
     staleTime: 0,
   });
   const needed = required ?? simulation.data?.guardSelectionRequired ?? null;
@@ -87,7 +69,7 @@ export function PlanChange({
       if (result.initPoint) sendToCheckout(tab, result.initPoint);
       else {
         tab?.close();
-        setMessage(`Cambio registrado. Rige desde el ${date(result.effectiveAt)}.`);
+        notify(`Cambio registrado. Rige desde el ${fullDateTime(result.effectiveAt)}.`);
       }
       setPlanId('');
       setRequired(null);
@@ -105,24 +87,38 @@ export function PlanChange({
       }
     },
   });
-  const canChange = subscription.status === 'authorized' && !subscription.cancelAt;
-  const pendingPayment = history.data?.payments.some((payment) => payment.status === 'pending');
+  const pending = history.data?.payments.find((payment) => payment.status === 'pending');
+  const updating = history.data?.payments.some((payment) => payment.amountUpdatePending);
+  if (!canChange && !history.isError && !pending && !updating && !history.data?.pendingPlan)
+    return null;
   return (
-    <Card>
-      <CardHeader>
-        <h2 className="t-headline">Cambio de plan e historial</h2>
-      </CardHeader>
-      <CardContent className="space-y-5">
+    <Panel title="Cambiar de plan">
+      <div className="space-y-4 p-4">
         {history.isError && (
-          <Alert variant="destructive">No se pudo cargar el historial de cambios.</Alert>
+          <Alert variant="destructive">No se pudo consultar si hay un cambio pendiente.</Alert>
+        )}
+        {pending && (
+          <Alert role="status">
+            Hay un pago de {formatMoney(pending.amount)} pendiente.{' '}
+            {pending.rejectionReason
+              ? paymentDetail(pending.rejectionReason)
+              : `El enlace vence el ${fullDateTime(pending.expiresAt)}; hasta que se resuelva no se puede pedir otro cambio.`}
+          </Alert>
+        )}
+        {updating && (
+          <Alert role="status">
+            El cupo nuevo ya está disponible. Falta actualizar el débito mensual; se reintenta
+            automáticamente.
+          </Alert>
         )}
         {history.data?.pendingPlan && (
           <Alert>
             Baja a {history.data.pendingPlan.name} programada para el{' '}
             {history.data.pendingEffectiveAt
-              ? date(history.data.pendingEffectiveAt)
+              ? fullDateTime(history.data.pendingEffectiveAt)
               : 'próximo ciclo'}
-            . Las altas ya respetan el cupo menor. Elegí el plan vigente para anularla.
+            . Las altas ya respetan el cupo menor.
+            {canChange && ' Elegí el plan vigente para anularla.'}
           </Alert>
         )}
         {canChange && (
@@ -131,7 +127,6 @@ export function PlanChange({
             onSubmit={(event) => {
               event.preventDefault();
               if (!simulation.data || change.isPending) return;
-              setMessage('');
               change.mutate(
                 simulation.data.type === 'upgrade' && simulation.data.amount !== '0.00'
                   ? openCheckoutTab()
@@ -143,8 +138,9 @@ export function PlanChange({
               <Label htmlFor="change-plan">Nuevo plan</Label>
               <NativeSelect
                 id="change-plan"
+                className="w-full"
                 value={planId}
-                disabled={change.isPending || Boolean(pendingPayment)}
+                disabled={change.isPending || Boolean(pending)}
                 onChange={(event) => {
                   setPlanId(event.target.value);
                   setRequired(null);
@@ -157,7 +153,7 @@ export function PlanChange({
                   ?.filter((plan) => plan.id !== subscription.plan.id || history.data?.pendingPlan)
                   .map((plan) => (
                     <NativeSelectOption key={plan.id} value={plan.id}>
-                      {plan.name} — {money(plan.monthlyPrice)} por mes, hasta {plan.maxGuards}{' '}
+                      {plan.name} — {formatMoney(plan.monthlyPrice)} por mes, hasta {plan.maxGuards}{' '}
                       vigiladores
                     </NativeSelectOption>
                   ))}
@@ -173,8 +169,8 @@ export function PlanChange({
             {planId && simulation.data && (
               <div role="status" className="space-y-2">
                 <p>
-                  Diferencia a pagar: {money(simulation.data.amount)}. Rige desde el{' '}
-                  {date(simulation.data.effectiveAt)}.
+                  Diferencia a pagar: {formatMoney(simulation.data.amount)}. Rige desde el{' '}
+                  {fullDateTime(simulation.data.effectiveAt)}.
                 </p>
                 <p>
                   {simulation.data.type === 'upgrade' && simulation.data.amount !== '0.00'
@@ -201,7 +197,7 @@ export function PlanChange({
                 !simulation.data ||
                 simulation.isFetching ||
                 change.isPending ||
-                Boolean(pendingPayment) ||
+                Boolean(pending) ||
                 Boolean(needed && selection.guardsToKeep.length === 0)
               }
             >
@@ -209,62 +205,10 @@ export function PlanChange({
             </Button>
           </form>
         )}
-        {message && <Alert role="status">{message}</Alert>}
-        {history.data?.payments.map((payment) => (
-          <div key={payment.id} className="space-y-2">
-            <StatusBadge tone={payment.status === 'rejected' ? 'danger' : 'neutral'}>
-              {`Diferencia ${money(payment.amount)}: ${
-                payment.status === 'approved'
-                  ? 'Aprobada'
-                  : payment.status === 'pending'
-                    ? 'Pendiente'
-                    : 'Rechazada'
-              }`}
-            </StatusBadge>
-            {payment.status === 'pending' && (
-              <p>
-                El enlace vence el {date(payment.expiresAt)}. No se puede pedir otro cambio hasta
-                que se resuelva.
-              </p>
-            )}
-            {payment.rejectionReason && (
-              <p role="alert">Motivo: {paymentDetail(payment.rejectionReason)}</p>
-            )}
-            {payment.amountUpdatePending && (
-              <p role="status">
-                El cupo nuevo ya está disponible. Falta actualizar el débito mensual; se reintenta
-                automáticamente.
-              </p>
-            )}
-          </div>
-        ))}
-        <h3 className="t-title">Historial de cambios</h3>
-        {history.data?.changes.length === 0 && <p>Todavía no hay cambios registrados.</p>}
-        {Boolean(history.data?.changes.length) && (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Cambio</TableHead>
-                <TableHead>Plan</TableHead>
-                <TableHead>Rige desde</TableHead>
-                <TableHead>Administrador</TableHead>
-                <TableHead>Motivo</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {history.data?.changes.map((item) => (
-                <TableRow key={item.id}>
-                  <TableCell>{changeLabels[item.type]}</TableCell>
-                  <TableCell>{item.planName}</TableCell>
-                  <TableCell>{date(item.effectiveAt)}</TableCell>
-                  <TableCell>{item.adminName}</TableCell>
-                  <TableCell>{item.reason ?? '—'}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+        {notice && (
+          <FloatingNotice key={notice.id} text={notice.text} tone={notice.tone} onClose={close} />
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </Panel>
   );
 }

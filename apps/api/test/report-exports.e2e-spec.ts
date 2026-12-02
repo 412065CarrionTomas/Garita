@@ -77,7 +77,8 @@ describe('HU-40 exportaciones PDF por HTTP', () => {
       data: {
         companyId,
         name: 'Cliente PDF propio',
-        contactName: 'Contacto',
+        firstName: 'Contacto',
+        lastName: 'Prueba',
         phone: '+541112345678',
         email: `${prefix}@example.invalid`,
       },
@@ -88,7 +89,8 @@ describe('HU-40 exportaciones PDF por HTTP', () => {
         data: {
           companyId,
           name: 'CLIENTE_AJENO_HU40',
-          contactName: 'Contacto',
+          firstName: 'Contacto',
+          lastName: 'Prueba',
           phone: '+541112345678',
           email: `${prefix}-other@example.invalid`,
         },
@@ -99,7 +101,8 @@ describe('HU-40 exportaciones PDF por HTTP', () => {
         data: {
           companyId: foreignCompanyId,
           name: 'CLIENTE_OTRA_EMPRESA_HU40',
-          contactName: 'Contacto',
+          firstName: 'Contacto',
+          lastName: 'Prueba',
           phone: '+541112345678',
           email: `${prefix}-foreign@example.invalid`,
         },
@@ -417,6 +420,10 @@ describe('HU-40 exportaciones PDF por HTTP', () => {
       'Emergencias reales',
       '45 segundos',
       '1 fotos. Se consultan en el portal.',
+      'Cumplimiento del período anterior',
+      'Cumplimiento por predio',
+      'Tiempo de respuesta a emergencias',
+      'Mediana',
     ])
       expect(text.replace(/\n/g, '')).toContain(expected);
     for (const forbidden of [

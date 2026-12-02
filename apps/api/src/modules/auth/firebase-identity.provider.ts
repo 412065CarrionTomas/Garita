@@ -35,6 +35,10 @@ export class FirebaseAdminIdentityProvider implements FirebaseIdentityProvider {
     await getAuth().deleteUser(uid);
   }
 
+  async setEmail(uid: string, email: string): Promise<void> {
+    await getAuth().updateUser(uid, { email });
+  }
+
   async setDisabled(uid: string, disabled: boolean): Promise<void> {
     await getAuth().updateUser(uid, { disabled });
   }

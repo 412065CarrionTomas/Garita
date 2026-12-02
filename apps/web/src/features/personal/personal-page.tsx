@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { EllipsisVertical, Search } from 'lucide-react';
+import { EllipsisVertical } from 'lucide-react';
 import { z } from 'zod';
 import {
   GUARD_LIMIT_REACHED_CODE,
@@ -13,12 +13,14 @@ import {
   usersPageSchema,
 } from '@garita/shared';
 import { ApiError, apiGet, apiPatch, apiPost } from '@/lib/api-client';
-import { lastPage } from '@/lib/page-items';
+import { DEFAULT_PAGE_SIZE, lastPage, type PageSize } from '@/lib/page-items';
 import { useBusy } from '@/lib/use-busy';
 import { useDebouncedSearch } from '@/lib/use-debounced-search';
-import { cn } from '@/lib/utils';
 import { EmptyState } from '@/components/empty-state';
 import { DataTable, type DataSort } from '@/components/data-table';
+import { FilterBar, FilterCounter, FilterSelect, SearchField } from '@/components/filter-bar';
+import { fullDateTime, shortRange } from '@/lib/format-date';
+import { formatPhone } from '@/lib/format-phone';
 import { PageHeader } from '@/components/page-header';
 import { Pagination } from '@/components/pagination';
 import { SegmentedFilter } from '@/components/segmented-filter';
@@ -87,9 +89,7 @@ function formatInCompanyTimezone(value: string, timezone?: string): string {
   if (!value) return '';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString('es-AR', {
-    timeZone: timezone ?? 'America/Argentina/Buenos_Aires',
-  });
+  return fullDateTime(date, timezone ?? 'America/Argentina/Buenos_Aires');
 }
 
 export function PersonalPage() {
@@ -97,9 +97,14 @@ export function PersonalPage() {
   const [role, setRole] = useState('');
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
   // Busca solo cuando se deja de tipear, sin botón de buscar.
-  const { input: searchInput, setInput: setSearchInput, search } = useDebouncedSearch(setPage);
+  const {
+    input: searchInput,
+    setInput: setSearchInput,
+    search,
+    clear: clearSearch,
+  } = useDebouncedSearch(setPage);
   // Orden elegido en el encabezado; sin elegir, el de la API por defecto.
   const [sort, setSort] = useState<DataSort>(null);
   const [creating, setCreating] = useState(false);
@@ -342,7 +347,7 @@ export function PersonalPage() {
     }
   };
   return (
-    <section aria-labelledby="personal-title" className="min-w-0 space-y-6">
+    <section aria-labelledby="personal-title" className="min-w-0 space-y-4">
       <PageHeader
         id="personal-title"
         title="Personal"
@@ -361,77 +366,66 @@ export function PersonalPage() {
           )
         }
       />
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative w-full sm:w-72">
-          <Search
-            aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-          />
-          <Input
-            type="search"
-            aria-label="Buscar personal"
-            placeholder="Buscar por nombre, correo o legajo"
-            className="pl-9"
-            value={searchInput}
-            onChange={(event) => {
-              setSearchInput(event.target.value);
-            }}
-          />
-        </div>
+      <FilterBar
+        label="Filtrar personal"
+        onClear={
+          role || status || searchInput
+            ? () => {
+                setRole('');
+                clearSearch();
+                changeStatus('');
+              }
+            : undefined
+        }
+        counters={
+          result.data && (
+            <div role="group" aria-label="Resumen del personal" className="flex flex-wrap gap-2">
+              {SUMMARY.map(({ value, label }) => (
+                <FilterCounter
+                  key={value}
+                  count={result.data.resumen[value]}
+                  label={label}
+                  tone={value === 'invitation_failed' ? 'danger' : undefined}
+                  pressed={status === value}
+                  onToggle={() => {
+                    changeStatus(status === value ? '' : value);
+                  }}
+                />
+              ))}
+            </div>
+          )
+        }
+      >
+        <SearchField
+          label="Buscar personal"
+          placeholder="Nombre, correo o legajo"
+          value={searchInput}
+          onChange={setSearchInput}
+        />
         <SegmentedFilter
           ariaLabel="Filtrar por rol"
           options={ROLE_FILTERS}
           value={role}
+          className="shrink-0 [&>button]:h-10"
           onChange={(value) => {
             setRole(value);
             setPage(1);
           }}
         />
-        <NativeSelect
-          aria-label="Filtrar por estado"
+        <FilterSelect
+          label="Filtrar por estado"
+          all="Estado: todos"
           value={status}
-          onChange={(event) => {
-            changeStatus(event.target.value);
-          }}
-        >
-          <NativeSelectOption value="">Todos los estados</NativeSelectOption>
-          <NativeSelectOption value="active">Activo</NativeSelectOption>
-          <NativeSelectOption value="invitation_pending">Invitación pendiente</NativeSelectOption>
-          <NativeSelectOption value="invitation_failed">Envío fallido</NativeSelectOption>
-          <NativeSelectOption value="deactivated">Desactivado</NativeSelectOption>
-        </NativeSelect>
-        {result.data && (
-          <div role="group" aria-label="Resumen del personal" className="flex flex-wrap gap-2">
-            {SUMMARY.map(({ value, label }) => {
-              const count = result.data.resumen[value];
-              const pressed = status === value;
-              return (
-                <button
-                  key={value}
-                  type="button"
-                  aria-pressed={pressed}
-                  onClick={() => {
-                    changeStatus(pressed ? '' : value);
-                  }}
-                  className={cn(
-                    'flex min-h-9 items-baseline gap-2 rounded-md border-[1.5px] px-3 py-1.5 text-sm transition-colors',
-                    pressed
-                      ? 'border-primary bg-primary text-primary-foreground'
-                      : 'border-input bg-card hover:bg-muted',
-                    !pressed &&
-                      value === 'invitation_failed' &&
-                      count > 0 &&
-                      'border-danger text-danger',
-                  )}
-                >
-                  <span className="text-base font-semibold tabular-nums">{count}</span>
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
+          options={[
+            ['active', 'Activo'],
+            ['invitation_pending', 'Invitación pendiente'],
+            ['invitation_failed', 'Envío fallido'],
+            ['deactivated', 'Desactivado'],
+          ]}
+          onChange={changeStatus}
+          className="sm:w-44"
+        />
+      </FilterBar>
       <Dialog open={creating} onOpenChange={setCreating}>
         <DialogContent className="space-y-4">
           <DialogTitle className="text-lg font-semibold">Invitar usuario</DialogTitle>
@@ -549,7 +543,7 @@ export function PersonalPage() {
         </Alert>
       ) : (
         <div className="space-y-4">
-          {result.data.items.length === 0 ? (
+          {result.data.total === 0 ? (
             <EmptyState
               title="No hay personal para mostrar"
               description="Revisá los filtros o agregá personal a tu empresa."
@@ -582,16 +576,13 @@ export function PersonalPage() {
                     id: 'nombre',
                     value: (p) => `${p.firstName} ${p.lastName}`,
                     header: 'Nombre',
-                    cell: (p) => (
-                      <>
-                        <strong className="block truncate font-semibold">
-                          {p.firstName} {p.lastName}
-                        </strong>
-                        <span className="block truncate text-sm text-muted-foreground">
-                          {p.email}
-                        </span>
-                      </>
-                    ),
+                    className: 'font-semibold',
+                  },
+                  {
+                    id: 'email',
+                    header: 'Correo',
+                    className: 'text-muted-foreground',
+                    cell: (p) => p.email,
                   },
                   {
                     id: 'telefono',
@@ -604,7 +595,7 @@ export function PersonalPage() {
                           href={`tel:${p.phone.replaceAll(' ', '')}`}
                           className="tabular-nums hover:underline"
                         >
-                          {p.phone}
+                          {formatPhone(p.phone)}
                         </a>
                       ) : (
                         '—'
@@ -875,8 +866,7 @@ export function PersonalPage() {
                       <ul className="max-h-40 list-disc overflow-auto pl-5">
                         {futureShifts.data.map((shift) => (
                           <li key={shift.id}>
-                            {shift.site.name} · {new Date(shift.startsAt).toLocaleString('es-AR')}–
-                            {new Date(shift.endsAt).toLocaleString('es-AR')}
+                            {shift.site.name} · {shortRange(shift.startsAt, shift.endsAt)}
                           </li>
                         ))}
                       </ul>

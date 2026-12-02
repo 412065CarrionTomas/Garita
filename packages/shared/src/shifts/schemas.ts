@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { pageNumberSchema, pageSizeSchema } from '../pagination';
 
 const isoDateTime = z.iso.datetime({ offset: true });
 
@@ -25,6 +26,23 @@ export const shiftInputSchema = z
         message: 'No se pueden repetir rondas.',
       });
   });
+
+/** Cuerpo del 400 cuando un borde del turno cae dentro de una ventana de una de sus rondas. */
+export const shiftMisalignedErrorSchema = z.object({
+  code: z.literal('SHIFT_MISALIGNED_WITH_ROUND'),
+  message: z.string(),
+  misaligned: z.array(
+    z.object({
+      roundId: z.string(),
+      roundName: z.string(),
+      border: z.enum(['start', 'end']),
+      label: z.string(),
+      previousBorderUtc: z.iso.datetime(),
+      nextBorderUtc: z.iso.datetime(),
+    }),
+  ),
+});
+export type ShiftMisaligned = z.infer<typeof shiftMisalignedErrorSchema>;
 
 export const shiftOutputSchema = z.object({
   id: z.string(),
@@ -63,8 +81,8 @@ export const shiftListQuerySchema = z.object({
     .optional(),
   q: z.string().trim().max(100).optional(),
   orden: z.enum(SHIFT_LIST_ORDERS).default('inicio:desc'),
-  pagina: z.coerce.number().int().min(1).default(1),
-  porPagina: z.coerce.number().int().min(1).max(100).default(25),
+  pagina: pageNumberSchema,
+  porPagina: pageSizeSchema,
 });
 export type ShiftListQuery = z.infer<typeof shiftListQuerySchema>;
 

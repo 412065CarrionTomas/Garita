@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithQueryClient } from '@/test/render';
 import { ApiError, apiGet, apiPatch, apiPost } from '@/lib/api-client';
@@ -17,8 +17,29 @@ jest.mock('../mapa/photon', () => ({
 jest.mock('@/features/mapa/site-location-map', () => ({
   SiteMapLocation: ({ unavailable }: { unavailable: ReactNode }) => unavailable,
   // Muestra los N° del mapa: en el modo edición se pueden tocar igual que los de la tabla.
-  ClientSitesMap: ({ sites }: { sites: { id: string; label?: ReactNode }[] }) =>
-    sites.map((point) => <span key={point.id}>{point.label}</span>),
+  ClientSitesMap: ({
+    sites,
+    onMove,
+    onDrop,
+  }: {
+    sites: { id: string; label?: ReactNode }[];
+    onMove: (id: string, latitude: number, longitude: number) => void;
+    onDrop: (latitude: number, longitude: number) => void;
+  }) =>
+    sites.map((point) => (
+      <span key={point.id}>
+        {point.label}
+        <button
+          type="button"
+          onClick={() => {
+            onMove(point.id, -34.5, -58.5);
+            onDrop(-34.5, -58.5);
+          }}
+        >
+          Arrastrar {point.id}
+        </button>
+      </span>
+    )),
 }));
 jest.mock('@/lib/api-client', () => ({
   apiGet: jest.fn(() => Promise.resolve([])),
@@ -397,4 +418,72 @@ it('si no encontró dirección, la vuelve a buscar en el próximo guardado', asy
     expect.anything(),
     expect.anything(),
   );
+});
+
+it('al mover el marcador muestra la dirección, y lo escrito a mano gana', async () => {
+  setRole('admin');
+  jest.mocked(apiGet).mockResolvedValue([] as never);
+  jest.mocked(fetchStreetAddress).mockReset().mockResolvedValue(null);
+  const user = userEvent.setup();
+  renderWithQueryClient(<CheckpointsPanel site={site} />);
+  await user.click(await screen.findByRole('button', { name: 'Agregar punto' }));
+  await user.type(screen.getByLabelText('Nombre del punto'), 'Portón');
+  const address = screen.getByLabelText('Dirección (opcional)');
+  const latitude = await screen.findByLabelText('Latitud');
+  jest.mocked(fetchStreetAddress).mockResolvedValueOnce('Av. Colón 1200');
+  fireEvent.change(latitude, { target: { value: '-34.7' } });
+  await waitFor(() => {
+    expect(address).toHaveValue('Av. Colón 1200');
+  });
+  // Sin domicilio cerca, la anterior ya no corresponde.
+  fireEvent.change(latitude, { target: { value: '-34.8' } });
+  expect(address).toHaveValue('');
+  let resolve: (value: string) => void = () => undefined;
+  jest.mocked(fetchStreetAddress).mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done;
+    }),
+  );
+  fireEvent.change(latitude, { target: { value: '-34.9' } });
+  fireEvent.change(address, { target: { value: 'Acceso norte' } });
+  await act(async () => {
+    resolve('Otra 1');
+    await Promise.resolve();
+  });
+  expect(address).toHaveValue('Acceso norte');
+  await user.click(screen.getByRole('button', { name: 'Crear punto' }));
+  await screen.findByText('Punto guardado.');
+  expect(apiPost).toHaveBeenLastCalledWith(
+    '/predios/site-1/puntos',
+    expect.objectContaining({ latitude: -34.9, address: 'Acceso norte' }),
+    expect.anything(),
+    expect.anything(),
+  );
+});
+
+it('al soltar un pin en el modo edición muestra su dirección antes de guardar', async () => {
+  setRole('admin');
+  jest.mocked(apiGet).mockResolvedValue([
+    {
+      id: 'a',
+      siteId: site.id,
+      name: 'Alfa',
+      latitude: -34.6,
+      longitude: -58.4,
+      address: 'Vieja 1',
+      toleranceRadiusMeters: 30,
+      stickerLocation: null,
+      isIndoor: false,
+      qrVersion: 1,
+      status: 'active',
+    },
+  ]);
+  jest.mocked(fetchStreetAddress).mockReset().mockResolvedValue('Nueva 25');
+  const user = userEvent.setup();
+  renderWithQueryClient(<CheckpointsPanel site={site} />);
+  await user.click(await screen.findByRole('button', { name: 'Mantené un pin para editar' }));
+  await user.click(screen.getByRole('button', { name: 'Arrastrar a' }));
+  expect(await screen.findByText('Nueva 25')).toBeInTheDocument();
+  expect(fetchStreetAddress).toHaveBeenCalledWith(-34.5, -58.5, undefined);
+  expect(apiPatch).not.toHaveBeenCalledWith('/predios/site-1/puntos/orden', expect.anything());
 });

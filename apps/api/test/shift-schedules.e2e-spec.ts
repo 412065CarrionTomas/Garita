@@ -48,6 +48,7 @@ describe('HU-32 programaciones semanales por HTTP', () => {
       .overrideProvider(FIREBASE_IDENTITY_PROVIDER)
       .useValue({
         verifyIdToken: (uid: string) => Promise.resolve({ uid }),
+        setEmail: () => Promise.resolve(),
         setDisabled: jest.fn(),
         revokeRefreshTokens: jest.fn(),
       })
@@ -72,7 +73,8 @@ describe('HU-32 programaciones semanales por HTTP', () => {
         data: {
           companyId,
           name: prefix,
-          contactName: 'Prueba',
+          firstName: 'Prueba',
+          lastName: 'Prueba',
           email: `${prefix}@example.invalid`,
           phone: '+541112345678',
         },
@@ -122,7 +124,8 @@ describe('HU-32 programaciones semanales por HTTP', () => {
         versionNumber: 1,
         frequencyMinutes: 180,
         windowStartLocal: '22:00',
-        windowEndLocal: '08:00',
+        // Tres vueltas iguales (22–01, 01–04, 04–07): la franja es divisible por la frecuencia.
+        windowEndLocal: '07:00',
         graceMinutes: 15,
         createdById: adminId,
       },
@@ -134,7 +137,7 @@ describe('HU-32 programaciones semanales por HTTP', () => {
       roundIds: [roundId],
       weekdays: [1, 2, 3, 4, 5],
       startTime: '22:00',
-      endTime: '06:00',
+      endTime: '07:00',
       startDate: '2026-10-05',
       endDate: '2026-10-30',
     };
@@ -167,7 +170,8 @@ describe('HU-32 programaciones semanales por HTTP', () => {
       (await post('programaciones-turnos/previsualizar', input, 'supervisor').expect(201)).body,
     );
     expect(preview.shifts).toHaveLength(20);
-    expect(preview.uncoveredWindows.length).toBeGreaterThan(0);
+    // Con el turno alineado, una vuelta que empieza en él también termina en él: no quedan sin cubrir.
+    expect(preview.uncoveredWindows).toEqual([]);
     expect(await db.shiftSchedule.count({ where: { companyId } })).toBe(0);
     const created = await create();
     expect(created.generated).toHaveLength(20);
@@ -257,10 +261,11 @@ describe('HU-32 programaciones semanales por HTTP', () => {
           siteId,
           guardId: guard,
           roundIds: [roundId],
-          startsAt: new Date(
-            shift.startsAt.getTime() + (shift.id === edited.id ? 60 * 60 * 1000 : 0),
+          startsAt: shift.startsAt.toISOString(),
+          endsAt: new Date(
+            // Tres horas antes: en el borde de la vuelta 04:00–07:00.
+            shift.endsAt.getTime() - (shift.id === edited.id ? 3 * 60 * 60 * 1000 : 0),
           ).toISOString(),
-          endsAt: shift.endsAt.toISOString(),
         })
         .expect(200);
     await post(`turnos/${reassigned.id}/reasignar`, {
@@ -286,11 +291,14 @@ describe('HU-32 programaciones semanales por HTTP', () => {
       expect(result.generated).toHaveLength(17);
       // V10 H4: el vigilador recibe solo el resumen, no un aviso por cada turno reemplazado.
       expect(notifyUsers).toHaveBeenCalledTimes(1);
-      const listed = await http().get(`/api/v1/turnos?predio=${siteId}`).set(auth()).expect(200);
+      const listed = await http()
+        .get(`/api/v1/turnos?predio=${siteId}&porPagina=50`)
+        .set(auth())
+        .expect(200);
       expect((listed.body as { items: unknown[] }).items).toHaveLength(20);
       expect(
-        (await db.shift.findUniqueOrThrow({ where: { id: edited.id } })).startsAt.getTime(),
-      ).toBe(edited.startsAt.getTime() + 60 * 60 * 1000);
+        (await db.shift.findUniqueOrThrow({ where: { id: edited.id } })).endsAt.getTime(),
+      ).toBe(edited.endsAt.getTime() - 3 * 60 * 60 * 1000);
       const active = await db.shift.findMany({
         where: { scheduleId: created.schedule.id, status: 'scheduled' },
       });
@@ -610,13 +618,13 @@ describe('HU-32 programaciones semanales por HTTP', () => {
     const page = shiftScheduleListSchema.parse(
       (
         await http()
-          .get('/api/v1/programaciones-turnos?pagina=1&porPagina=3')
+          .get('/api/v1/programaciones-turnos?pagina=1&porPagina=10')
           .set(auth())
           .expect(200)
       ).body,
     );
     expect(page.pagina).toBe(1);
-    expect(page.items.length).toBeLessThanOrEqual(3);
+    expect(page.items.length).toBeLessThanOrEqual(10);
     expect(page.total).toBeGreaterThanOrEqual(page.items.length);
     await http().get('/api/v1/programaciones-turnos?porPagina=7').set(auth()).expect(400);
     await http()

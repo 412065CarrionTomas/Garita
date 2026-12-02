@@ -1,7 +1,8 @@
 import * as SecureStore from 'expo-secure-store';
 import { shiftCredentialSchema, type ShiftCredential } from '@garita/shared';
 
-const SHIFT_CREDENTIAL_KEY = 'garita:shift-credential';
+// SecureStore solo admite letras, números, ".", "-" y "_" en las claves.
+const SHIFT_CREDENTIAL_KEY = 'garita.shift-credential';
 
 interface CredentialStoreDependencies {
   setItem(key: string, value: string): Promise<void>;
@@ -48,6 +49,22 @@ export async function getShiftCredential(): Promise<ShiftCredential | null> {
 export async function getShiftCredentialToken(): Promise<string | null> {
   const credential = await getShiftCredential();
   return credential?.token ?? null;
+}
+
+/**
+ * Para la sincronización: un error al leer el almacenamiento seguro (p. ej. con el celular
+ * bloqueado) se propaga, porque no es lo mismo que no tener credencial.
+ */
+export async function readShiftCredentialToken(): Promise<string | null> {
+  const raw = await deps().getItem(SHIFT_CREDENTIAL_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = shiftCredentialSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data.token : null;
+  } catch {
+    // Un valor corrupto no se arregla reintentando.
+    return null;
+  }
 }
 
 export async function deleteShiftCredential(): Promise<void> {

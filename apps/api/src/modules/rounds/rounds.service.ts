@@ -11,6 +11,8 @@ import { Prisma } from '../../generated/prisma/client';
 import {
   DEFAULT_SPEEDS_KMH,
   defaultRouteInput,
+  hasWindowInShift,
+  misalignedBorders,
   roundRouteSchema,
   type GuardRoundVersion,
   previewWindows,
@@ -21,6 +23,8 @@ import {
   type RoundRoutePreviewInput,
   type RoundInput,
   type RoundRoutePreviewResponse,
+  type ShiftsWithoutWindows,
+  type ShiftsMisaligned,
   type SpeedProfile,
 } from '@garita/shared';
 import type { AuthenticatedUser } from '../auth/auth.types';
@@ -117,14 +121,7 @@ export class RoundsService {
         _count: {
           select: {
             shifts: {
-              where: {
-                roundVersionId: null,
-                // Un turno sin asignar que ya pasó queda así para siempre: no lo alcanza la edición.
-                shift: {
-                  status: { in: ['scheduled', 'unassigned'] },
-                  endsAt: { gte: this.clock.now() },
-                },
-              },
+              where: this.upcomingShifts(),
             },
           },
         },
@@ -196,6 +193,8 @@ export class RoundsService {
     const siteId = String(round.siteId);
     const speed = roundSpeed(input);
     const points = await this.assertCheckpoints(siteId, input.checkpointIds);
+    if (!input.allowShiftsWithoutWindows || !input.allowMisalignedShifts)
+      await this.assertShiftsStillFit(id, input);
     const route = await this.buildRoute(siteId, input, points);
     try {
       return await this.prisma.tenantPrisma.$transaction(async (tx) => {
@@ -239,6 +238,97 @@ export class RoundsService {
     } catch (error) {
       this.handleUnique(error);
     }
+  }
+
+  /** Turnos que toman la versión vigente al iniciar: los alcanza la edición. */
+  private upcomingShifts() {
+    return {
+      roundVersionId: null,
+      // Un turno sin asignar que ya pasó queda así para siempre: no lo alcanza la edición.
+      shift: {
+        status: { in: ['scheduled', 'unassigned'] },
+        endsAt: { gte: this.clock.now() },
+      },
+    } satisfies Prisma.ShiftRoundWhereInput;
+  }
+
+  /**
+   * Avisa qué turnos perderían las ventanas de la ronda con la franja nueva y, después, cuáles
+   * pasarían de estar alineados a cortar una ventana. Cada aviso se acepta con su propio flag: el
+   * bloqueo total podría no tener salida (un turno se valida contra la versión vigente).
+   */
+  private async assertShiftsStillFit(id: string, input: RoundInput) {
+    const items = await this.prisma.tenantPrisma.shiftRound.findMany({
+      where: { roundId: id, ...this.upcomingShifts() },
+      select: {
+        round: { select: { currentVersion: true } },
+        shift: {
+          select: {
+            startsAt: true,
+            endsAt: true,
+            site: { select: { company: { select: { timezone: true } } } },
+          },
+        },
+      },
+      orderBy: { shift: { startsAt: 'asc' } },
+    });
+    const first = items[0];
+    const current = first?.round.currentVersion;
+    if (!first || !current) return;
+    const { timezone } = first.shift.site.company;
+    const config = ({
+      windowStartLocal,
+      windowEndLocal,
+      frequencyMinutes,
+    }: typeof current | RoundInput) => ({
+      windowStartLocal,
+      windowEndLocal,
+      frequencyMinutes,
+      timezone,
+    });
+    const before = config(current);
+    const after = config(input);
+    if (JSON.stringify(before) === JSON.stringify(after)) return;
+    // shortcut: mismo horario local y duración dan el mismo resultado; si la zona tuviera cambio de hora, calcular por día.
+    // Los dos efectos son independientes: un turno puede perder ventanas y además quedar cortando una.
+    const known = new Map<string, { lost: boolean; misaligned: boolean }>();
+    const shifts = items.map(({ shift }) => {
+      const value = { startsAt: shift.startsAt.toISOString(), endsAt: shift.endsAt.toISOString() };
+      const key = `${shift.startsAt.toLocaleTimeString('en-GB', { timeZone: timezone })}|${String(shift.endsAt.getTime() - shift.startsAt.getTime())}`;
+      let effect = known.get(key);
+      if (!effect) {
+        effect = {
+          lost: hasWindowInShift(before, value) && !hasWindowInShift(after, value),
+          // Solo los que pasan de alineados a desalineados: no se castiga a los que ya lo estaban.
+          misaligned:
+            !misalignedBorders(before, value).length && misalignedBorders(after, value).length > 0,
+        };
+        known.set(key, effect);
+      }
+      return { ...value, effect };
+    });
+    const affected = (effect: 'lost' | 'misaligned') => {
+      const found = shifts.filter((shift) => shift.effect[effect]);
+      return {
+        timezone,
+        total: found.length,
+        shifts: found.slice(0, 5).map(({ startsAt, endsAt }) => ({ startsAt, endsAt })),
+      };
+    };
+    const lost = affected('lost');
+    if (lost.total && !input.allowShiftsWithoutWindows)
+      throw new UnprocessableEntityException({
+        code: 'SHIFTS_WITHOUT_WINDOWS',
+        message: 'Hay turnos programados que quedarían sin ventanas de esta ronda',
+        ...lost,
+      } satisfies ShiftsWithoutWindows);
+    const misaligned = affected('misaligned');
+    if (misaligned.total && !input.allowMisalignedShifts)
+      throw new UnprocessableEntityException({
+        code: 'SHIFTS_MISALIGNED',
+        message: 'Hay turnos programados que quedarían cortando una vuelta de esta ronda',
+        ...misaligned,
+      } satisfies ShiftsMisaligned);
   }
 
   async deactivate(id: string, user: AuthenticatedUser) {

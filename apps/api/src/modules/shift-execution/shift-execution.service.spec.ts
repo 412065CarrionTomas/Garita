@@ -40,6 +40,8 @@ describe('ShiftExecutionService audit restrictions', () => {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       roundWindowState: { updateMany: jest.fn() },
+      siteSupervisor: { findFirst: jest.fn() },
+      shiftAssignment: { findFirst: jest.fn() },
     };
     const service = new ShiftExecutionService(
       {
@@ -76,6 +78,39 @@ describe('ShiftExecutionService audit restrictions', () => {
       expect(db.notice.updateMany).not.toHaveBeenCalled();
     },
   );
+  it('does not close from the panel a shift that is not in progress or of another supervisor', async () => {
+    const { service, db } = setup();
+    await expect(service.closeFromPanel('shift', 'Motivo válido', user)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    db.siteSupervisor.findFirst.mockResolvedValue(null);
+    await expect(
+      service.closeFromPanel('shift', 'Motivo válido', { ...user, role: 'supervisor' }),
+    ).rejects.toThrow('Turno no encontrado');
+    expect(db.shift.updateMany).not.toHaveBeenCalled();
+  });
+  it('gives the started shift back to its guard, and only to them and until its end', async () => {
+    const { service, db, shift } = setup();
+    shift.status = 'in_progress';
+    const recovered = { status: 'in_progress' };
+    const startResponse = jest
+      .spyOn(service as unknown as { startResponse: () => Promise<unknown> }, 'startResponse')
+      .mockResolvedValue(recovered);
+    const start = () =>
+      service.start('shift', { eventId: 'new' } as Parameters<typeof service.start>[1], user);
+    db.shiftAssignment.findFirst.mockResolvedValue({ id: 'a', guardId: 'guard', endsAt: now });
+    await expect(start()).resolves.toBe(recovered);
+    db.shiftAssignment.findFirst.mockResolvedValue({
+      id: 'a',
+      guardId: 'guard',
+      endsAt: new Date(now.getTime() - 1),
+    });
+    await expect(start()).rejects.toBeInstanceOf(ConflictException);
+    db.shiftAssignment.findFirst.mockResolvedValue({ id: 'a', guardId: 'other', endsAt: now });
+    await expect(start()).rejects.toBeInstanceOf(ConflictException);
+    expect(startResponse).toHaveBeenCalledTimes(1);
+    expect(db.shift.updateMany).not.toHaveBeenCalled();
+  });
   it('resolves the notice explicitly when closing without data', async () => {
     const { service, db } = setup();
     await service.closeWithoutData('shift', 'Motivo válido', user);
@@ -88,83 +123,130 @@ describe('ShiftExecutionService audit restrictions', () => {
 });
 
 describe('ShiftExecutionService assignment closure result', () => {
-  it.each(['close', 'closeForSites', 'closeForGuard', 'realCloseAfterAuto'] as const)(
-    '%s preserves the assignment result for window ownership',
-    async (operation) => {
-      for (const early of [true, false]) {
-        const assignment = {
-          id: 'assignment-1',
-          guardId: 'guard-1',
-          startsAt: new Date('2026-10-13T07:00:00Z'),
-        };
-        const shift = {
-          id: 'shift-1',
+  it.each([
+    'close',
+    'closeForSites',
+    'closeForGuard',
+    'closeFromPanel',
+    'realCloseAfterAuto',
+  ] as const)('%s preserves the assignment result for window ownership', async (operation) => {
+    for (const early of [true, false]) {
+      const assignment = {
+        id: 'assignment-1',
+        guardId: 'guard-1',
+        startsAt: new Date('2026-10-13T07:00:00Z'),
+      };
+      const shift = {
+        id: 'shift-1',
+        companyId: 'company-1',
+        siteId: 'site-1',
+        status: operation === 'realCloseAfterAuto' ? 'auto_closed' : 'in_progress',
+        startedAt: assignment.startsAt,
+        endsAt: early ? new Date('2026-10-13T09:00:00Z') : now,
+        assignments: [assignment],
+      };
+      const tx = {
+        shift: {
+          findFirst: jest.fn().mockResolvedValue(shift),
+          findMany: jest.fn().mockResolvedValue([shift]),
+          update: jest.fn(),
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        },
+        shiftAssignment: {
+          findFirst: jest.fn().mockResolvedValue(assignment),
+          update: jest.fn(),
+        },
+        shiftEvent: { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn() },
+      };
+      const service = new ShiftExecutionService(
+        {
+          tenantPrisma: {
+            ...tx,
+            $transaction: (callback: (value: typeof tx) => Promise<unknown>) => callback(tx),
+          },
+        } as unknown as PrismaService,
+        { now: () => now },
+        {} as Queue,
+        {
+          deadlineForSite: () => Promise.resolve(null),
+          deadlineForShift: () => Promise.resolve(null),
+        },
+        new NoopShiftExecutionEffects(),
+      );
+      if (operation === 'closeForSites') await service.closeForSites(tx, ['site-1'], 'admin-1');
+      else if (operation === 'closeForGuard')
+        await service.closeForGuard('guard-1', 'admin-1', 'Me descompuse');
+      else if (operation === 'closeFromPanel')
+        await service.closeFromPanel('shift-1', 'Perdió el celular', {
+          userId: 'admin-1',
           companyId: 'company-1',
-          siteId: 'site-1',
-          status: operation === 'realCloseAfterAuto' ? 'auto_closed' : 'in_progress',
-          startedAt: assignment.startsAt,
-          endsAt: early ? new Date('2026-10-13T09:00:00Z') : now,
-          assignments: [assignment],
-        };
-        const tx = {
-          shift: {
-            findFirst: jest.fn().mockResolvedValue(shift),
-            findMany: jest.fn().mockResolvedValue([shift]),
-            update: jest.fn(),
-            updateMany: jest.fn().mockResolvedValue({ count: 1 }),
-          },
-          shiftAssignment: {
-            findFirst: jest.fn().mockResolvedValue(assignment),
-            update: jest.fn(),
-          },
-          shiftEvent: { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn() },
-        };
-        const service = new ShiftExecutionService(
-          {
-            tenantPrisma: {
-              ...tx,
-              $transaction: (callback: (value: typeof tx) => Promise<unknown>) => callback(tx),
-            },
-          } as unknown as PrismaService,
-          { now: () => now },
-          {} as Queue,
-          {
-            deadlineForSite: () => Promise.resolve(null),
-            deadlineForShift: () => Promise.resolve(null),
-          },
-          new NoopShiftExecutionEffects(),
-        );
-        if (operation === 'closeForSites') await service.closeForSites(tx, ['site-1'], 'admin-1');
-        else if (operation === 'closeForGuard')
-          await service.closeForGuard('guard-1', 'admin-1', 'Me descompuse');
-        else
-          await service.close(
-            'shift-1',
-            {
-              eventId: '00000000-0000-4000-8000-000000000001',
-              occurredAtDevice: now.toISOString(),
-              reason: 'Me descompuse',
-              location: {
-                status: 'disabled',
-                latitude: null,
-                longitude: null,
-                accuracyMeters: null,
-                simulation: 'unavailable',
-                takenAt: null,
-              },
-            },
-            { userId: 'guard-1', companyId: 'company-1', role: 'guard', status: 'active' },
-          );
-        expect(tx.shiftAssignment.update).toHaveBeenCalledWith({
-          where: { id: 'assignment-1' },
-          data: { result: early ? 'closed_early' : 'started' },
+          role: 'admin',
+          status: 'active',
         });
-      }
-    },
-  );
+      else
+        await service.close(
+          'shift-1',
+          {
+            eventId: '00000000-0000-4000-8000-000000000001',
+            occurredAtDevice: now.toISOString(),
+            reason: 'Me descompuse',
+            location: {
+              status: 'disabled',
+              latitude: null,
+              longitude: null,
+              accuracyMeters: null,
+              simulation: 'unavailable',
+              takenAt: null,
+            },
+          },
+          { userId: 'guard-1', companyId: 'company-1', role: 'guard', status: 'active' },
+        );
+      expect(tx.shiftAssignment.update).toHaveBeenCalledWith({
+        where: { id: 'assignment-1' },
+        data: { result: early ? 'closed_early' : 'started' },
+      });
+    }
+  });
 });
 
 describe('ShiftExecutionService close race', () => {
+  it('avisa el cierre anticipado que guardó aunque el reloj cruce la hora de fin', async () => {
+    const shift = { id: 's', companyId: 'c', siteId: 'p', status: 'in_progress', endsAt: now };
+    const assignment = { id: 'a', guardId: 'g' };
+    const tx = {
+      shift: {
+        findFirst: jest.fn().mockResolvedValue(shift),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      shiftAssignment: { findFirst: jest.fn().mockResolvedValue(assignment), update: jest.fn() },
+      shiftEvent: { create: jest.fn() },
+    };
+    const effects = new NoopShiftExecutionEffects();
+    const notify = jest.spyOn(effects, 'notifyEarlyClose');
+    const service = new ShiftExecutionService(
+      {
+        tenantPrisma: {
+          ...tx,
+          $transaction: (callback: (value: typeof tx) => Promise<unknown>) => callback(tx),
+        },
+      } as unknown as PrismaService,
+      { now: jest.fn(() => now).mockReturnValueOnce(new Date(now.getTime() - 1)) },
+      {} as Queue,
+      {
+        deadlineForSite: () => Promise.resolve(null),
+        deadlineForShift: () => Promise.resolve(null),
+      },
+      effects,
+    );
+    await service.closeFromPanel('s', 'Perdió el celular', {
+      userId: 'admin',
+      companyId: 'c',
+      role: 'admin',
+      status: 'active',
+    });
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
   it('does not overwrite an admin or automatic close that won the race', async () => {
     const assignment = { id: 'assignment-1', guardId: 'guard-1', startsAt: now };
     const shift = {

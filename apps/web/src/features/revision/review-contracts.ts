@@ -15,8 +15,8 @@ export const queueSchema = z.object({
   count: z.number(),
   overdue: z.number(),
   resolvedLastDay: z.number(),
-  /** Hay más de las que vinieron: conviene acotar con fechas o predio. */
-  truncated: z.boolean(),
+  /** Cuántas hay con los filtros puestos. */
+  total: z.number(),
   items: z.array(
     z.object({
       id: z.string(),
@@ -142,7 +142,23 @@ export function flagSeverity(type: string): Severity {
   return parsed.success ? FLAG_SEVERITY[parsed.data] : 'leve';
 }
 
-export function flagLabel(type: string) {
+/** Causa concreta de una marca que agrupa varias; las demás usan el texto general. */
+const REASON_LABELS: Partial<Record<string, { label: string; meaning: string }>> = {
+  'location_unverifiable:no_gps_fix': {
+    label: 'Sin señal GPS',
+    meaning:
+      'La ubicación estaba activada y con permiso, pero el celular no obtuvo una posición al leer. Es habitual bajo techo: por sí sola no indica fraude.',
+  },
+  'location_unverifiable:low_accuracy': {
+    label: 'GPS impreciso',
+    meaning:
+      'El celular dio una posición con un margen mayor a 100 m: no alcanza para comprobar si estaba en el punto.',
+  },
+};
+
+export function flagLabel(type: string, reason?: string | null) {
+  const specific = reason ? REASON_LABELS[`${type}:${reason}`] : undefined;
+  if (specific) return specific;
   const parsed = recordFlagTypeSchema.safeParse(type);
   return parsed.success ? RECORD_FLAG_LABELS[parsed.data] : { label: type, meaning: '' };
 }

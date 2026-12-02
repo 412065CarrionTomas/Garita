@@ -179,7 +179,8 @@ describe('HU-37 SMS por HTTP con proveedor simulado', () => {
       data: {
         companyId,
         name: 'HU37',
-        contactName: 'Contacto',
+        firstName: 'Contacto',
+        lastName: 'Prueba',
         phone: '+5491112345678',
         email: `${prefix}@example.invalid`,
       },

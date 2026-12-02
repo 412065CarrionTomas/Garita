@@ -82,7 +82,7 @@ function mockApi(overrides: Record<string, unknown> = {}) {
       items: [item],
       total: 1,
       page: 1,
-      pageSize: 25,
+      pageSize: 10,
       timezone: TZ,
       counts: { pending: 2, high: 3, followUpOpen: 4 },
     });
@@ -150,18 +150,76 @@ it('si otro ya lo clasificó (409) avisa en vez de mostrar un error', async () =
     target: { value: 'Comentario válido' },
   });
   fireEvent.submit(form);
-  expect(await screen.findByText(/otra persona ya lo había clasificado/)).toBeInTheDocument();
+  expect(await screen.findByText(/Otra persona ya lo había clasificado/)).toBeInTheDocument();
   expect(screen.queryByText(/No se pudo guardar/)).not.toBeInTheDocument();
 });
 
-it('con fechas invertidas avisa y no consulta', async () => {
+it('ignora un rango invertido de la URL en vez de vaciar la lista', async () => {
   mockApi();
   renderAt('/incidentes?vista=todos&desde=2026-11-10&hasta=2026-11-01');
-  expect(await screen.findByRole('alert')).toHaveTextContent('anterior o igual');
+  await waitFor(() => {
+    expect(jest.mocked(apiGet)).toHaveBeenCalledWith(
+      expect.stringMatching(/^\/incidentes\?pagina=1&porPagina=10/),
+      expect.anything(),
+    );
+  });
   expect(jest.mocked(apiGet)).not.toHaveBeenCalledWith(
-    expect.stringMatching(/^\/incidentes\?/),
+    expect.stringContaining('desde='),
     expect.anything(),
   );
+});
+
+it('un rango invertido o una fecha mal escrita no cuentan como filtro activo', async () => {
+  mockApi();
+  const first = renderAt('/incidentes?vista=todos&desde=2026-11-10&hasta=2026-11-01');
+  expect(await screen.findByRole('table', { name: 'Incidentes' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Limpiar filtros' })).not.toBeInTheDocument();
+  first.unmount();
+  renderAt('/incidentes?vista=todos&desde=ayer');
+  expect(await screen.findByRole('table', { name: 'Incidentes' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Limpiar filtros' })).not.toBeInTheDocument();
+});
+
+it('un valor inválido de la URL no llega a la consulta ni cuenta como filtro', async () => {
+  mockApi();
+  renderAt('/incidentes?vista=todos&orden=invalido&tipo=robo&gravedad=alta&pagina=999999999');
+  await waitFor(() => {
+    expect(jest.mocked(apiGet)).toHaveBeenCalledWith(
+      '/incidentes?pagina=1&porPagina=10&orden=fecha%3Adesc',
+      expect.anything(),
+    );
+  });
+  expect(screen.queryByRole('button', { name: 'Limpiar filtros' })).not.toBeInTheDocument();
+});
+
+it('la búsqueda se recorta a 100 caracteres sin espacios en los extremos', async () => {
+  mockApi();
+  renderAt(`/incidentes?vista=todos&q=%20${'a'.repeat(120)}%20`);
+  await waitFor(() => {
+    expect(jest.mocked(apiGet)).toHaveBeenCalledWith(
+      `/incidentes?pagina=1&porPagina=10&orden=fecha%3Adesc&q=${'a'.repeat(100)}`,
+      expect.anything(),
+    );
+  });
+});
+
+it('el clic en Fecha pasa de descendente a ascendente y después vuelve a descendente', async () => {
+  mockApi();
+  renderAt('/incidentes?vista=todos');
+  fireEvent.click(await screen.findByRole('button', { name: /^Fecha/ }));
+  await waitFor(() => {
+    expect(jest.mocked(apiGet)).toHaveBeenCalledWith(
+      expect.stringContaining('orden=fecha%3Aasc'),
+      expect.anything(),
+    );
+  });
+  fireEvent.click(screen.getByRole('button', { name: /^Fecha/ }));
+  await waitFor(() => {
+    expect(jest.mocked(apiGet)).toHaveBeenLastCalledWith(
+      expect.stringContaining('orden=fecha%3Adesc'),
+      expect.anything(),
+    );
+  });
 });
 
 it('sin vista en la URL elige una sola vez según haya pendientes', async () => {

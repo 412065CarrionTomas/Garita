@@ -11,6 +11,10 @@ import { apiGet, apiPost } from '@/lib/api-client';
 import { errorMessage } from '@/lib/error-message';
 import { EmptyState } from '@/components/empty-state';
 import { StatusBadge } from '@/components/status-badge';
+import { DataTable } from '@/components/data-table';
+import { FloatingNotice } from '@/components/floating-notice';
+import { fullDateTime } from '@/lib/format-date';
+import { useFloatingNotice } from '@/lib/use-floating-notice';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardContent } from '@/components/ui/card';
@@ -24,14 +28,6 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  Table,
-  TableHeader,
-  TableHead,
-  TableBody,
-  TableRow,
-  TableCell,
-} from '@/components/ui/table';
 
 type ClientUser = ReturnType<typeof clientUserSchema.parse>;
 const initialForm = { firstName: '', lastName: '', email: '', position: '' };
@@ -47,6 +43,12 @@ const actions = {
   'reenviar-invitacion': 'Reenviar invitación',
 };
 
+function sendNotice(user: ClientUser) {
+  return user.invitationStatus === 'failed'
+    ? 'No pudimos enviar la invitación. Revisá el correo e intentá reenviarla.'
+    : `Invitación enviada a ${user.email}.`;
+}
+
 export function ClientUsersPanel({ clientId, active }: { clientId: string; active: boolean }) {
   const queryClient = useQueryClient();
   const [creating, setCreating] = useState(false);
@@ -56,7 +58,7 @@ export function ClientUsersPanel({ clientId, active }: { clientId: string; activ
     user: ClientUser;
     action: keyof typeof actions;
   } | null>(null);
-  const [notice, setNotice] = useState('');
+  const { notice, notify, close } = useFloatingNotice();
   const queryKey = ['cliente-usuarios', clientId];
   const users = useQuery({
     queryKey,
@@ -71,25 +73,29 @@ export function ClientUsersPanel({ clientId, active }: { clientId: string; activ
         createClientUserRequestSchema,
         clientUserSchema,
       ),
-    onSuccess: async () => {
+    onSuccess: async (created) => {
       await refresh();
       setForm(initialForm);
       setCreating(false);
-      setNotice('Usuario registrado. Revisá el estado del envío en el listado.');
+      notify(sendNotice(created), created.invitationStatus === 'failed' ? 'danger' : 'info');
     },
   });
   const action = useMutation({
     mutationFn: async () => {
-      if (!confirmation) return;
+      if (!confirmation) return null;
       const path = `/usuarios/${confirmation.user.id}/${confirmation.action}`;
       if (confirmation.action === 'reenviar-invitacion')
-        await apiPost(path, {}, emptyRequestSchema, clientUserSchema);
-      else await apiPost(path, {}, emptyRequestSchema, emptyResponseSchema);
+        return apiPost(path, {}, emptyRequestSchema, clientUserSchema);
+      await apiPost(path, {}, emptyRequestSchema, emptyResponseSchema);
+      return null;
     },
-    onSuccess: async () => {
+    onSuccess: async (resent) => {
       await refresh();
       setConfirmation(null);
-      setNotice('Acceso actualizado.');
+      notify(
+        resent ? sendNotice(resent) : 'Acceso actualizado.',
+        resent?.invitationStatus === 'failed' ? 'danger' : 'info',
+      );
     },
   });
   return (
@@ -99,7 +105,7 @@ export function ClientUsersPanel({ clientId, active }: { clientId: string; activ
           Usuarios del portal
         </h2>
         <Button
-          variant="outline"
+          variant="ghost"
           disabled={!active}
           onClick={() => {
             setErrors({});
@@ -107,12 +113,14 @@ export function ClientUsersPanel({ clientId, active }: { clientId: string; activ
             setCreating(true);
           }}
         >
-          Dar acceso
+          Agregar otra persona
         </Button>
       </CardHeader>
       <CardContent className="space-y-4">
         {!active && <p>El cliente está inactivo. No se pueden crear ni reactivar accesos.</p>}
-        {notice && <p role="status">{notice}</p>}
+        {notice && (
+          <FloatingNotice key={notice.id} text={notice.text} tone={notice.tone} onClose={close} />
+        )}
         {users.isPending ? (
           <p role="status">Cargando usuarios…</p>
         ) : users.isError ? (
@@ -120,31 +128,42 @@ export function ClientUsersPanel({ clientId, active }: { clientId: string; activ
         ) : users.data.length === 0 ? (
           <EmptyState
             title="Sin usuarios del portal"
-            description="Dale acceso a las personas que designe este cliente."
+            description="Agregá a las personas que designe este cliente."
           />
         ) : (
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Usuario</TableHead>
-                  <TableHead>Cargo</TableHead>
-                  <TableHead>Estado</TableHead>
-                  <TableHead>Último ingreso</TableHead>
-                  <TableHead>Acciones</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {users.data.map((user) => (
-                  <TableRow key={user.id}>
-                    <TableCell>
-                      <p>
-                        {user.firstName} {user.lastName}
-                      </p>
-                      <p className="break-all text-muted-foreground">{user.email}</p>
-                    </TableCell>
-                    <TableCell>{user.position?.trim() ? user.position : '—'}</TableCell>
-                    <TableCell>
+          <div className="overflow-x-auto border-[1.5px] border-input">
+            <DataTable
+              label="Usuarios del portal"
+              paginated="usuarios"
+              rows={users.data}
+              getRowId={(user) => user.id}
+              columns={[
+                {
+                  id: 'name',
+                  header: 'Usuario',
+                  className: 'font-semibold',
+                  value: (user) => `${user.firstName} ${user.lastName}`,
+                },
+                {
+                  id: 'email',
+                  header: 'Correo',
+                  className: 'text-muted-foreground',
+                  value: (user) => user.email,
+                },
+                {
+                  id: 'position',
+                  header: 'Cargo',
+                  width: 160,
+                  value: (user) => user.position,
+                  cell: (user) => (user.position?.trim() ? user.position : '—'),
+                },
+                {
+                  id: 'status',
+                  header: 'Estado',
+                  width: 224,
+                  value: (user) => user.status,
+                  cell: (user) => (
+                    <div className="flex flex-wrap gap-2">
                       <StatusBadge
                         tone={
                           user.status === 'active'
@@ -163,52 +182,63 @@ export function ClientUsersPanel({ clientId, active }: { clientId: string; activ
                       {user.invitationStatus === 'failed' && (
                         <StatusBadge tone="danger">Envío fallido</StatusBadge>
                       )}
-                    </TableCell>
-                    <TableCell className="tabular-nums">
-                      {user.lastLoginAt
-                        ? new Date(user.lastLoginAt).toLocaleString('es-AR')
-                        : 'Sin ingresos'}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap gap-2">
-                        {(Object.keys(actions) as (keyof typeof actions)[])
-                          .filter((key) =>
-                            key === 'reactivar'
-                              ? user.status === 'deactivated'
-                              : key === 'desactivar'
-                                ? user.status !== 'deactivated'
-                                : user.status !== 'deactivated' &&
-                                  (user.status === 'invitation_pending' ||
-                                    user.invitationStatus === 'failed'),
-                          )
-                          .map((key) => (
-                            <Button
-                              key={key}
-                              variant="ghost"
-                              size="sm"
-                              disabled={!active && key !== 'desactivar'}
-                              onClick={() => {
-                                action.reset();
-                                setConfirmation({ user, action: key });
-                              }}
-                            >
-                              {actions[key]}
-                            </Button>
-                          ))}
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                    </div>
+                  ),
+                },
+                {
+                  id: 'login',
+                  header: 'Último ingreso',
+                  type: 'date',
+                  width: 168,
+                  className: 'tabular-nums',
+                  value: (user) => user.lastLoginAt,
+                  cell: (user) =>
+                    user.lastLoginAt ? fullDateTime(user.lastLoginAt) : 'Sin ingresos',
+                },
+                {
+                  id: 'actions',
+                  header: 'Acciones',
+                  width: 304,
+                  cell: (user) => (
+                    <div className="flex flex-wrap gap-2">
+                      {(Object.keys(actions) as (keyof typeof actions)[])
+                        .filter((key) =>
+                          key === 'reactivar'
+                            ? user.status === 'deactivated'
+                            : key === 'desactivar'
+                              ? user.status !== 'deactivated'
+                              : user.status !== 'deactivated' &&
+                                (user.status === 'invitation_pending' ||
+                                  user.invitationStatus === 'failed'),
+                        )
+                        .map((key) => (
+                          <Button
+                            key={key}
+                            variant="ghost"
+                            size="sm"
+                            disabled={!active && key !== 'desactivar'}
+                            onClick={() => {
+                              action.reset();
+                              setConfirmation({ user, action: key });
+                            }}
+                          >
+                            {actions[key]}
+                          </Button>
+                        ))}
+                    </div>
+                  ),
+                },
+              ]}
+            />
           </div>
         )}
       </CardContent>
       <Dialog open={creating} onOpenChange={setCreating}>
         <DialogContent>
-          <DialogTitle>Dar acceso al portal</DialogTitle>
+          <DialogTitle>Agregar otra persona al portal</DialogTitle>
           <DialogDescription>
-            La invitación es válida durante 72 horas y para este cliente.
+            El contacto del cliente ya recibió su invitación. Sumá acá a otra persona; su invitación
+            vale 72 horas.
           </DialogDescription>
           <form
             aria-label="Alta de usuario de cliente"

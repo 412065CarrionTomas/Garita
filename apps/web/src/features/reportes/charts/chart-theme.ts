@@ -16,7 +16,7 @@ export const chartColors = {
   paper: 'var(--card)',
 } as const;
 
-export const chartFont = { family: 'var(--font-cond)', size: fontSize.xs.size } as const;
+export const chartFont = { family: 'var(--font-cond)', size: fontSize.sm.size } as const;
 
 const tick = { fill: chartColors.muted, fontFamily: chartFont.family, fontSize: chartFont.size };
 
@@ -83,7 +83,11 @@ export function ChartTooltip({
         { key: i, className: 'tabular-nums' },
         e.name != null &&
           createElement('span', { className: 'text-muted-foreground' }, `${e.name}: `),
-        createElement('span', { className: 'font-semibold' }, e.value),
+        createElement(
+          'span',
+          { className: 'font-semibold' },
+          typeof e.value === 'number' ? e.value.toLocaleString('es-AR') : e.value,
+        ),
       ),
     ),
   );

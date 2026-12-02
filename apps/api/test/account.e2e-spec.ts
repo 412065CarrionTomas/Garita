@@ -31,6 +31,7 @@ describe('HU-41 cuenta y cupo por HTTP', () => {
     verifyIdToken: (uid: string) => Promise.resolve({ uid }),
     createDisabledUser: (email: string) => Promise.resolve({ uid: email }),
     deleteUser: jest.fn().mockResolvedValue(undefined),
+    setEmail: () => Promise.resolve(),
     setDisabled: jest.fn().mockResolvedValue(undefined),
     revokeRefreshTokens: jest.fn().mockResolvedValue(undefined),
     generatePasswordResetLink: jest.fn().mockResolvedValue('https://reset.example.invalid'),

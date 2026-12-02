@@ -69,7 +69,7 @@ export const SHIFT_STATES: Partial<Record<string, { label: string; tone: StatusT
   unassigned: { label: 'Sin vigilador', tone: 'warning' },
   in_progress: { label: 'En curso', tone: 'success' },
   closed: { label: 'Cerrado', tone: 'info' },
-  auto_closed: { label: 'Cerrado por el sistema', tone: 'warning' },
+  auto_closed: { label: 'Cierre automático', tone: 'warning' },
   cancelled: { label: 'Cancelado', tone: 'neutral' },
   cancelled_by_suspension: { label: 'Cancelado por suspensión', tone: 'neutral' },
   no_show: { label: 'No presentado', tone: 'danger' },
@@ -170,14 +170,7 @@ export function signalMinutes(site: {
     : null;
 }
 
-/**
- * Fecha de calendario YYYY-MM-DD que existe (para no confiar en lo que trae la URL). Se compara
- * ida y vuelta: `Date` acepta el 31 de febrero y lo corre al 3 de marzo.
- */
-export function isCalendarDate(value: string): boolean {
-  const parsed = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
-}
+export { isCalendarDate } from '@/lib/format-date';
 
 /** Hoy (YYYY-MM-DD) en la zona horaria dada. */
 export const todayIn = (timezone: string) =>

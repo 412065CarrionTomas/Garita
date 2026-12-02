@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
 import {
+  BellIcon,
   BellOffIcon,
-  CheckIcon,
   ChevronDownIcon,
   LogOutIcon,
   MenuIcon,
@@ -15,7 +15,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -27,7 +26,8 @@ import {
   SheetTrigger,
 } from '@/components/ui/sheet';
 import { NotificationControl } from '@/features/notificaciones/notification-control';
-import { notificationsEnabled } from '@/features/notificaciones/notifications';
+import { describeStatus } from '@/features/notificaciones/notifications';
+import { useNotificationStatus } from '@/features/notificaciones/use-notification-status';
 import { useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 
@@ -231,6 +231,7 @@ function UserMenu({
   roleLabel,
   companyName,
   accountLinks,
+  notificationsPath,
   onLogout,
   onNavigate,
 }: {
@@ -238,6 +239,7 @@ function UserMenu({
   roleLabel: string;
   companyName: string;
   accountLinks: NavLinkItem[];
+  notificationsPath?: string;
   onLogout: () => void;
   onNavigate?: () => void;
 }) {
@@ -245,14 +247,14 @@ function UserMenu({
   // Sin elección guardada manda el sistema; el interruptor muestra el tema que se está viendo.
   const dark =
     mode === 'dark' || (mode === 'system' && document.documentElement.classList.contains('dark'));
-  const enabled = notificationsEnabled();
+  const status = useNotificationStatus();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
           className={cn(
-            'flex min-h-11 max-w-56 min-w-0 items-center gap-2 rounded-md px-2 text-left text-xs leading-tight hover:bg-bar-foreground/10 xl:min-h-9 xl:text-right',
+            'flex min-h-11 max-w-72 min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm leading-tight hover:bg-bar-foreground/10 xl:min-h-9 xl:text-right',
             BAR_FOCUS,
           )}
         >
@@ -265,17 +267,27 @@ function UserMenu({
           <ChevronDownIcon className="size-4 shrink-0 text-bar-muted" aria-hidden="true" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-60">
-        <DropdownMenuLabel>Notificaciones</DropdownMenuLabel>
-        <p className="flex items-center gap-1.5 px-1.5 py-1 text-sm text-muted-foreground">
-          {enabled ? (
-            <CheckIcon className="size-4 shrink-0" aria-hidden="true" />
-          ) : (
-            <BellOffIcon className="size-4 shrink-0" aria-hidden="true" />
-          )}
-          {enabled ? 'Activadas en este dispositivo' : 'Sin activar en este dispositivo'}
-        </p>
-        <DropdownMenuSeparator />
+      <DropdownMenuContent align="end" className="w-72">
+        {notificationsPath && (
+          <>
+            <DropdownMenuItem asChild className={MENU_ITEM}>
+              <Link to={notificationsPath} onClick={onNavigate}>
+                {status === 'active' ? (
+                  <BellIcon aria-hidden="true" />
+                ) : (
+                  <BellOffIcon aria-hidden="true" />
+                )}
+                <span>
+                  Notificaciones
+                  <span className="block text-muted-foreground">
+                    {describeStatus(status).summary}
+                  </span>
+                </span>
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        )}
         {accountLinks.map((item) => (
           <DropdownMenuItem key={item.path} asChild className={MENU_ITEM}>
             <Link to={item.path} onClick={onNavigate}>
@@ -327,6 +339,7 @@ export function AppShell({
   homePath,
   sections,
   accountLinks = [],
+  notificationsPath,
   alert,
   notice,
   userName,
@@ -338,6 +351,8 @@ export function AppShell({
   homePath: string;
   sections: NavSection[];
   accountLinks?: NavLinkItem[];
+  /** Pantalla de notificaciones; sin ella (a quien no le llegan) no hay campana ni estado. */
+  notificationsPath?: string;
   alert?: NavLinkItem;
   /** Estado anómalo del panel (por ejemplo, sin conexión en vivo); va como sello punteado. */
   notice?: string;
@@ -348,7 +363,14 @@ export function AppShell({
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const account = { userName, roleLabel, companyName, accountLinks, onLogout };
+  const account = {
+    userName,
+    roleLabel,
+    companyName,
+    accountLinks,
+    notificationsPath,
+    onLogout,
+  };
   const close = () => {
     setOpen(false);
   };
@@ -390,7 +412,7 @@ export function AppShell({
         )}
         <div className="ml-auto hidden min-w-0 items-center gap-3 xl:flex">
           <Clock />
-          <NotificationControl />
+          {notificationsPath && <NotificationControl />}
           <UserMenu {...account} />
         </div>
         <div className="ml-auto xl:hidden">
@@ -414,7 +436,7 @@ export function AppShell({
                 <Tabs vertical sections={sections} onNavigate={close} />
                 <div className="mt-auto flex flex-col items-start gap-3 border-t border-bar-muted/40 pt-4">
                   <Clock />
-                  <NotificationControl variant="sheet" />
+                  {notificationsPath && <NotificationControl variant="sheet" />}
                   <UserMenu {...account} onNavigate={close} />
                 </div>
               </div>

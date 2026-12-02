@@ -8,8 +8,9 @@ import { RoleLayout } from '@/features/auth/routes';
 import type { noticeSchema } from '@garita/shared';
 import type { z } from 'zod';
 import { NoticeDetailPage } from './notice-detail-page';
+import { NoticeRow } from './notice-row';
 import { NoticesPage } from './notices-page';
-import { CloseWithoutDataDialog } from './close-without-data-dialog';
+import { CloseShiftDialog } from './close-without-data-dialog';
 
 let mockDetail = false;
 jest.mock('react-router', () => ({
@@ -106,7 +107,8 @@ beforeEach(() => {
         (item) =>
           (!params.get('estado') || item.status === params.get('estado')) &&
           (!params.get('tipo') || item.kind === params.get('tipo')) &&
-          (!params.get('predio') || item.siteId === params.get('predio')),
+          (!params.get('predio') || item.siteId === params.get('predio')) &&
+          (params.get('visto') !== 'no' || !item.seenAt),
       );
       return Promise.resolve({
         items,
@@ -176,6 +178,42 @@ it('muestra tipo, predio, detalle y fechas; filtra e incluye historial', async (
   );
 });
 
+it('cuenta los sin ver y los marca juntos, con los filtros elegidos', async () => {
+  current = [{ ...notice, seenAt: '2030-01-02T02:00:00Z' }, unsynced];
+  jest.mocked(apiPost).mockImplementation(() => {
+    current = current.map((item) => ({ ...item, seenAt: '2030-01-02T02:00:00Z' }));
+    return Promise.resolve({ count: 1 } as never);
+  });
+  renderWithQueryClient(
+    <MemoryRouter>
+      <NoticesPage />
+    </MemoryRouter>,
+  );
+  await userEvent.click(await screen.findByRole('button', { name: 'Sin ver (1)' }));
+  await waitFor(() => {
+    expect(screen.queryByRole('link', { name: /Ronda incumplida/ })).not.toBeInTheDocument();
+  });
+  expect(apiGet).toHaveBeenCalledWith(
+    '/avisos?estado=open&visto=no&pagina=1&porPagina=10',
+    expect.anything(),
+  );
+  await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Predio' }), 'p2');
+  await userEvent.click(screen.getByRole('button', { name: 'Marcar como vistos' }));
+  const dialog = screen.getByRole('alertdialog');
+  expect(dialog).toHaveTextContent('de Campo Los Álamos');
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Marcar como vistos' }));
+  await waitFor(() => {
+    expect(apiPost).toHaveBeenCalledWith(
+      '/avisos/marcar-vistos',
+      { siteId: 'p2' },
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+  expect(await screen.findByText('Marcamos 1 aviso como visto.')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Marcar como vistos' })).not.toBeInTheDocument();
+});
+
 it('llega filtrado desde otra pantalla', async () => {
   // El router de prueba lee los parámetros de la URL de la ventana.
   window.history.pushState({}, '', '/avisos?tipo=shift_unsynced');
@@ -196,7 +234,7 @@ it('si la página queda vacía (se resolvió lo último), vuelve a la última co
     const second = new URLSearchParams(path.split('?')[1]).get('pagina') === '2';
     return Promise.resolve({
       items: second ? [] : [notice],
-      total: second ? 3 : 4,
+      total: second ? 3 : 14,
       openCount: 3,
       unseenOpenCount: 0,
     } as never);
@@ -207,7 +245,6 @@ it('si la página queda vacía (se resolvió lo último), vuelve a la última co
     </MemoryRouter>,
   );
   await screen.findByRole('link', { name: /Ronda incumplida/ });
-  fireEvent.change(screen.getByLabelText('Por página'), { target: { value: '3' } });
   fireEvent.click(await screen.findByRole('button', { name: 'Página 2' }));
   await waitFor(() => {
     expect(screen.getByRole('button', { name: 'Página 1' })).toHaveAttribute(
@@ -273,7 +310,9 @@ it('al entrar desde una notificación marca visto y ofrece cierre desde el aviso
     </MemoryRouter>,
   );
   expect(
-    await screen.findByRole('heading', { name: 'Turno sin sincronizar en Campo Los Álamos' }),
+    await screen.findByRole('heading', {
+      name: 'Faltan datos: Turno sin sincronizar en Campo Los Álamos',
+    }),
   ).toBeInTheDocument();
   await waitFor(() => {
     expect(apiPost).toHaveBeenCalledWith(
@@ -287,6 +326,23 @@ it('al entrar desde una notificación marca visto y ofrece cierre desde el aviso
   expect(screen.getByRole('dialog')).toBeInTheDocument();
 });
 
+it('con la cuenta suspendida no ofrece reasignar, pero cerrar sin datos sigue disponible', () => {
+  const seen = '2030-01-02T02:00:00Z';
+  const { unmount } = renderWithQueryClient(
+    <MemoryRouter>
+      <NoticeRow notice={{ ...notice, kind: 'shift_closed_early', seenAt: seen }} suspended />
+    </MemoryRouter>,
+  );
+  expect(screen.queryByRole('button', { name: 'Cubrir el resto' })).not.toBeInTheDocument();
+  unmount();
+  renderWithQueryClient(
+    <MemoryRouter>
+      <NoticeRow notice={{ ...unsynced, seenAt: seen }} suspended />
+    </MemoryRouter>,
+  );
+  expect(screen.getByRole('button', { name: 'Cerrar sin datos' })).toBeInTheDocument();
+});
+
 it('rechaza 4 caracteres y falta de confirmación, envía el motivo válido y conserva el 409', async () => {
   jest
     .mocked(apiPost)
@@ -294,7 +350,7 @@ it('rechaza 4 caracteres y falta de confirmación, envía el motivo válido y co
       new ApiError('conflicto', 409, { message: 'Los datos acaban de llegar' }),
     );
   const onClose = jest.fn();
-  renderWithQueryClient(<CloseWithoutDataDialog shiftId="s1" onClose={onClose} />);
+  renderWithQueryClient(<CloseShiftDialog mode="sin-datos" shiftId="s1" onClose={onClose} />);
   const dialog = screen.getByRole('dialog');
   const submit = within(dialog).getByRole('button', { name: 'Cerrar sin datos' });
   const reason = screen.getByLabelText('Motivo del cierre');
@@ -331,7 +387,7 @@ it('rechaza 4 caracteres y falta de confirmación, envía el motivo válido y co
 });
 
 it('no envía un motivo de 501 caracteres ni espacios', async () => {
-  renderWithQueryClient(<CloseWithoutDataDialog shiftId="s1" onClose={jest.fn()} />);
+  renderWithQueryClient(<CloseShiftDialog mode="sin-datos" shiftId="s1" onClose={jest.fn()} />);
   const reason = screen.getByLabelText('Motivo del cierre');
   for (const value of [' '.repeat(5), 'a'.repeat(501)]) {
     fireEvent.change(reason, { target: { value } });

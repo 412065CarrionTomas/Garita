@@ -232,78 +232,92 @@ export class ReportsService {
 
   points(input: ReportQuery, user: AuthenticatedUser) {
     return this.scopes.measured('frequent_flags', input, user, async (scope) => {
-      const records = await this.prisma.tenantPrisma.checkpointRecord.findMany({
-        where: {
-          invalidatedAt: null,
-          countsForCompliance: true,
-          OR: [
-            { trustedAt: scope.dateRange },
-            { trustedAt: null, occurredAtDevice: scope.dateRange },
-          ],
-          shift: { siteId: { in: scope.siteIds }, status: { not: 'cancelled' } },
-        },
-        select: {
-          checkpointId: true,
-          checkpoint: { select: { name: true, site: { select: { id: true, name: true } } } },
-          assignment: { select: { guardId: true } },
-          flags: { take: 1, select: { id: true } },
-        },
-      });
-      const points = new Map<
-        string,
-        {
-          id: string;
-          name: string;
-          site: { id: string; name: string };
-          validRecords: number;
-          markedRecords: number;
-          guards: Map<string, number>;
-        }
-      >();
-      for (const record of records) {
-        const point = points.get(record.checkpointId) ?? {
-          id: record.checkpointId,
-          name: record.checkpoint.name,
-          site: record.checkpoint.site,
-          validRecords: 0,
-          markedRecords: 0,
-          guards: new Map<string, number>(),
-        };
-        point.validRecords++;
-        if (record.flags.length) {
-          point.markedRecords++;
-          if (record.assignment.guardId)
-            point.guards.set(
-              record.assignment.guardId,
-              (point.guards.get(record.assignment.guardId) ?? 0) + 1,
-            );
-        }
-        points.set(point.id, point);
+      const db = this.prisma.tenantPrisma;
+      const where = {
+        invalidatedAt: null,
+        countsForCompliance: true,
+        OR: [
+          { trustedAt: scope.dateRange },
+          { trustedAt: null, occurredAtDevice: scope.dateRange },
+        ],
+        shift: { siteId: { in: scope.siteIds }, status: { not: 'cancelled' as const } },
+      };
+      // Agrupado en la base: traer los registros de un mes con sus relaciones supera el tope de
+      // parámetros de PostgreSQL (P2029).
+      const [valid, marked] = await Promise.all([
+        db.checkpointRecord.groupBy({ by: ['checkpointId'], where, _count: { _all: true } }),
+        db.checkpointRecord.groupBy({
+          by: ['checkpointId', 'assignmentId'],
+          where: { ...where, flags: { some: {} } },
+          _count: { _all: true },
+        }),
+      ]);
+      const validByPoint = new Map(valid.map((row) => [row.checkpointId, row._count._all]));
+      const markedByPoint = new Map<string, typeof marked>();
+      for (const row of marked) {
+        const rows = markedByPoint.get(row.checkpointId);
+        if (rows) rows.push(row);
+        else markedByPoint.set(row.checkpointId, [row]);
       }
+      const top = [...markedByPoint]
+        .map(([id, rows]) => {
+          const markedRecords = rows.reduce((sum, row) => sum + row._count._all, 0);
+          // Las dos consultas no comparten instante: un registro nuevo no puede dar más de 100 %.
+          const validRecords = Math.max(validByPoint.get(id) ?? 0, markedRecords);
+          return {
+            id,
+            rows,
+            markedRecords,
+            validRecords,
+            proportion: markedRecords / validRecords,
+          };
+        })
+        .filter((point) => point.markedRecords >= 3)
+        .sort(
+          (a, b) =>
+            b.proportion - a.proportion ||
+            b.markedRecords - a.markedRecords ||
+            a.id.localeCompare(b.id),
+        )
+        .slice(0, 10);
+      if (top.length === 0) return { items: [] };
+      const [checkpoints, assignments] = await Promise.all([
+        db.checkpoint.findMany({
+          where: { id: { in: top.map((point) => point.id) } },
+          select: { id: true, name: true, site: { select: { id: true, name: true } } },
+        }),
+        db.shiftAssignment.findMany({
+          where: {
+            id: {
+              in: [...new Set(top.flatMap((point) => point.rows.map((row) => row.assignmentId)))],
+            },
+          },
+          select: { id: true, guardId: true },
+        }),
+      ]);
+      const checkpointById = new Map(checkpoints.map((checkpoint) => [checkpoint.id, checkpoint]));
+      const guardByAssignment = new Map(assignments.map(({ id, guardId }) => [id, guardId]));
       return {
-        items: [...points.values()]
-          .filter((point) => point.markedRecords >= 3)
-          .map((point) => ({
-            id: point.id,
-            name: point.name,
-            site: point.site,
-            validRecords: point.validRecords,
-            markedRecords: point.markedRecords,
-            proportion: point.markedRecords / point.validRecords,
-            guardCount: point.guards.size,
-            distribution: [...point.guards.values()].some(
-              (count) => count / point.markedRecords >= 0.7,
-            )
-              ? ('concentrated' as const)
-              : ('distributed' as const),
-          }))
-          .sort(
-            (a, b) =>
-              b.proportion - a.proportion ||
-              b.markedRecords - a.markedRecords ||
-              a.id.localeCompare(b.id),
-          )
-          .slice(0, 10),
+        items: top.flatMap(({ rows, ...point }) => {
+          const checkpoint = checkpointById.get(point.id);
+          if (!checkpoint) return [];
+          const guards = new Map<string, number>();
+          for (const row of rows) {
+            const guardId = guardByAssignment.get(row.assignmentId);
+            if (guardId) guards.set(guardId, (guards.get(guardId) ?? 0) + row._count._all);
+          }
+          return [
+            {
+              ...point,
+              name: checkpoint.name,
+              site: checkpoint.site,
+              guardCount: guards.size,
+              distribution: [...guards.values()].some((count) => count / point.markedRecords >= 0.7)
+                ? ('concentrated' as const)
+                : ('distributed' as const),
+            },
+          ];
+        }),
       };
     });
   }

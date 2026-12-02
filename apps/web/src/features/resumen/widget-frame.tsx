@@ -68,7 +68,7 @@ export function WidgetFrame({
         role="group"
         aria-labelledby={titleId}
         tabIndex={0}
-        className="@container min-h-0 flex-1 overflow-auto"
+        className="@container relative min-h-0 flex-1 overflow-auto"
       >
         {children}
       </div>

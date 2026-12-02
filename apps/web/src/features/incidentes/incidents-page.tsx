@@ -31,7 +31,7 @@ export function IncidentsPage() {
   const view: View | null =
     requested === 'todos' || requested === 'por-clasificar' ? requested : initialView;
   return (
-    <main className="space-y-4">
+    <section className="space-y-4">
       <PageHeader
         title="Incidentes"
         description={
@@ -64,7 +64,7 @@ export function IncidentsPage() {
       ) : (
         <IncidentsTable />
       )}
-    </main>
+    </section>
   );
 }
 

@@ -161,3 +161,43 @@ it('con orden de afuera avisa el clic y muestra el orden sin reordenar las filas
   await user.click(screen.getByRole('button', { name: /Nombre/ }));
   expect(onSortChange).toHaveBeenLastCalledWith({ id: 'name', dir: 'desc' });
 });
+
+it('pagina las filas después de ordenarlas todas', async () => {
+  const rows = Array.from({ length: 12 }, (_, i) => ({ id: String(i), n: i }));
+  render(
+    <DataTable
+      label="Números"
+      paginated="números"
+      rows={rows}
+      getRowId={(row) => row.id}
+      columns={[{ id: 'n', header: 'Número', type: 'number', value: (row) => row.n }]}
+    />,
+  );
+  expect(screen.getAllByRole('row')).toHaveLength(11);
+  expect(screen.queryByRole('cell', { name: '11' })).not.toBeInTheDocument();
+  const header = screen.getByRole('button', { name: /Número/ });
+  await userEvent.click(header);
+  await userEvent.click(header);
+  // De mayor a menor sobre las doce, no sobre las diez que se veían.
+  expect(screen.getByRole('cell', { name: '11' })).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Página 2' }));
+  expect(screen.getAllByRole('row')).toHaveLength(3);
+});
+
+it('abre con 10 por página y muestra el paginador solo si hay más de 10 filas', () => {
+  const table = (count: number) => (
+    <DataTable
+      label="Números"
+      paginated="números"
+      rows={Array.from({ length: count }, (_, i) => ({ id: String(i), n: i }))}
+      getRowId={(row) => row.id}
+      columns={[{ id: 'n', header: 'Número', type: 'number', value: (row) => row.n }]}
+    />
+  );
+  const { rerender } = render(table(11));
+  // Encabezado + 10 filas.
+  expect(screen.getAllByRole('row')).toHaveLength(11);
+  expect(screen.getByLabelText('Por página')).toHaveValue('10');
+  rerender(table(10));
+  expect(screen.queryByRole('navigation', { name: 'Páginas de números' })).not.toBeInTheDocument();
+});

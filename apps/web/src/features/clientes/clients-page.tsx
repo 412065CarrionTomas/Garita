@@ -1,11 +1,18 @@
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import type { clientListItemSchema } from '@garita/shared';
-import { clientInputSchema, clientsPageSchema, clientResponseSchema } from '@garita/shared';
-import { EllipsisVertical, Search } from 'lucide-react';
+import type { ClientAccess, clientListItemSchema } from '@garita/shared';
+import {
+  clientAccessSchema,
+  clientInputSchema,
+  clientsPageSchema,
+  clientResponseSchema,
+  emptyRequestSchema,
+  formatCuit,
+} from '@garita/shared';
+import { EllipsisVertical } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
-import { lastPage } from '@/lib/page-items';
-import { apiGet, apiPost, apiPatch, ApiError } from '@/lib/api-client';
+import { DEFAULT_PAGE_SIZE, lastPage, type PageSize } from '@/lib/page-items';
+import { apiGet, apiPost, apiPatch } from '@/lib/api-client';
 import { useAuth } from '../auth/auth-context';
 import { ClientUsersPanel } from './client-users-panel';
 import { SitesMap } from '../mapa/sites-map';
@@ -30,6 +37,11 @@ import {
 } from '@/components/ui/alert-dialog';
 
 import { DataTable, type DataSort } from '@/components/data-table';
+import { FilterBar, FilterCounter, FilterSelect, SearchField } from '@/components/filter-bar';
+import { FloatingNotice } from '@/components/floating-notice';
+import { shortRange } from '@/lib/format-date';
+import { formatPhone } from '@/lib/format-phone';
+import { useFloatingNotice } from '@/lib/use-floating-notice';
 import { PageHeader } from '@/components/page-header';
 import { Pagination } from '@/components/pagination';
 import {
@@ -39,7 +51,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { useDebouncedSearch } from '@/lib/use-debounced-search';
 import { cn } from '@/lib/utils';
 import { EmptyState } from '@/components/empty-state';
@@ -50,33 +61,103 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Alert } from '@/components/ui/alert';
 import { Skeleton } from '@/components/ui/skeleton';
-import {
-  Table,
-  TableHeader,
-  TableHead,
-  TableBody,
-  TableRow,
-  TableCell,
-} from '@/components/ui/table';
 
-const response = z.looseObject({ id: z.string() });
+const response = z.looseObject({
+  id: z.string(),
+  invitationStatus: z.enum(['pending', 'sent', 'failed']).nullish(),
+});
+function invitationNotice(status?: 'pending' | 'sent' | 'failed' | null) {
+  if (status === 'sent') return 'Cliente guardado. Enviamos la invitación a su correo.';
+  if (status === 'failed')
+    return 'Cliente guardado, pero no pudimos enviar la invitación. Reenviala desde la ficha.';
+  return 'Cliente guardado.';
+}
 const SUMMARY = [
   { value: 'active', label: 'Activos' },
   { value: 'inactive', label: 'Inactivos' },
 ] as const;
 
+const EMPTY_FORM = {
+  name: '',
+  firstName: '',
+  lastName: '',
+  position: '',
+  email: '',
+  phone: '',
+  taxId: '',
+};
+type ClientForm = typeof EMPTY_FORM;
+const FIELDS: { key: keyof ClientForm; label: string; optional?: true }[] = [
+  { key: 'name', label: 'Empresa o razón social' },
+  { key: 'taxId', label: 'CUIT (opcional)', optional: true },
+  { key: 'firstName', label: 'Nombre' },
+  { key: 'lastName', label: 'Apellido' },
+  { key: 'position', label: 'Cargo (opcional)', optional: true },
+  { key: 'phone', label: 'Teléfono' },
+  { key: 'email', label: 'Correo' },
+];
+
+function ClientFields({
+  idPrefix,
+  form,
+  onChange,
+  emailHint,
+}: {
+  idPrefix: string;
+  form: ClientForm;
+  onChange: (form: ClientForm) => void;
+  emailHint: string;
+}) {
+  return FIELDS.map(({ key, label, optional }) => {
+    const id = `${idPrefix}-${key}`;
+    return (
+      <div key={key} className={cn('grid gap-2', key === 'email' && 'sm:col-span-2')}>
+        <Label htmlFor={id}>{label}</Label>
+        <Input
+          id={id}
+          required={!optional}
+          type={key === 'email' ? 'email' : 'text'}
+          aria-describedby={key === 'email' ? `${id}-hint` : undefined}
+          value={form[key]}
+          onChange={(event) => {
+            onChange({ ...form, [key]: event.target.value });
+          }}
+        />
+        {key === 'email' && (
+          <p id={`${id}-hint`} className="text-sm text-muted-foreground">
+            {emailHint}
+          </p>
+        )}
+      </div>
+    );
+  });
+}
+
+const ACCESS_NOTICE: Record<ClientAccess, string> = {
+  restored: 'Cliente reactivado. Su contacto ya puede volver a ingresar.',
+  invited: 'Cliente reactivado. Enviamos una invitación nueva a su contacto.',
+  failed:
+    'Cliente reactivado, pero no pudimos restablecer el acceso de su contacto. Revisalo en la ficha.',
+  none: 'Cliente reactivado. No tiene un contacto con acceso al portal.',
+};
+
 export function ClientsPage() {
   const queryClient = useQueryClient();
   const [creating, setCreating] = useState(false);
   const { busy, run } = useBusy();
-  const [form, setForm] = useState({ name: '', contactName: '', phone: '', email: '', taxId: '' });
+  const [form, setForm] = useState(EMPTY_FORM);
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
   const [status, setStatus] = useState('');
   // Arranca como lo ordena la API por defecto (nombre A–Z): el primer clic ya invierte.
   const [sort, setSort] = useState<DataSort>({ id: 'nombre', dir: 'asc' });
   // Busca solo cuando se deja de tipear, sin botón de buscar.
-  const { input: searchInput, setInput: setSearchInput, search } = useDebouncedSearch(setPage);
+  const {
+    input: searchInput,
+    setInput: setSearchInput,
+    search,
+    clear: clearSearch,
+  } = useDebouncedSearch(setPage);
   const params = new URLSearchParams({
     pagina: String(page),
     porPagina: String(pageSize),
@@ -104,23 +185,37 @@ export function ClientsPage() {
   };
   const create = useMutation({
     mutationFn: () => apiPost('/clientes', form, clientInputSchema, response),
-    onSuccess: () => {
+    onSuccess: (client) => {
       void queryClient.invalidateQueries({ queryKey: ['clientes'] });
-      setForm({ name: '', contactName: '', phone: '', email: '', taxId: '' });
+      setForm(EMPTY_FORM);
+      notify(
+        invitationNotice(client.invitationStatus),
+        client.invitationStatus === 'failed' ? 'danger' : 'info',
+      );
       setCreating(false);
     },
   });
   const [error, setError] = useState('');
   const [editError, setEditError] = useState('');
   const [actionError, setActionError] = useState('');
-  const [editing, setEditing] = useState<z.infer<typeof clientListItemSchema> | null>(null);
-  const [editForm, setEditForm] = useState({
-    name: '',
-    contactName: '',
-    phone: '',
-    email: '',
-    taxId: '',
+  const { notice, notify, close } = useFloatingNotice();
+  const [reactivating, setReactivating] = useState<{ id: string; name: string } | null>(null);
+  const reactivate = useMutation({
+    mutationFn: (id: string) =>
+      apiPost(
+        `/clientes/${id}/reactivar`,
+        {},
+        emptyRequestSchema,
+        z.looseObject({ access: clientAccessSchema }),
+      ),
+    onSuccess: ({ access }) => {
+      setReactivating(null);
+      notify(ACCESS_NOTICE[access], access === 'failed' ? 'danger' : 'info');
+      return queryClient.invalidateQueries({ queryKey: ['clientes'] });
+    },
   });
+  const [editing, setEditing] = useState<z.infer<typeof clientListItemSchema> | null>(null);
+  const [editForm, setEditForm] = useState(EMPTY_FORM);
   const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
   const impact = useQuery({
     queryKey: ['cliente-impacto-baja', deleting?.id],
@@ -140,7 +235,7 @@ export function ClientsPage() {
       ),
   });
   return (
-    <section aria-labelledby="clients-title" className="space-y-6">
+    <section aria-labelledby="clients-title" className="space-y-4">
       <Dialog open={creating} onOpenChange={setCreating}>
         <PageHeader
           id="clients-title"
@@ -154,7 +249,9 @@ export function ClientsPage() {
         />
         <DialogContent className="space-y-4">
           <DialogTitle className="text-lg font-semibold">Nuevo cliente</DialogTitle>
-          <DialogDescription>Ingresá los datos del cliente y su contacto.</DialogDescription>
+          <DialogDescription>
+            Al registrarlo enviamos la invitación al portal, válida durante 72 horas.
+          </DialogDescription>
           <form
             className="grid gap-4 sm:grid-cols-2"
             onSubmit={(event) => {
@@ -168,37 +265,19 @@ export function ClientsPage() {
               create.mutate();
             }}
           >
-            {(['name', 'contactName', 'phone', 'email', 'taxId'] as const).map((key) => (
-              <div key={key} className="grid gap-2">
-                <Label htmlFor={`client-create-${key}`}>
-                  {
-                    {
-                      name: 'Nombre o razón social',
-                      contactName: 'Persona de contacto',
-                      phone: 'Teléfono',
-                      email: 'Correo',
-                      taxId: 'CUIT (opcional)',
-                    }[key]
-                  }
-                </Label>
-                <Input
-                  id={`client-create-${key}`}
-                  required={key !== 'taxId'}
-                  type={key === 'email' ? 'email' : 'text'}
-                  value={form[key]}
-                  onChange={(event) => {
-                    setForm({ ...form, [key]: event.target.value });
-                  }}
-                />
-              </div>
-            ))}
+            <ClientFields
+              idPrefix="client-create"
+              form={form}
+              onChange={setForm}
+              emailHint="Le enviamos la invitación y lo usa para iniciar sesión."
+            />
             <div className="flex flex-wrap justify-end gap-2 sm:col-span-2">
               <DialogClose asChild>
                 <Button type="button" variant="outline">
                   Cancelar
                 </Button>
               </DialogClose>
-              <Button disabled={create.isPending}>Registrar cliente</Button>
+              <Button disabled={create.isPending}>Registrar y enviar invitación</Button>
             </div>
             {error && (
               <Alert variant="destructive" className="sm:col-span-2">
@@ -206,73 +285,60 @@ export function ClientsPage() {
               </Alert>
             )}
           </form>
-          {create.error && (
-            <Alert variant="destructive">
-              {create.error instanceof ApiError && create.error.status === 409
-                ? 'Ya existe un cliente con ese nombre'
-                : create.error.message}
-            </Alert>
-          )}
+          {create.error && <Alert variant="destructive">{errorMessage(create.error)}</Alert>}
         </DialogContent>
       </Dialog>
+      {notice && (
+        <FloatingNotice key={notice.id} text={notice.text} tone={notice.tone} onClose={close} />
+      )}
       {actionError && <Alert variant="destructive">{actionError}</Alert>}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative w-full sm:w-80">
-          <Search
-            aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-          />
-          <Input
-            type="search"
-            aria-label="Buscar clientes"
-            placeholder="Buscar por nombre, contacto, correo o CUIT"
-            className="pl-9"
-            value={searchInput}
-            onChange={(event) => {
-              setSearchInput(event.target.value);
-            }}
-          />
-        </div>
-        <NativeSelect
-          aria-label="Filtrar por estado"
-          value={status}
-          onChange={(event) => {
-            changeStatus(event.target.value);
-          }}
-        >
-          <NativeSelectOption value="">Todos los estados</NativeSelectOption>
-          <NativeSelectOption value="active">Activo</NativeSelectOption>
-          <NativeSelectOption value="inactive">Inactivo</NativeSelectOption>
-        </NativeSelect>
-        {clients.data && (
-          <div role="group" aria-label="Resumen de clientes" className="flex flex-wrap gap-2">
-            {SUMMARY.map(({ value, label }) => {
-              const pressed = status === value;
-              return (
-                <button
+      <FilterBar
+        label="Filtrar clientes"
+        onClear={
+          status || searchInput
+            ? () => {
+                clearSearch();
+                changeStatus('');
+              }
+            : undefined
+        }
+        counters={
+          clients.data && (
+            <div role="group" aria-label="Resumen de clientes" className="flex flex-wrap gap-2">
+              {SUMMARY.map(({ value, label }) => (
+                <FilterCounter
                   key={value}
-                  type="button"
-                  aria-pressed={pressed}
-                  onClick={() => {
-                    changeStatus(pressed ? '' : value);
+                  count={clients.data.resumen[value]}
+                  label={label}
+                  pressed={status === value}
+                  onToggle={() => {
+                    changeStatus(status === value ? '' : value);
                   }}
-                  className={cn(
-                    'flex min-h-9 items-baseline gap-2 rounded-md border-[1.5px] px-3 py-1.5 text-sm transition-colors',
-                    pressed
-                      ? 'border-primary bg-primary text-primary-foreground'
-                      : 'border-input bg-card hover:bg-muted',
-                  )}
-                >
-                  <span className="text-base font-semibold tabular-nums">
-                    {clients.data.resumen[value]}
-                  </span>
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
+                />
+              ))}
+            </div>
+          )
+        }
+      >
+        <SearchField
+          label="Buscar clientes"
+          placeholder="Nombre, contacto, correo o CUIT"
+          value={searchInput}
+          onChange={setSearchInput}
+          className="sm:w-80"
+        />
+        <FilterSelect
+          label="Filtrar por estado"
+          all="Estado: todos"
+          value={status}
+          options={[
+            ['active', 'Activo'],
+            ['inactive', 'Inactivo'],
+          ]}
+          onChange={changeStatus}
+          className="sm:w-44"
+        />
+      </FilterBar>
       {clients.isPending ? (
         <div role="status" className="space-y-3">
           <span className="sr-only">Cargando clientes…</span>
@@ -284,13 +350,14 @@ export function ClientsPage() {
         <Alert variant="destructive">No se pudieron cargar los clientes.</Alert>
       ) : (
         <div className="space-y-4">
-          {clients.data.items.length > 0 ? (
+          {clients.data.total > 0 ? (
             <div className="overflow-x-auto border-[1.5px] border-input">
               <DataTable
                 label="Clientes"
                 sort={sort}
                 onSortChange={(next) => {
-                  setSort(next);
+                  // Sin orden la API ya muestra A–Z: el clic va directo a A–Z, sin un paso sin efecto.
+                  setSort(next ?? { id: 'nombre', dir: 'asc' });
                   setPage(1);
                 }}
                 rows={clients.data.items}
@@ -309,18 +376,20 @@ export function ClientsPage() {
                           {client.name}
                         </Link>
                         <span className="block truncate text-sm text-muted-foreground tabular-nums">
-                          {client.taxId ? `CUIT ${client.taxId}` : 'Sin CUIT'}
+                          {client.taxId ? `CUIT ${formatCuit(client.taxId)}` : 'Sin CUIT'}
                         </span>
                       </>
                     ),
                   },
                   {
                     id: 'contacto',
-                    value: (client) => client.contactName,
+                    value: (client) => `${client.firstName} ${client.lastName}`,
                     header: 'Contacto',
                     cell: (client) => (
                       <>
-                        <span className="block truncate">{client.contactName}</span>
+                        <span className="block truncate">
+                          {client.firstName} {client.lastName}
+                        </span>
                         <span className="block truncate text-sm text-muted-foreground">
                           {client.email}
                         </span>
@@ -337,7 +406,7 @@ export function ClientsPage() {
                         href={`tel:${client.phone.replace(/[^+\d]/g, '')}`}
                         className="tabular-nums hover:underline"
                       >
-                        {client.phone}
+                        {formatPhone(client.phone)}
                       </a>
                     ),
                   },
@@ -387,7 +456,7 @@ export function ClientsPage() {
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end" className="w-auto">
                           <DropdownMenuItem asChild>
-                            <Link to={`/clientes/${client.id}`}>Ver predios</Link>
+                            <Link to={`/clientes/${client.id}`}>Ver ficha</Link>
                           </DropdownMenuItem>
                           <DropdownMenuItem
                             onSelect={() => {
@@ -395,15 +464,27 @@ export function ClientsPage() {
                               setEditing(client);
                               setEditForm({
                                 name: client.name,
-                                contactName: client.contactName,
+                                firstName: client.firstName,
+                                lastName: client.lastName,
+                                position: client.position ?? '',
                                 phone: client.phone,
                                 email: client.email,
-                                taxId: client.taxId ?? '',
+                                taxId: client.taxId ? formatCuit(client.taxId) : '',
                               });
                             }}
                           >
                             Editar
                           </DropdownMenuItem>
+                          {client.status === 'inactive' && (
+                            <DropdownMenuItem
+                              onSelect={() => {
+                                reactivate.reset();
+                                setReactivating({ id: client.id, name: client.name });
+                              }}
+                            >
+                              Reactivar
+                            </DropdownMenuItem>
+                          )}
                           {client.status === 'active' && (
                             <>
                               <DropdownMenuSeparator />
@@ -485,41 +566,27 @@ export function ClientsPage() {
               if (!editing) return;
               void run(() =>
                 apiPatch(`/clientes/${editing.id}`, parsed.data, clientInputSchema, response)
-                  .then(() => {
+                  .then((client) => {
                     setEditing(null);
                     setEditError('');
+                    notify(
+                      invitationNotice(client.invitationStatus),
+                      client.invitationStatus === 'failed' ? 'danger' : 'info',
+                    );
                     return queryClient.invalidateQueries({ queryKey: ['clientes'] });
                   })
                   .catch((caught: unknown) => {
-                    setEditError(errorMessage(caught, 'Ya existe un cliente con ese nombre'));
+                    setEditError(errorMessage(caught));
                   }),
               );
             }}
           >
-            {(['name', 'contactName', 'phone', 'email', 'taxId'] as const).map((key) => (
-              <div key={key} className="grid gap-2">
-                <Label htmlFor={`client-edit-${key}`}>
-                  {
-                    {
-                      name: 'Nombre o razón social',
-                      contactName: 'Persona de contacto',
-                      phone: 'Teléfono',
-                      email: 'Correo',
-                      taxId: 'CUIT (opcional)',
-                    }[key]
-                  }
-                </Label>
-                <Input
-                  id={`client-edit-${key}`}
-                  required={key !== 'taxId'}
-                  type={key === 'email' ? 'email' : 'text'}
-                  value={editForm[key]}
-                  onChange={(event) => {
-                    setEditForm({ ...editForm, [key]: event.target.value });
-                  }}
-                />
-              </div>
-            ))}
+            <ClientFields
+              idPrefix="client-edit"
+              form={editForm}
+              onChange={setEditForm}
+              emailHint="Si tiene acceso al portal, cambia también su inicio de sesión. Con la invitación pendiente, la reenviamos al correo nuevo."
+            />
             {editError && (
               <Alert variant="destructive" className="sm:col-span-2">
                 {editError}
@@ -571,10 +638,7 @@ export function ClientsPage() {
               {impact.data.shifts.length > 0 && (
                 <ul aria-label="Turnos que se cancelarán">
                   {impact.data.shifts.map((shift) => (
-                    <li key={shift.id}>
-                      {new Date(shift.startsAt).toLocaleString('es-AR')}–
-                      {new Date(shift.endsAt).toLocaleString('es-AR')}
-                    </li>
+                    <li key={shift.id}>{shortRange(shift.startsAt, shift.endsAt)}</li>
                   ))}
                 </ul>
               )}
@@ -605,6 +669,40 @@ export function ClientsPage() {
             >
               <Button variant="destructive">Confirmar baja</Button>
             </AlertDialogAction>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog
+        open={reactivating !== null}
+        onOpenChange={(open) => {
+          if (!open && !reactivate.isPending) setReactivating(null);
+        }}
+      >
+        <AlertDialogContent className="space-y-4">
+          <AlertDialogTitle className="text-lg font-semibold">Reactivar cliente</AlertDialogTitle>
+          <AlertDialogDescription className="text-sm text-muted-foreground">
+            {reactivating?.name} vuelve a estar activo con todos sus predios, incluso los que ya
+            estaban inactivos antes de la baja, y el acceso de su contacto. No se recuperan turnos,
+            programaciones, supervisores asignados ni etiquetas NFC. Los demás usuarios del portal
+            se reactivan desde la ficha.
+          </AlertDialogDescription>
+          {reactivate.error && (
+            <Alert variant="destructive">{errorMessage(reactivate.error)}</Alert>
+          )}
+          <div className="flex flex-wrap justify-end gap-2">
+            <AlertDialogCancel asChild>
+              <Button variant="outline" disabled={reactivate.isPending}>
+                Cancelar
+              </Button>
+            </AlertDialogCancel>
+            <Button
+              disabled={reactivate.isPending}
+              onClick={() => {
+                if (reactivating) reactivate.mutate(reactivating.id);
+              }}
+            >
+              Reactivar
+            </Button>
           </div>
         </AlertDialogContent>
       </AlertDialog>
@@ -645,14 +743,20 @@ export function ClientDetailPage() {
         <CardContent>
           <dl className="grid gap-4 sm:grid-cols-2">
             <div>
-              <dt className="text-muted-foreground">Persona de contacto</dt>
-              <dd>{client.data.contactName}</dd>
+              <dt className="text-muted-foreground">Nombre y apellido</dt>
+              <dd>
+                {client.data.firstName} {client.data.lastName}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Cargo</dt>
+              <dd>{client.data.position ?? '—'}</dd>
             </div>
             <div>
               <dt className="text-muted-foreground">Teléfono</dt>
-              <dd className="tabular-nums">{client.data.phone}</dd>
+              <dd className="tabular-nums">{formatPhone(client.data.phone)}</dd>
             </div>
-            <div className="sm:col-span-2">
+            <div>
               <dt className="text-muted-foreground">Correo</dt>
               <dd className="break-all">{client.data.email}</dd>
             </div>
@@ -674,27 +778,29 @@ export function ClientDetailPage() {
               description="Los predios activos del cliente aparecerán acá."
             />
           ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Predio</TableHead>
-                    <TableHead>Dirección</TableHead>
-                    <TableHead>Coordenadas</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {activeSites.map((site) => (
-                    <TableRow key={site.id}>
-                      <TableCell>{site.name}</TableCell>
-                      <TableCell>{site.address}</TableCell>
-                      <TableCell className="tabular-nums">
-                        {site.latitude}, {site.longitude}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+            <div className="overflow-x-auto border-[1.5px] border-input">
+              <DataTable
+                label="Predios activos"
+                paginated="predios"
+                rows={activeSites}
+                getRowId={(site) => site.id}
+                columns={[
+                  {
+                    id: 'name',
+                    header: 'Predio',
+                    className: 'font-semibold',
+                    value: (site) => site.name,
+                  },
+                  { id: 'address', header: 'Dirección', value: (site) => site.address },
+                  {
+                    id: 'position',
+                    header: 'Coordenadas',
+                    width: 240,
+                    className: 'tabular-nums',
+                    cell: (site) => `${String(site.latitude)}, ${String(site.longitude)}`,
+                  },
+                ]}
+              />
             </div>
           )}
         </CardContent>
