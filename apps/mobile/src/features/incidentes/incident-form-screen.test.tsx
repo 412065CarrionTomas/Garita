@@ -87,7 +87,7 @@ describe('<IncidentFormScreen />', () => {
     expect(addIncidentPhoto).toHaveBeenCalled();
     expect(processIncidentPhotos).not.toHaveBeenCalled();
     await act(async () => {
-      finishSync({ processed: 1, batchesSent: 1, success: true });
+      finishSync({ processed: 1, batchesSent: 1, success: true, rejected: 0 });
     });
     expect(processIncidentPhotos).toHaveBeenCalled();
   });

@@ -11,8 +11,9 @@ jest.mock('@/lib/db/database', () => ({ createDefaultFieldRepository: jest.fn() 
 jest.mock('@/lib/api-client', () => ({ apiGet: jest.fn() }));
 jest.mock('./actions', () => ({ beginShift: jest.fn(), finishShift: jest.fn() }));
 const mockPush = jest.fn();
+const mockReplace = jest.fn();
 jest.mock('expo-router', () => ({
-  useRouter: () => ({ replace: jest.fn(), push: mockPush }),
+  useRouter: () => ({ replace: mockReplace, push: mockPush }),
   useFocusEffect: (callback: () => void) => {
     const React = jest.requireActual('react') as {
       useEffect: (effect: () => void, dependencies: readonly unknown[]) => void;
@@ -386,6 +387,24 @@ describe('<ShiftScreen />', () => {
     });
     expect(screen.queryByRole('button', { name: 'Confirmar cierre' })).toBeNull();
     expect(screen.getByText('Turno cerrado, pendiente de envío.')).toBeOnTheScreen();
+  });
+  it('si el servidor rechaza el cierre vuelve al inicio sin decir "pendiente de envío"', async () => {
+    jest.mocked(finishShift).mockResolvedValueOnce({ status: 'closed_rejected' });
+    await render(<ShiftScreen shiftId="shift-1" />);
+    await act(async () => {
+      await fireEvent.press(await screen.findByRole('button', { name: 'Cerrar turno' }));
+    });
+    await act(async () => {
+      await fireEvent.changeText(
+        screen.getByLabelText('Motivo del cierre anticipado'),
+        'Relevo solicitado',
+      );
+    });
+    await act(async () => {
+      await fireEvent.press(screen.getByRole('button', { name: 'Confirmar cierre' }));
+    });
+    expect(mockReplace).toHaveBeenCalledWith('/(guard)');
+    expect(screen.queryByText(/pendiente de envío/)).toBeNull();
   });
   it('shows round complete when all rounds with a current window are complete', async () => {
     repository.getShiftData.mockResolvedValue({

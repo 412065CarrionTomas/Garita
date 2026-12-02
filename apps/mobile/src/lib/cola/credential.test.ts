@@ -2,6 +2,7 @@ import {
   deleteShiftCredential,
   getShiftCredential,
   getShiftCredentialToken,
+  readShiftCredentialToken,
   resetCredentialStoreForTesting,
   saveShiftCredential,
   setCredentialStoreForTesting,
@@ -25,6 +26,37 @@ describe('shift credential storage', () => {
 
   afterEach(() => {
     resetCredentialStoreForTesting();
+  });
+
+  describe('readShiftCredentialToken', () => {
+    it('devuelve el token guardado', async () => {
+      await saveShiftCredential({ token: 'tok', expiresAt: '2026-10-21T18:00:00.000Z' });
+      expect(await readShiftCredentialToken()).toBe('tok');
+    });
+
+    it('propaga el error del almacenamiento: no es lo mismo que no tener credencial', async () => {
+      setCredentialStoreForTesting({
+        setItem: async () => undefined,
+        getItem: async () => {
+          throw new Error('Keystore bloqueado');
+        },
+        deleteItem: async () => undefined,
+      });
+      await expect(readShiftCredentialToken()).rejects.toThrow('Keystore bloqueado');
+    });
+
+    it.each([
+      ['ausente', null],
+      ['JSON corrupto', '{no es json'],
+      ['esquema inválido', JSON.stringify({ token: 1 })],
+    ])('devuelve null si está %s', async (_label, raw) => {
+      setCredentialStoreForTesting({
+        setItem: async () => undefined,
+        getItem: async () => raw,
+        deleteItem: async () => undefined,
+      });
+      expect(await readShiftCredentialToken()).toBeNull();
+    });
   });
 
   it('saves and retrieves valid shift credential', async () => {

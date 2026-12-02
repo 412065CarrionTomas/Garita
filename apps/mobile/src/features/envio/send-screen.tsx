@@ -4,7 +4,12 @@ import { radius, space } from '@garita/tokens';
 import type { PendingFieldEvent } from '@garita/shared';
 import { Badge, Banner, Button, Screen, Text, useTheme } from '@/ui';
 import { createDefaultFieldRepository } from '@/lib/db/database';
-import { getSyncSnapshot, processSyncQueue, subscribeSyncState } from '@/lib/cola';
+import {
+  dismissSyncNotice,
+  getSyncSnapshot,
+  processSyncQueue,
+  subscribeSyncState,
+} from '@/lib/cola';
 import type { SyncStateSnapshot } from '@/lib/cola';
 
 const TYPE_LABELS: Record<string, string> = {
@@ -26,7 +31,9 @@ export function SendScreen() {
   const [events, setEvents] = useState<PendingFieldEvent[]>([]);
   const [snapshot, setSnapshot] = useState<SyncStateSnapshot | null>(null);
   const [sending, setSending] = useState(false);
-  const [result, setResult] = useState<'sent' | 'offline' | 'busy' | 'error' | null>(null);
+  const [result, setResult] = useState<'sent' | 'rejected' | 'offline' | 'busy' | 'error' | null>(
+    null,
+  );
 
   const load = useCallback(async () => {
     try {
@@ -61,7 +68,15 @@ export function SendScreen() {
       const outcome = await processSyncQueue();
       const state = await getSyncSnapshot();
       setResult(
-        outcome.success ? 'sent' : state.isOffline ? 'offline' : state.isSyncing ? 'busy' : 'error',
+        outcome.rejected > 0
+          ? 'rejected'
+          : outcome.success
+            ? 'sent'
+            : state.isOffline
+              ? 'offline'
+              : state.isSyncing
+                ? 'busy'
+                : 'error',
       );
     } catch {
       setResult('error');
@@ -79,9 +94,32 @@ export function SendScreen() {
         <Text variant="title">Para enviar</Text>
         <Text color="mutedForeground">Se guardan en el celular hasta tener señal.</Text>
       </View>
+      {snapshot?.notice ? (
+        <Banner
+          tone="danger"
+          action={
+            <Button
+              variant="outline"
+              label="Entendido"
+              onPress={() => {
+                setResult(null);
+                // Si falla, el aviso sigue a la vista y se puede volver a descartar.
+                dismissSyncNotice().catch(() => undefined);
+              }}
+            />
+          }
+        >
+          {snapshot.notice}
+        </Banner>
+      ) : null}
       {snapshot?.isOffline ? (
         <Banner tone="info" role="text">
           Sin señal: los registros esperan en el celular y se reintentan solos.
+        </Banner>
+      ) : snapshot?.serverUnreachable ? (
+        <Banner tone="warning" role="text" accessibilityLiveRegion="polite">
+          Hay señal, pero no se pudo conectar con el servidor de Garita. Se reintenta solo; si
+          sigue, avisale a tu supervisor.
         </Banner>
       ) : null}
       {result === 'sent' ? (
@@ -89,12 +127,18 @@ export function SendScreen() {
           Registros enviados.
         </Banner>
       ) : null}
+      {/* Con aviso, el banner rojo ya cuenta lo mismo. */}
+      {result === 'rejected' && !snapshot?.notice ? (
+        <Banner tone="warning" accessibilityLiveRegion="polite">
+          El servidor rechazó registros: quedaron guardados en el celular.
+        </Banner>
+      ) : null}
       {result === 'offline' ? (
         <Banner tone="warning" accessibilityLiveRegion="polite">
           Sin señal: no se pudo enviar. Se reintenta solo.
         </Banner>
       ) : null}
-      {result === 'busy' || result === 'error' ? (
+      {result === 'busy' || (result === 'error' && !snapshot?.serverUnreachable) ? (
         <Banner tone="warning" accessibilityLiveRegion="polite">
           {result === 'busy'
             ? 'Ya hay un envío en curso.'
@@ -103,7 +147,9 @@ export function SendScreen() {
       ) : null}
       {events.length === 0 ? (
         <View style={[styles.empty, { borderColor: colors.border }]}>
-          <Text variant="heading">Todo enviado</Text>
+          <Text variant="heading">
+            {result === 'rejected' || snapshot?.notice ? 'Nada pendiente' : 'Todo enviado'}
+          </Text>
           <Text color="mutedForeground">No hay registros pendientes en este celular.</Text>
         </View>
       ) : (

@@ -1,4 +1,5 @@
 import { SHIFT_EXECUTION_ERROR_CODES, type ShiftOfflineData } from '@garita/shared';
+import { ApiError } from '@/lib/api-client';
 import { ShiftExecutionApiError } from './api';
 import {
   dismissPanicNotification,
@@ -60,6 +61,7 @@ const repo = {
   addPendingEvent: jest.fn(async (_event: unknown) => undefined),
   listPendingEvents: jest.fn(async (_options?: { limit?: number }) => []),
   isPendingEventConfirmed: jest.fn(async () => false),
+  getPendingEventRejectReason: jest.fn(async (_id: string): Promise<string | null> => null),
   markPendingEventSent: jest.fn(async () => undefined),
   saveCheckpointRecord: jest.fn(async (rec) => rec as never),
   listCheckpointRecords: jest.fn(async () => []),
@@ -120,6 +122,36 @@ describe('shift execution actions', () => {
     });
     expect(start).not.toHaveBeenCalled();
     expect(reconcilePanicNotification).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['red', new TypeError('Network request failed')],
+    ['5xx', new ApiError('Falla', 503)],
+  ])('con señal y error de %s no lo atribuye a la falta de señal', async (_label, error) => {
+    setup({
+      start: jest.fn(async () => {
+        throw error;
+      }),
+    });
+    const result = await beginShift('shift-1', shiftData.shift.startsAt, shiftData.shift.endsAt);
+    expect(result).toMatchObject({ status: 'error' });
+    expect('message' in result && result.message).toContain(
+      'no se pudo conectar con el servidor de Garita',
+    );
+  });
+
+  it('una respuesta ilegible del servidor no se presenta como falta de conexión', async () => {
+    setup({
+      start: jest.fn(async () => {
+        throw new ApiError('La respuesta de la API no tiene el formato esperado');
+      }),
+    });
+    await expect(
+      beginShift('shift-1', shiftData.shift.startsAt, shiftData.shift.endsAt),
+    ).resolves.toMatchObject({
+      status: 'error',
+      message: 'No pudimos iniciar el turno. Volvé a intentar.',
+    });
   });
 
   it('redirects when permissions are missing and never starts', async () => {
@@ -278,6 +310,15 @@ describe('shift execution actions', () => {
     // Does not prematurely delete credentials or shift data directly in finishShift
     expect(deleteCredential).not.toHaveBeenCalled();
     expect(repo.clearShiftData).not.toHaveBeenCalled();
+  });
+
+  it('si el servidor rechaza el cierre, no lo informa como pendiente de envío', async () => {
+    setup({ now: () => new Date('2030-01-02T04:00:00.000Z') });
+    repo.getPendingEventRejectReason.mockResolvedValueOnce('El turno no está en curso');
+
+    await expect(finishShift(shiftData, 'Relevo solicitado')).resolves.toEqual({
+      status: 'closed_rejected',
+    });
   });
 
   it('H-1: returns closed_pending when shift_close remains pending in queue', async () => {
