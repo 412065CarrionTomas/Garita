@@ -218,7 +218,7 @@ async function runStart(
   enter('servidor');
   const result = await d
     .start(id, { clock, eventId: d.uuid(), occurredAtDevice: now.toISOString(), location })
-    .catch((error: unknown) => {
+    .catch(async (error: unknown) => {
       if (error instanceof ShiftExecutionApiError) {
         const messages: Record<string, string> = {
           [SHIFT_EXECUTION_ERROR_CODES.reassigned]:
@@ -235,7 +235,13 @@ async function runStart(
       }
       reportStartFailure('servidor', error);
       if (!(error instanceof ApiError) || error.status === undefined)
-        return { status: 'error' as const, message: 'Necesitás conexión para iniciar el turno' };
+        return {
+          status: 'error' as const,
+          // Con señal, lo que falla es llegar al servidor: decir "sin conexión" confunde.
+          message: (await d.online())
+            ? 'Hay señal, pero no se pudo conectar con el servidor de Garita. Volvé a intentar; si sigue, avisale a tu supervisor'
+            : 'Necesitás conexión para iniciar el turno',
+        };
       return {
         status: 'error' as const,
         message: 'No pudimos iniciar el turno. Volvé a intentar.',

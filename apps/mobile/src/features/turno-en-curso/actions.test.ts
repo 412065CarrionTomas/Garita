@@ -122,6 +122,19 @@ describe('shift execution actions', () => {
     expect(reconcilePanicNotification).not.toHaveBeenCalled();
   });
 
+  it('con señal y el servidor inalcanzable no lo atribuye a la falta de señal', async () => {
+    setup({
+      start: jest.fn(async () => {
+        throw new TypeError('Network request failed');
+      }),
+    });
+    const result = await beginShift('shift-1', shiftData.shift.startsAt, shiftData.shift.endsAt);
+    expect(result).toMatchObject({ status: 'error' });
+    expect('message' in result && result.message).toContain(
+      'no se pudo conectar con el servidor de Garita',
+    );
+  });
+
   it('redirects when permissions are missing and never starts', async () => {
     setup({ permissions: async () => 'location_approximate' });
     await expect(
