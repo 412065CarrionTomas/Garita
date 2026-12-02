@@ -588,13 +588,17 @@ export class ReportExportsService {
       ),
       {
         title: 'Cumplimiento por predio',
-        columns: ['Predio', 'Cumplimiento', 'No realizadas', 'Evaluadas'],
-        rows: report.bySite.map((row) => [
-          row.site.name,
-          number(row.totals.percentage, ' %'),
-          String(row.totals.no_realizada),
-          String(row.totals.evaluated),
-        ]),
+        columns: ['Predio', 'Cumplimiento', 'Incompletas', 'No realizadas', 'Evaluadas'],
+        // Del más bajo al más alto, como en el portal; los que no tienen dato, al final.
+        rows: [...report.bySite]
+          .sort((a, b) => (a.totals.percentage ?? Infinity) - (b.totals.percentage ?? Infinity))
+          .map((row) => [
+            row.site.name,
+            number(row.totals.percentage, ' %'),
+            String(row.totals.incompleta),
+            String(row.totals.no_realizada),
+            String(row.totals.evaluated),
+          ]),
       },
       countSection(
         'Evolución diaria del cumplimiento',
