@@ -25,6 +25,8 @@ export type ShiftActionResult =
   | { status: 'started'; data: ShiftOfflineData; late: boolean }
   | { status: 'closed' }
   | { status: 'closed_pending' }
+  /** El servidor rechazó el cierre: el turno se liberó y el motivo queda en el aviso de envíos. */
+  | { status: 'closed_rejected' }
   | { status: 'permissions'; permission: FieldPermissionState }
   /** `started`: el servidor ya lo tiene en curso, pero este celular no pudo guardarlo. */
   | { status: 'error'; message: string; started?: boolean };
@@ -89,8 +91,12 @@ async function readLocation(): Promise<FieldLocation> {
 const dependencies: ShiftActionsDependencies = {
   now: () => new Date(),
   online: async () => {
-    const state = await Network.getNetworkStateAsync();
-    return state.isConnected === true && state.isInternetReachable !== false;
+    try {
+      const state = await Network.getNetworkStateAsync();
+      return state.isConnected === true && state.isInternetReachable !== false;
+    } catch {
+      return false;
+    }
   },
   permissions: checkFieldPermissions,
   location: readLocation,
@@ -234,7 +240,8 @@ async function runStart(
         return { status: 'error' as const, message: messages[error.code ?? ''] ?? error.message };
       }
       reportStartFailure('servidor', error);
-      if (!(error instanceof ApiError) || error.status === undefined)
+      // Mismo criterio que la cola: red o 5xx es no llegar al servidor; una respuesta ilegible no.
+      if (!(error instanceof ApiError) || (error.status ?? 0) >= 500)
         return {
           status: 'error' as const,
           // Con señal, lo que falla es llegar al servidor: decir "sin conexión" confunde.
@@ -300,6 +307,8 @@ export async function finishShift(
   } catch {
     return { status: 'closed_pending' };
   }
-  const isConfirmed = await repository.isPendingEventConfirmed(eventId);
-  return isConfirmed ? { status: 'closed' } : { status: 'closed_pending' };
+  if (await repository.isPendingEventConfirmed(eventId)) return { status: 'closed' };
+  // Rechazado: no queda nada por enviar y la cola ya liberó el turno con su aviso.
+  const rejectReason = await repository.getPendingEventRejectReason(eventId);
+  return rejectReason ? { status: 'closed_rejected' } : { status: 'closed_pending' };
 }

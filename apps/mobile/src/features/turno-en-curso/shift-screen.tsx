@@ -177,6 +177,10 @@ export function ShiftScreen({ shiftId }: { shiftId: string }) {
         setData(null);
         setMessage('Turno cerrado.');
         router.replace('/(guard)');
+      } else if (result.status === 'closed_rejected') {
+        // El motivo queda en el aviso de la cabecera y en Envíos.
+        setData(null);
+        router.replace('/(guard)');
       } else if (result.status === 'closed_pending') {
         setPendingClose(true);
         setMessage('Turno cerrado, pendiente de envío. Sincronizá cuando tengas conexión.');
