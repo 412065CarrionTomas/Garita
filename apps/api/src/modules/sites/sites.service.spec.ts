@@ -102,9 +102,9 @@ function setup() {
 describe('SitesService audit regressions', () => {
   it('pagina clientes buscando cada palabra y no ordena por predios al supervisor', async () => {
     const { service, db } = setup();
-    db.client.count.mockResolvedValueOnce(4).mockResolvedValueOnce(3);
+    db.client.count.mockResolvedValueOnce(14).mockResolvedValueOnce(3);
     const page = await service.listClients(
-      { buscar: ' ferreyra  peralta ', orden: 'predios', pagina: 2, porPagina: 5 },
+      { buscar: ' ferreyra  peralta ', orden: 'predios', pagina: 2, porPagina: 10 },
       { role: 'supervisor', userId: 'sup' } as never,
     );
     const args = (db.client.findMany.mock.calls as unknown[][])[0]?.[0] as {
@@ -118,8 +118,8 @@ describe('SitesService audit regressions', () => {
       lastName: { contains: 'peralta', mode: 'insensitive' },
     });
     expect(args.orderBy).toEqual([{ name: 'asc' }, { id: 'asc' }]);
-    expect(args).toMatchObject({ skip: 5, take: 5 });
-    expect(page).toMatchObject({ total: 7, paginas: 2, resumen: { active: 4, inactive: 3 } });
+    expect(args).toMatchObject({ skip: 10, take: 10 });
+    expect(page).toMatchObject({ total: 17, paginas: 2, resumen: { active: 14, inactive: 3 } });
   });
 
   it('ordena por predios descendente desempatando A–Z, y al supervisor solo por nombre', async () => {

@@ -420,6 +420,10 @@ describe('HU-40 exportaciones PDF por HTTP', () => {
       'Emergencias reales',
       '45 segundos',
       '1 fotos. Se consultan en el portal.',
+      'Cumplimiento del período anterior',
+      'Cumplimiento por predio',
+      'Tiempo de respuesta a emergencias',
+      'Mediana',
     ])
       expect(text.replace(/\n/g, '')).toContain(expected);
     for (const forbidden of [

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /** Tamaños de página que ofrecen los listados paginados en el backend. */
-export const PAGE_SIZES = [3, 5, 10, 20, 50] as const;
+export const PAGE_SIZES = [10, 20, 50] as const;
 export type PageSize = (typeof PAGE_SIZES)[number];
 /** Con cuántas filas abre todo listado del panel. */
 export const DEFAULT_PAGE_SIZE: PageSize = 10;

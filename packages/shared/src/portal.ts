@@ -92,8 +92,39 @@ export function computePortalCompliance(
     timezone,
     totals: portalTotals(result.totals),
     daily: result.daily.map((day) => ({ date: day.id, totals: portalTotals(day.totals) })),
+    bySite: result.bySite.map((site) => ({
+      site: { id: site.id, name: site.name },
+      totals: portalTotals(site.totals),
+    })),
     verificationMessage: PORTAL_VERIFICATION_MESSAGE,
   };
+}
+/**
+ * Los mismos totales que `computePortalCompliance`, desde cantidades por estado (un `groupBy`):
+ * para el período anterior alcanza con contar, sin traer ni fechar cada ventana.
+ */
+export function portalTotalsFromCounts(counts: Partial<Record<RoundWindowStatus, number>>) {
+  const totals = {
+    completa: (counts.complete ?? 0) + (counts.complete_late ?? 0),
+    incompleta: counts.incomplete ?? 0,
+    no_realizada: counts.not_done ?? 0,
+    en_verificacion: counts.in_review ?? 0,
+  };
+  const evaluated = totals.completa + totals.incompleta + totals.no_realizada;
+  return {
+    ...totals,
+    evaluated,
+    percentage: evaluated === 0 ? null : (totals.completa / evaluated) * 100,
+  };
+}
+/** El período inmediatamente anterior, de la misma cantidad de días: contra qué se compara. */
+export function previousPeriod(period: { desde: string; hasta: string }) {
+  const desde = new Date(`${period.desde}T00:00:00Z`);
+  const days = Math.round(
+    (new Date(`${period.hasta}T00:00:00Z`).getTime() - desde.getTime()) / 86_400_000,
+  );
+  desde.setUTCDate(desde.getUTCDate() - days);
+  return { desde: desde.toISOString().slice(0, 10), hasta: period.desde };
 }
 export const portalRoundsSchema = z.strictObject({
   desde: z.iso.date(),
@@ -101,6 +132,10 @@ export const portalRoundsSchema = z.strictObject({
   timezone: z.string(),
   totals,
   daily: z.array(z.strictObject({ date: z.iso.date(), totals })),
+  /** Cada predio con su cumplimiento, para ver cuál falla más. */
+  bySite: z.array(z.strictObject({ site: named, totals })),
+  /** El mismo cálculo en el período anterior de igual duración. */
+  previous: z.strictObject({ desde: z.iso.date(), hasta: z.iso.date(), totals }),
   verificationMessage: z.literal(PORTAL_VERIFICATION_MESSAGE),
 });
 export type PortalRounds = z.infer<typeof portalRoundsSchema>;
@@ -128,6 +163,11 @@ export const portalIncidentsSchema = z.strictObject({
       photoCount: count,
     }),
   ),
+  /** Del período completo, no de la página. */
+  summary: z.strictObject({
+    withPhotos: count,
+    topType: z.strictObject({ type: z.enum(INCIDENT_TYPES), count }).nullable(),
+  }),
 });
 export const portalPhotosSchema = z.array(
   z.strictObject({
@@ -144,4 +184,16 @@ export const portalEmergenciesSchema = z.strictObject({
       responseTimeMs: z.number().nonnegative(),
     }),
   ),
+  /** Tiempos de respuesta del período completo, no de la página; null sin emergencias. */
+  summary: z.strictObject({
+    medianMs: z.number().nonnegative().nullable(),
+    maxMs: z.number().nonnegative().nullable(),
+  }),
 });
+/** Mediana de tiempos (promedio de los dos centrales si son pares); null sin datos. */
+export function medianMs(values: readonly number[]) {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? (sorted[mid] ?? 0) : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2;
+}

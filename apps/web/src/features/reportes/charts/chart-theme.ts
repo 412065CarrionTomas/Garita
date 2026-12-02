@@ -16,7 +16,7 @@ export const chartColors = {
   paper: 'var(--card)',
 } as const;
 
-export const chartFont = { family: 'var(--font-cond)', size: fontSize.xs.size } as const;
+export const chartFont = { family: 'var(--font-cond)', size: fontSize.sm.size } as const;
 
 const tick = { fill: chartColors.muted, fontFamily: chartFont.family, fontSize: chartFont.size };
 
