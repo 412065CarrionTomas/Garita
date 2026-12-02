@@ -133,7 +133,7 @@ it('permite seleccionar predio y fechas y abrir un día por teclado; completa no
   await waitFor(() => {
     expect(apiGet).toHaveBeenCalledWith(expect.stringContaining('predio=p1'), expect.anything());
   });
-  const day = screen.getByRole('button', { name: 'Ver ventanas: 2026-10-01' });
+  const day = screen.getByRole('button', { name: 'Ver rondas: 2026-10-01' });
   day.focus();
   await user.keyboard('{Enter}');
   const region = await screen.findByRole('dialog', { name: 'Rondas del 01/10/2026' });
@@ -162,7 +162,10 @@ it('muestra vacíos y valida el período antes de consultar', async () => {
   const user = userEvent.setup();
   renderWithQueryClient(<PortalPage />);
   expect(await screen.findByText('Sin rondas evaluadas')).toBeInTheDocument();
-  expect(await screen.findByText('Sin incidentes compartidos')).toBeInTheDocument();
+  // El indicador y el vacío de la pestaña dicen lo mismo, recién cuando llegó la respuesta.
+  await waitFor(() => {
+    expect(screen.getAllByText('Sin incidentes compartidos')).toHaveLength(2);
+  });
   await user.click(screen.getByRole('tab', { name: /Emergencias/ }));
   expect(await screen.findByText('Sin emergencias')).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2025-10-01' } });
@@ -208,4 +211,68 @@ it('si la página pedida de incidentes ya no tiene datos, vuelve a la última qu
   expect(await screen.findByText('Portón reparado')).toBeInTheDocument();
   expect(screen.queryByText('Sin incidentes compartidos')).not.toBeInTheDocument();
   expect(jest.mocked(apiGet).mock.calls.some(([path]) => path.includes('?&'))).toBe(false);
+});
+
+it('los indicadores de listas nunca dicen "cero" mientras cargan o si fallaron', async () => {
+  const base = jest.mocked(apiGet).getMockImplementation();
+  jest.mocked(apiGet).mockImplementation((path, schema) => {
+    if (path.includes('/incidentes')) return Promise.reject(new Error('offline'));
+    if (path.includes('/emergencias')) return new Promise(() => undefined);
+    return base ? base(path, schema) : Promise.resolve(report);
+  });
+  renderWithQueryClient(<PortalPage />);
+  const kpis = await screen.findByLabelText('Indicadores del período');
+  expect(await within(kpis).findByText('No disponible')).toBeInTheDocument();
+  expect(within(kpis).getByText('Cargando…')).toBeInTheDocument();
+  expect(kpis).not.toHaveTextContent(/Sin incidentes|Sin emergencias/);
+});
+
+it('el más bajo se marca solo si alguno falló, con todos los empatados', async () => {
+  const site = (id: string, name: string, percentage: number) => ({
+    site: { id, name },
+    totals: { ...totals, percentage },
+  });
+  const base = jest.mocked(apiGet).getMockImplementation();
+  const withSites = (bySite: PortalRounds['bySite']) => {
+    jest
+      .mocked(apiGet)
+      .mockImplementation((path, schema) =>
+        path.startsWith('/portal/rondas?')
+          ? Promise.resolve({ ...report, bySite })
+          : base
+            ? base(path, schema)
+            : Promise.resolve(report),
+      );
+  };
+  withSites([site('a', 'Norte', 80), site('b', 'Sur', 80), site('c', 'Este', 95)]);
+  const { unmount } = renderWithQueryClient(<PortalPage />);
+  const kpis = await screen.findByLabelText('Indicadores del período');
+  expect(kpis).toHaveTextContent('Más bajo: Norte, Sur (80 %)');
+  unmount();
+  withSites([site('a', 'Norte', 100), site('b', 'Sur', 100)]);
+  renderWithQueryClient(<PortalPage />);
+  expect(await screen.findByLabelText('Indicadores del período')).not.toHaveTextContent('Más bajo');
+});
+
+it('filtra al tocar un predio del gráfico, usa los atajos y lleva a las novedades desde los indicadores', async () => {
+  // jsdom no tiene scrollIntoView.
+  const scroll = jest.fn();
+  Element.prototype.scrollIntoView = scroll;
+  const user = userEvent.setup();
+  renderWithQueryClient(<PortalPage />);
+  await user.click(
+    await screen.findByRole('button', { name: 'Filtrar por predio: Depósito Ruta 9' }),
+  );
+  await waitFor(() => {
+    expect(apiGet).toHaveBeenCalledWith(expect.stringContaining('predio=p1'), expect.anything());
+  });
+  await user.click(screen.getByRole('button', { name: 'Mes anterior' }));
+  expect(screen.getByRole('button', { name: 'Mes anterior' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  expect(screen.getByLabelText<HTMLInputElement>('Desde').value).toMatch(/^\d{4}-\d{2}-01$/);
+  await user.click(await screen.findByRole('button', { name: /ver emergencias/i }));
+  expect(screen.getByRole('tab', { name: /Emergencias/ })).toHaveAttribute('aria-selected', 'true');
+  expect(scroll).toHaveBeenCalledWith({ block: 'start' });
 });

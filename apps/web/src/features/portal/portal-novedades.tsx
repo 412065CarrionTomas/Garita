@@ -22,6 +22,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { durationText, fullDateTime } from '@/lib/format-date';
 import type { PageSize } from '@/lib/page-items';
 import { IncidentPhotos } from './incident-photos';
+import { numbered } from './numbered';
 
 type Incidents = z.infer<typeof portalIncidentsSchema>;
 type Emergencies = z.infer<typeof portalEmergenciesSchema>;
@@ -35,9 +36,6 @@ export interface ServerPage {
   onPage: (page: number) => void;
   onPageSize: (size: PageSize) => void;
 }
-
-/** El portal no recibe ids de emergencias: dos iguales de un predio solo se distinguen por su lugar. */
-const numbered = <T,>(rows: T[]) => rows.map((row, index) => ({ ...row, id: String(index) }));
 
 function Failed({ what, retry }: { what: string; retry: () => void }) {
   return (
@@ -68,7 +66,9 @@ export function PortalNovedades({
   emergencyPage: ServerPage;
   timezone: string;
 }) {
-  const [opened, setOpened] = useState<Incident | null>(null);
+  // Se guarda la fila tocada, pero se muestra la versión más reciente si la lista se actualizó.
+  const [clicked, setClicked] = useState<Incident | null>(null);
+  const opened = clicked && (incidents.data?.items.find((row) => row.id === clicked.id) ?? clicked);
   const dateTime = (value: string) => fullDateTime(value, timezone);
   const count = (data?: { total: number }) =>
     data ? ` (${data.total.toLocaleString('es-AR')})` : '';
@@ -126,9 +126,9 @@ export function PortalNovedades({
                         <button
                           type="button"
                           onClick={() => {
-                            setOpened(row);
+                            setClicked(row);
                           }}
-                          className="truncate font-semibold underline-offset-4 after:absolute after:inset-0 hover:underline"
+                          className="block max-w-full truncate text-left font-semibold underline-offset-4 after:absolute after:inset-0 hover:underline"
                         >
                           {INCIDENT_TYPE_LABELS[row.type]}
                         </button>
@@ -234,7 +234,7 @@ export function PortalNovedades({
       <Sheet
         open={opened !== null}
         onOpenChange={(open) => {
-          if (!open) setOpened(null);
+          if (!open) setClicked(null);
         }}
       >
         <SheetContent className="w-full gap-4 overflow-y-auto p-6 data-[side=right]:sm:max-w-2xl">

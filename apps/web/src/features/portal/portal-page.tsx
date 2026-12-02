@@ -25,14 +25,9 @@ import { todayIn } from '../turnos/shift-utils';
 import { PortalKpis } from './portal-kpis';
 import { PortalNovedades, type NovedadesTab } from './portal-novedades';
 import { PortalDaySheet } from './portal-day-sheet';
+import { periodPresets, PRESET_LABELS, shiftDay, type Preset } from './portal-period';
 
 const DEFAULT_TIMEZONE = 'America/Argentina/Buenos_Aires';
-/** Día de calendario corrido `days` días. */
-function shiftDay(day: string, days: number) {
-  const date = new Date(`${day}T00:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + days);
-  return Number.isNaN(date.getTime()) ? day : date.toISOString().slice(0, 10);
-}
 /**
  * Las preguntas sin predio no llevan el parámetro: la API rechaza uno vacío. El orden es fijo para
  * que el mismo filtro siempre dé la misma clave de caché.
@@ -50,19 +45,6 @@ const withPage = (period: string, page: number, pageSize: number) => {
   params.set('pageSize', String(pageSize));
   return params.toString();
 };
-
-/** Atajos de período (las dos fechas incluidas), calculados sobre el día de hoy del predio. */
-function presets(today: string) {
-  const firstOfMonth = `${today.slice(0, 8)}01`;
-  const endOfPrevious = shiftDay(firstOfMonth, -1);
-  return {
-    mes: { desde: firstOfMonth, hasta: today },
-    anterior: { desde: `${endOfPrevious.slice(0, 8)}01`, hasta: endOfPrevious },
-    noventa: { desde: shiftDay(today, -89), hasta: today },
-  };
-}
-const PRESET_LABELS = { mes: 'Este mes', anterior: 'Mes anterior', noventa: '90 días' } as const;
-type Preset = keyof typeof PRESET_LABELS;
 
 /** Página de una lista que vuelve a la 1 al cambiar el tamaño. */
 function usePaging() {
@@ -136,10 +118,12 @@ export function PortalPage() {
     pageSize: String(dayPaging.pageSize),
   }).toString();
   const detail = useQuery({
-    queryKey: ['portal', 'day', dayQuery],
+    queryKey: ['portal', 'day', day, dayQuery],
     queryFn: () => apiGet(`/portal/rondas/dia?${dayQuery}`, portalDaySchema),
     enabled: day !== null,
-    placeholderData: keepPreviousData,
+    // Entre páginas del mismo día se conserva lo anterior; otro día nunca muestra las rondas de este.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[2] === day ? previous : undefined,
     refetchOnWindowFocus: 'always',
   });
   // Quedó fuera de rango al quitarse filas (p. ej. una baja): volver a la última página con datos.
@@ -169,7 +153,7 @@ export function PortalPage() {
     hasta: shiftDay(range.hasta, 1),
   });
   const today = todayIn(timezone);
-  const ranges = presets(today);
+  const ranges = periodPresets(today);
   const preset = (Object.keys(ranges) as Preset[]).find(
     (key) => ranges[key].desde === from && ranges[key].hasta === lastDay,
   );
@@ -256,8 +240,8 @@ export function PortalPage() {
         <>
           <PortalKpis
             report={data}
-            incidents={incidents.data}
-            emergencies={emergencies.data}
+            incidents={incidents}
+            emergencies={emergencies}
             onIncidents={() => {
               showNovedades('incidentes');
             }}
@@ -265,12 +249,14 @@ export function PortalPage() {
               showNovedades('emergencias');
             }}
           />
-          {data.totals.evaluated === 0 ? (
+          {data.totals.evaluated === 0 && (
             <EmptyState
               title="Sin rondas evaluadas"
               description="Probá otro período o predio; las rondas en verificación aún no cuentan en el porcentaje."
             />
-          ) : (
+          )}
+          {/* Con rondas solo en verificación igual se abre cada día para verlas. */}
+          {data.totals.evaluated + data.totals.en_verificacion > 0 && (
             <section aria-labelledby="cumplimiento-title" className="space-y-3">
               <h2 id="cumplimiento-title" className="t-headline">
                 Cumplimiento
@@ -279,6 +265,7 @@ export function PortalPage() {
                 <ComplianceChart
                   className="lg:col-span-2"
                   title="Evolución diaria (tocá un día para ver sus rondas)"
+                  actionLabel="Ver rondas"
                   percentage
                   evolution
                   rows={data.daily.map((row) => ({
@@ -298,6 +285,7 @@ export function PortalPage() {
                       : 'Por predio, del más bajo al más alto'
                   }
                   percentage
+                  actionLabel="Filtrar por predio"
                   rows={[...data.bySite]
                     .sort(
                       (a, b) =>

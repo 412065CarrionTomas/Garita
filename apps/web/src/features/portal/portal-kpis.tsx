@@ -5,6 +5,7 @@ import {
   type portalIncidentsSchema,
 } from '@garita/shared';
 import type { z } from 'zod';
+import type { UseQueryResult } from '@tanstack/react-query';
 import { Kpi } from '@/components/kpi';
 import { durationText } from '@/lib/format-date';
 import { COMPLIANCE_THRESHOLD } from '../reportes/charts/compliance-tone';
@@ -12,22 +13,35 @@ import { COMPLIANCE_THRESHOLD } from '../reportes/charts/compliance-tone';
 const percent = (value: number) =>
   `${value.toLocaleString('es-AR', { maximumFractionDigits: 1 })} %`;
 
-/** "▲ 2,3 pp" contra el período anterior; sin dato de alguno de los dos, no compara. */
+/** "▲ sube 2,3 pp" contra el período anterior; dice cuál de los dos no tiene dato. */
 function delta(now: number | null, before: number | null) {
-  if (now === null || before === null) return 'Sin período anterior para comparar';
+  if (now === null) return 'Sin datos de este período';
+  if (before === null) return 'Sin datos del período anterior';
   const diff = Math.round((now - before) * 10) / 10;
   if (diff === 0) return 'Igual que el período anterior';
   const amount = Math.abs(diff).toLocaleString('es-AR', { maximumFractionDigits: 1 });
-  return `${diff > 0 ? '▲ sube' : '▼ baja'} ${amount} pp vs. período anterior`;
+  return (
+    <>
+      <span aria-hidden="true">{diff > 0 ? '▲ ' : '▼ '}</span>
+      {diff > 0 ? 'sube' : 'baja'} {amount} pp vs. período anterior
+    </>
+  );
 }
 
-/** El predio con menor cumplimiento, solo si hay más de uno para comparar. */
-function worstSite(report: PortalRounds) {
+/**
+ * Los predios con menor cumplimiento, solo si hay más de uno para comparar y alguno falló: con todo
+ * al 100 % no hay un "más bajo". Los empatados van todos.
+ */
+function worstSites(report: PortalRounds) {
   const rated = report.bySite.filter((row) => row.totals.percentage !== null);
-  if (rated.length < 2) return null;
-  return rated.reduce((worst, row) =>
-    (row.totals.percentage ?? 0) < (worst.totals.percentage ?? 0) ? row : worst,
-  );
+  if (rated.length < 2) return [];
+  const lowest = Math.min(...rated.map((row) => row.totals.percentage ?? 100));
+  return lowest < 100 ? rated.filter((row) => row.totals.percentage === lowest) : [];
+}
+
+/** Cifra de una lista que llega aparte: mientras carga o si falló, nunca se muestra como cero. */
+function pendingDetail(query: UseQueryResult) {
+  return query.isError ? 'No disponible' : 'Cargando…';
 }
 
 /** Las cuatro cifras que responden "¿se está cumpliendo?" antes de mirar cualquier gráfico. */
@@ -39,16 +53,18 @@ export function PortalKpis({
   onEmergencies,
 }: {
   report: PortalRounds;
-  incidents?: z.infer<typeof portalIncidentsSchema>;
-  emergencies?: z.infer<typeof portalEmergenciesSchema>;
+  incidents: UseQueryResult<z.infer<typeof portalIncidentsSchema>>;
+  emergencies: UseQueryResult<z.infer<typeof portalEmergenciesSchema>>;
   onIncidents: () => void;
   onEmergencies: () => void;
 }) {
   const { totals } = report;
   const failed = totals.incompleta + totals.no_realizada;
-  const worst = worstSite(report);
-  const median = emergencies?.summary.medianMs ?? null;
-  const slowest = emergencies?.summary.maxMs ?? null;
+  const worst = worstSites(report);
+  const incidentData = incidents.data;
+  const emergencyData = emergencies.data;
+  const median = emergencyData?.summary.medianMs ?? null;
+  const slowest = emergencyData?.summary.maxMs ?? null;
   const below = totals.percentage !== null && totals.percentage < COMPLIANCE_THRESHOLD;
   return (
     <dl
@@ -78,9 +94,10 @@ export function PortalKpis({
             {totals.no_realizada.toLocaleString('es-AR')} no realizadas ·{' '}
             {totals.incompleta.toLocaleString('es-AR')} incompletas, de{' '}
             {totals.evaluated.toLocaleString('es-AR')}
-            {worst && (
+            {worst.length > 0 && (
               <span className="block text-muted-foreground">
-                Más bajo: {worst.site.name} ({percent(worst.totals.percentage ?? 0)})
+                Más bajo: {worst.map((row) => row.site.name).join(', ')} (
+                {percent(worst[0]?.totals.percentage ?? 0)})
               </span>
             )}
           </>
@@ -88,15 +105,17 @@ export function PortalKpis({
       />
       <Kpi
         label="Incidentes"
-        value={incidents ? incidents.total.toLocaleString('es-AR') : '…'}
-        onOpen={incidents?.total ? onIncidents : undefined}
+        value={incidentData ? incidentData.total.toLocaleString('es-AR') : '…'}
+        onOpen={incidentData?.total ? onIncidents : undefined}
         detail={
-          incidents?.summary.topType ? (
+          !incidentData ? (
+            pendingDetail(incidents)
+          ) : incidentData.summary.topType ? (
             <>
-              Más frecuente: {INCIDENT_TYPE_LABELS[incidents.summary.topType.type]} (
-              {incidents.summary.topType.count.toLocaleString('es-AR')})
+              Más frecuente: {INCIDENT_TYPE_LABELS[incidentData.summary.topType.type]} (
+              {incidentData.summary.topType.count.toLocaleString('es-AR')})
               <span className="block text-muted-foreground">
-                {incidents.summary.withPhotos.toLocaleString('es-AR')} con fotos
+                {incidentData.summary.withPhotos.toLocaleString('es-AR')} con fotos
               </span>
             </>
           ) : (
@@ -106,10 +125,12 @@ export function PortalKpis({
       />
       <Kpi
         label="Emergencias"
-        value={emergencies ? emergencies.total.toLocaleString('es-AR') : '…'}
-        onOpen={emergencies?.total ? onEmergencies : undefined}
+        value={emergencyData ? emergencyData.total.toLocaleString('es-AR') : '…'}
+        onOpen={emergencyData?.total ? onEmergencies : undefined}
         detail={
-          median !== null && slowest !== null ? (
+          !emergencyData ? (
+            pendingDetail(emergencies)
+          ) : median !== null && slowest !== null ? (
             <>
               Respuesta típica: {durationText(median)}
               <span className="block text-muted-foreground">

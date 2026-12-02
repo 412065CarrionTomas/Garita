@@ -48,6 +48,7 @@ export function ComplianceChart({
   percentage = false,
   evolution = false,
   onSelect,
+  actionLabel = 'Ver ventanas',
   bare = false,
   className,
 }: {
@@ -56,6 +57,8 @@ export function ComplianceChart({
   percentage?: boolean;
   evolution?: boolean;
   onSelect?: (id: string) => void;
+  /** Qué hace `onSelect`, en el botón de cada fila de la tabla equivalente. */
+  actionLabel?: string;
   /** Solo el gráfico, al alto de su caja: el título y la tabla equivalente ya están en la pantalla. */
   bare?: boolean;
   className?: string;
@@ -141,9 +144,9 @@ export function ComplianceChart({
                   onClick={() => {
                     onSelect(row.id);
                   }}
-                  aria-label={`Ver ventanas: ${row.name}`}
+                  aria-label={`${actionLabel}: ${row.name}`}
                 >
-                  Ver ventanas
+                  {actionLabel}
                 </Button>
               </TableCell>
             )}

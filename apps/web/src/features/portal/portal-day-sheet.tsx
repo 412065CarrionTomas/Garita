@@ -17,6 +17,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { shortRange } from '@/lib/format-date';
 import type { ServerPage } from './portal-novedades';
+import { numbered } from './numbered';
 
 const STATUS_TONE: Record<keyof typeof PORTAL_STATUS_LABELS, StatusTone> = {
   completa: 'success',
@@ -25,7 +26,6 @@ const STATUS_TONE: Record<keyof typeof PORTAL_STATUS_LABELS, StatusTone> = {
   en_verificacion: 'neutral',
 };
 const dayText = (day: string) => day.split('-').reverse().join('/');
-const numbered = <T,>(rows: T[]) => rows.map((row, index) => ({ ...row, id: String(index) }));
 
 /** Las rondas de un día, al costado: se ven sin perder de vista el gráfico de donde salieron. */
 export function PortalDaySheet({
