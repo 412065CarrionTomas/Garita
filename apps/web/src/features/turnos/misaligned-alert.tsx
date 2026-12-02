@@ -50,7 +50,8 @@ function PickButton({
       size="sm"
       variant="outline"
       className="tabular-nums"
-      aria-label={`${item.border === 'start' ? 'Empezar' : 'Terminar'} el turno a las ${value.time}`}
+      // Con dos rondas cortadas en el mismo borde, la ronda distingue botones con la misma hora.
+      aria-label={`${item.border === 'start' ? 'Empezar' : 'Terminar'} el turno a las ${value.time} (ronda ${item.roundName})`}
       onClick={() => {
         onPick(item.border, value);
       }}

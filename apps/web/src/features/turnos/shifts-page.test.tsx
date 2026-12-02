@@ -583,7 +583,9 @@ describe('<ShiftsPage /> formulario', () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/tendría solo 60 minutos para una vuelta de 120/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Guardar turno' })).toBeDisabled();
-    await user.click(screen.getByRole('button', { name: 'Empezar el turno a las 22:00' }));
+    await user.click(
+      screen.getByRole('button', { name: /^Empezar el turno a las 22:00 \(ronda / }),
+    );
     expect(screen.getByLabelText('Hora de inicio (24 h)')).toHaveValue('22:00');
     expect(screen.queryByText(/El turno corta la vuelta/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Guardar turno' })).toBeEnabled();
@@ -617,7 +619,9 @@ describe('<ShiftsPage /> formulario', () => {
       await screen.findByText('El turno corta la vuelta 07:00–08:00 de la ronda Perimetral.'),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Guardar turno' })).toBeDisabled();
-    await user.click(screen.getByRole('button', { name: 'Terminar el turno a las 07:00' }));
+    await user.click(
+      screen.getByRole('button', { name: /^Terminar el turno a las 07:00 \(ronda / }),
+    );
     expect(screen.getByLabelText('Hora de fin (24 h)')).toHaveValue('07:00');
     expect(screen.getByRole('button', { name: 'Guardar turno' })).toBeEnabled();
   });

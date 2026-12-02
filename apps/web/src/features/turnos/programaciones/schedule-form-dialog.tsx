@@ -24,7 +24,7 @@ import { ApiError, apiGet, apiPatch, apiPost } from '@/lib/api-client';
 import { errorMessage } from '@/lib/error-message';
 import { loadAvailableGuards } from '../../personal/available-guards';
 import { MisalignedAlert } from '../misaligned-alert';
-import { ALIGNMENT_HINT, findMisalignments } from '../misalignment';
+import { ALIGNMENT_HINT, findMisalignments, misalignmentsFromError } from '../misalignment';
 import { timeToMinutes, todayIn } from '../shift-utils';
 import { WEEKDAYS, WEEK_ORDER, crossesMidnight, dateTime, shortDate } from './schedule-format';
 
@@ -309,8 +309,15 @@ function ScheduleForm({
         )
       : [];
   const parsed = inputSchema.safeParse(form);
-  // Desalineado no se pide la vista previa: la API la rechazaría con el mismo motivo.
-  const previewKey = parsed.success && !misaligned.length ? JSON.stringify(parsed.data) : '';
+  // Desalineado no se pide la vista previa: la API la rechazaría con el mismo motivo. Tampoco
+  // antes de tener las rondas, que es lo que permite saberlo.
+  const previewKey =
+    parsed.success && rounds.isSuccess && !misaligned.length ? JSON.stringify(parsed.data) : '';
+  // Un 400 por desalineación con las rondas en caché quiere decir que alguna cambió: con la
+  // versión nueva, el cálculo local muestra la alerta con las horas válidas.
+  const refreshIfMisaligned = (failure: unknown) => {
+    if (misalignmentsFromError(failure, timezone)) void rounds.refetch();
+  };
   // La vista previa se pide sola cuando los datos están completos, con una pausa para no
   // consultar en cada tecla. Es una consulta por datos: una respuesta vieja que llega tarde
   // queda en su propia clave y no pisa la vigente.
@@ -338,7 +345,10 @@ function ScheduleForm({
         inputSchema,
         schedulePreviewSchema,
         { signal },
-      ),
+      ).catch((failure: unknown) => {
+        refreshIfMisaligned(failure);
+        throw failure;
+      }),
     enabled: requested !== null,
     gcTime: 0,
     staleTime: Infinity,
@@ -363,6 +373,7 @@ function ScheduleForm({
     onSuccess: onSaved,
     onError: (failure) => {
       fail(failure);
+      refreshIfMisaligned(failure);
       // Los turnos cambiaron desde la vista previa: se recalcula antes de poder confirmar.
       if (
         failure instanceof ApiError &&

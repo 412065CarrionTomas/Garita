@@ -29,6 +29,10 @@ export function findMisalignments(
             item.border === 'start'
               ? (Date.parse(item.nextBorderUtc) - Date.parse(shift.startsAt)) / 60_000
               : (Date.parse(shift.endsAt) - Date.parse(item.previousBorderUtc)) / 60_000;
+          // La de la vuelta, no la frecuencia: en rondas anteriores a R1 la última sale recortada.
+          const length = Math.round(
+            (Date.parse(item.nextBorderUtc) - Date.parse(item.previousBorderUtc)) / 60_000,
+          );
           return {
             roundName: name,
             border: item.border,
@@ -37,7 +41,7 @@ export function findMisalignments(
             next: formatDateTime(item.nextBorderUtc, timezone),
             detail:
               item.border === 'start'
-                ? `El vigilador tendría solo ${String(minutes)} minutos para una vuelta de ${String(version.frequencyMinutes)}.`
+                ? `El vigilador tendría solo ${String(minutes)} minutos para una vuelta de ${String(length)}.`
                 : `Lo que haga en sus últimos ${String(minutes)} minutos no cuenta: esa vuelta le toca al turno siguiente.`,
           };
         })

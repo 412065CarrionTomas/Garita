@@ -187,7 +187,8 @@ function ShiftForm({
         `/turnos?${new URLSearchParams({
           predio: form.siteId,
           desde: new Date(`${addDays(form.startDate, -1)}T00:00:00Z`).toISOString(),
-          hasta: new Date(`${addDays(form.startDate, 2)}T00:00:00Z`).toISOString(),
+          // Tres días: un turno de 24 h que empieza de noche termina dos días UTC después en UTC-3.
+          hasta: new Date(`${addDays(form.startDate, 3)}T00:00:00Z`).toISOString(),
           porPagina: '100',
         }).toString()}`,
         shiftPageSchema,
@@ -212,6 +213,9 @@ function ShiftForm({
       timeToMinutes(form.endTime),
       timezone,
     ).toISOString();
+    // Mientras se tipea un nocturno el fin puede quedar antes del inicio: no hay turno que evaluar.
+    if (Date.parse(endsAt) <= Date.parse(startsAt))
+      return { expected: [], uncovered: [], without: [], misaligned: [], overlapping: [] };
     const configs = (rounds.data ?? [])
       .filter((round) => form.roundIds.includes(round.id))
       .flatMap((round) =>
@@ -330,6 +334,8 @@ function ShiftForm({
       const fromServer = misalignmentsFromError(cause, timezone);
       if (fromServer) {
         setServerMisaligned({ key: formKey, items: fromServer });
+        // La ronda cambió desde que se abrió el modal: con la versión nueva, el cálculo local coincide.
+        void rounds.refetch();
         return;
       }
       if (cause instanceof ApiError && typeof cause.body === 'object' && cause.body !== null) {

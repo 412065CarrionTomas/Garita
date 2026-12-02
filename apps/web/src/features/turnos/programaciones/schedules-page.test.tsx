@@ -305,7 +305,9 @@ it('con un horario que corta una vuelta no pide la vista previa y sugiere las ho
     expect.anything(),
     expect.anything(),
   );
-  await user.click(within(panel).getByRole('button', { name: 'Empezar el turno a las 00:00' }));
+  await user.click(
+    within(panel).getByRole('button', { name: /^Empezar el turno a las 00:00 \(ronda / }),
+  );
   expect(within(panel).getByLabelText('Hora de inicio')).toHaveValue('00:00');
   expect(within(panel).queryByText(/El turno corta la vuelta/)).not.toBeInTheDocument();
 });
