@@ -8,6 +8,7 @@ afterEach(() => {
 });
 
 function renderSelect(open: boolean, ownPicker = true) {
+  // Sin base-select tampoco hay `:open`: el caso de navegadores viejos.
   Object.defineProperty(globalThis, 'CSS', {
     configurable: true,
     value: { supports: () => ownPicker },
@@ -67,4 +68,12 @@ it('sin base-select, una letra abre la lista del sistema y la siguiente solo res
   fireEvent.blur(select);
   expect(fireEvent.keyDown(select, { key: 'p' })).toBe(false);
   expect(showPicker).toHaveBeenCalledTimes(2);
+  // Cerrarla con Escape (sin `change` ni `blur`) también: la letra siguiente no elige.
+  fireEvent.keyDown(select, { key: 'Escape' });
+  expect(fireEvent.keyDown(select, { key: 'p' })).toBe(false);
+  expect(showPicker).toHaveBeenCalledTimes(3);
+  // Y Enter sobre la misma opción, que tampoco avisa.
+  fireEvent.keyDown(select, { key: 'Enter' });
+  expect(fireEvent.keyDown(select, { key: 'p' })).toBe(false);
+  expect(showPicker).toHaveBeenCalledTimes(4);
 });
