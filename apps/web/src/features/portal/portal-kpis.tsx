@@ -43,6 +43,20 @@ function worstSites(report: PortalRounds) {
 function pendingDetail(query: UseQueryResult) {
   return query.isError ? 'No disponible' : 'Cargando…';
 }
+/** La cifra: "—" si falló (como en el resumen), "…" mientras carga. */
+function pendingValue(query: UseQueryResult) {
+  return query.isError ? '—' : '…';
+}
+/** Hasta tres nombres; el resto se cuenta, para que muchos empatados no llenen el indicador. */
+const MAX_NAMES = 3;
+function siteNames(rows: { site: { name: string } }[]) {
+  const names = rows
+    .slice(0, MAX_NAMES)
+    .map((row) => row.site.name)
+    .join(', ');
+  const rest = rows.length - MAX_NAMES;
+  return rest > 0 ? `${names} y ${String(rest)} más` : names;
+}
 
 /** Las cuatro cifras que responden "¿se está cumpliendo?" antes de mirar cualquier gráfico. */
 export function PortalKpis({
@@ -96,7 +110,7 @@ export function PortalKpis({
             {totals.evaluated.toLocaleString('es-AR')}
             {worst.length > 0 && (
               <span className="block text-muted-foreground">
-                Más bajo: {worst.map((row) => row.site.name).join(', ')} (
+                {worst.length === 1 ? 'Más bajo' : 'Más bajos'}: {siteNames(worst)} (
                 {percent(worst[0]?.totals.percentage ?? 0)})
               </span>
             )}
@@ -105,7 +119,7 @@ export function PortalKpis({
       />
       <Kpi
         label="Incidentes"
-        value={incidentData ? incidentData.total.toLocaleString('es-AR') : '…'}
+        value={incidentData ? incidentData.total.toLocaleString('es-AR') : pendingValue(incidents)}
         onOpen={incidentData?.total ? onIncidents : undefined}
         detail={
           !incidentData ? (
@@ -125,7 +139,9 @@ export function PortalKpis({
       />
       <Kpi
         label="Emergencias"
-        value={emergencyData ? emergencyData.total.toLocaleString('es-AR') : '…'}
+        value={
+          emergencyData ? emergencyData.total.toLocaleString('es-AR') : pendingValue(emergencies)
+        }
         onOpen={emergencyData?.total ? onEmergencies : undefined}
         detail={
           !emergencyData ? (

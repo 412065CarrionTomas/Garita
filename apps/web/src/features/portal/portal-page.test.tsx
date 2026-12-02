@@ -36,6 +36,10 @@ const report: PortalRounds = {
   previous: { desde: '2026-08-31', hasta: '2026-10-01', totals: { ...totals, percentage: 85 } },
   verificationMessage: PORTAL_VERIFICATION_MESSAGE,
 };
+afterEach(() => {
+  // Algún test pone un scrollIntoView falso; jsdom no tiene uno propio que restaurar.
+  delete (Element.prototype as Partial<Element>).scrollIntoView;
+});
 beforeEach(() => {
   jest.mocked(apiGet).mockReset();
   jest.mocked(apiGet).mockImplementation((path) => {
@@ -224,6 +228,9 @@ it('los indicadores de listas nunca dicen "cero" mientras cargan o si fallaron',
   const kpis = await screen.findByLabelText('Indicadores del período');
   expect(await within(kpis).findByText('No disponible')).toBeInTheDocument();
   expect(within(kpis).getByText('Cargando…')).toBeInTheDocument();
+  // La cifra tampoco parece estar cargando cuando falló.
+  expect(within(kpis).getByText('—')).toBeInTheDocument();
+  expect(within(kpis).getByText('…')).toBeInTheDocument();
   expect(kpis).not.toHaveTextContent(/Sin incidentes|Sin emergencias/);
 });
 
@@ -247,7 +254,7 @@ it('el más bajo se marca solo si alguno falló, con todos los empatados', async
   withSites([site('a', 'Norte', 80), site('b', 'Sur', 80), site('c', 'Este', 95)]);
   const { unmount } = renderWithQueryClient(<PortalPage />);
   const kpis = await screen.findByLabelText('Indicadores del período');
-  expect(kpis).toHaveTextContent('Más bajo: Norte, Sur (80 %)');
+  expect(kpis).toHaveTextContent('Más bajos: Norte, Sur (80 %)');
   unmount();
   withSites([site('a', 'Norte', 100), site('b', 'Sur', 100)]);
   renderWithQueryClient(<PortalPage />);
@@ -255,7 +262,7 @@ it('el más bajo se marca solo si alguno falló, con todos los empatados', async
 });
 
 it('filtra al tocar un predio del gráfico, usa los atajos y lleva a las novedades desde los indicadores', async () => {
-  // jsdom no tiene scrollIntoView.
+  // jsdom no tiene scrollIntoView: se pone solo para este test (el afterEach lo quita).
   const scroll = jest.fn();
   Element.prototype.scrollIntoView = scroll;
   const user = userEvent.setup();
