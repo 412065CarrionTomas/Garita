@@ -130,6 +130,19 @@ const detail = {
   canCover: true,
 };
 
+// GET /turnos/s1: el diálogo de reasignación mira las rondas del turno.
+const shiftRow = (rounds: unknown[] = []) => ({
+  id: 's1',
+  siteId: 'p1',
+  startsAt: row.startsAt,
+  endsAt: row.endsAt,
+  serviceDate: '2030-01-01',
+  status: 'scheduled',
+  site: { name: 'Depósito Ruta 9', company: { timezone: 'America/Argentina/Buenos_Aires' } },
+  assignments: [],
+  rounds,
+});
+
 beforeEach(() => {
   jest
     .mocked(apiGet)
@@ -139,7 +152,9 @@ beforeEach(() => {
           ? detail
           : path.includes('/reemplazos')
             ? [{ id: 'u2', firstName: 'Juan', lastName: 'Pérez' }]
-            : [liveRow]) as never,
+            : path === '/turnos/s1'
+              ? shiftRow()
+              : [liveRow]) as never,
       ),
     );
 });
@@ -416,6 +431,74 @@ it('muestra la advertencia del servidor después de confirmar y evita otro enví
   expect(await screen.findByText(/Turno reasignado/)).toHaveTextContent('podría no llegar');
   expect(screen.queryByText(/Podés confirmar igual/)).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Cerrar' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Reasignar' })).toBeDisabled();
+});
+
+it('avisa antes de confirmar que el reemplazo entra a mitad de una vuelta', async () => {
+  const fallback = jest.mocked(apiGet).getMockImplementation();
+  if (!fallback) throw new Error('Falta el mock de consultas');
+  jest.mocked(apiGet).mockImplementation((path, schema) =>
+    path === '/turnos/s1'
+      ? Promise.resolve(
+          shiftRow([
+            {
+              roundId: 'r1',
+              round: {
+                name: 'Perímetro',
+                // Todo el día, cada hora: cualquier hora con minutos parte una vuelta.
+                currentVersion: {
+                  windowStartLocal: '00:00',
+                  windowEndLocal: '00:00',
+                  frequencyMinutes: 60,
+                },
+              },
+            },
+          ]) as never,
+        )
+      : fallback(path, schema),
+  );
+  renderWithQueryClient(
+    <ReassignDialog
+      shiftId="s1"
+      endsAt={row.endsAt}
+      minutesToSignal={null}
+      covering={false}
+      open
+      onOpenChange={jest.fn()}
+    />,
+  );
+  await screen.findByRole('option', { name: 'Juan Pérez' });
+  fireEvent.change(screen.getByLabelText('Inicio del reemplazo (opcional: ahora)'), {
+    target: { value: '2030-01-01T12:20' },
+  });
+  const notice = await screen.findByText(/entra a mitad de la vuelta/);
+  expect(notice).toHaveTextContent(/vuelta \d\d:00–\d\d:00 de Perímetro: va a tener 40 minutos/);
+  expect(notice).toHaveTextContent('podés validar la vuelta desde la revisión');
+  expect(notice).toHaveTextContent('Podés confirmar igual');
+});
+
+it('muestra el aviso de vuelta empezada que devuelve la API al reasignar', async () => {
+  jest.mocked(apiPost).mockResolvedValueOnce({
+    shiftId: 's1',
+    assignmentId: 'a2',
+    midWindow: { roundName: 'Perímetro', label: '10:00–11:00', minutesLeft: 40 },
+  });
+  renderWithQueryClient(
+    <ReassignDialog
+      shiftId="s1"
+      endsAt={row.endsAt}
+      minutesToSignal={null}
+      covering={false}
+      open
+      onOpenChange={jest.fn()}
+    />,
+  );
+  await screen.findByRole('option', { name: 'Juan Pérez' });
+  await userEvent.selectOptions(await screen.findByLabelText('Vigilador'), 'u2');
+  await userEvent.click(screen.getByRole('button', { name: 'Reasignar' }));
+  expect(await screen.findByText(/Turno reasignado/)).toHaveTextContent(
+    'El reemplazo entra a mitad de la vuelta 10:00–11:00 de Perímetro: va a tener 40 minutos.',
+  );
   expect(screen.getByRole('button', { name: 'Reasignar' })).toBeDisabled();
 });
 

@@ -47,7 +47,16 @@ afterEach(() => {
 });
 beforeEach(() => {
   jest.clearAllMocks();
-  jest.mocked(apiGet).mockResolvedValue([] as never);
+  // GET /turnos/:id lo pide el diálogo de reasignación para avisar si el reemplazo parte una vuelta.
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path) =>
+      Promise.resolve(
+        (/^\/turnos\/[^/]+$/.test(path)
+          ? { site: { company: { timezone: 'America/Argentina/Buenos_Aires' } }, rounds: [] }
+          : []) as never,
+      ),
+    );
 });
 it.each([
   ['shift_not_started', 'Reasignar turno'],
