@@ -1,5 +1,6 @@
 import { render, screen, userEvent } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { getSyncSnapshot } from '@/lib/cola';
 import { GuardHeader } from './guard-header';
 
 const mockBack = jest.fn();
@@ -16,7 +17,7 @@ jest.mock('expo-router', () => ({
   }),
 }));
 jest.mock('@/lib/cola', () => ({
-  getSyncSnapshot: jest.fn(async () => ({ pendingCount: 0 })),
+  getSyncSnapshot: jest.fn(async () => ({ pendingCount: 0, notice: null })),
   subscribeSyncState: jest.fn(() => () => undefined),
 }));
 jest.mock('./guard-menu', () => ({ GuardMenu: () => null }));
@@ -65,4 +66,21 @@ it('sin historial y con turno en curso, Volver lleva a la Ronda', async () => {
   await renderHeader('run');
   await userEvent.setup().press(screen.getByRole('button', { name: 'Volver' }));
   expect(mockReplace).toHaveBeenCalledWith('/turno/run');
+});
+
+it('sin aviso ni pendientes no muestra ningún sello', async () => {
+  await renderHeader();
+  expect(screen.queryByText('Aviso del turno')).toBeNull();
+  expect(screen.queryByText(/por enviar/)).toBeNull();
+});
+
+it('con un aviso del turno muestra el sello rojo aunque no queden pendientes', async () => {
+  jest
+    .mocked(getSyncSnapshot)
+    .mockResolvedValueOnce({ pendingCount: 0, notice: 'El turno fue cancelado.' } as never);
+  await renderHeader();
+  expect(await screen.findByText('Aviso del turno')).toBeOnTheScreen();
+  expect(
+    screen.getByRole('button', { name: 'Hay un aviso sobre tu turno. Ver envíos' }),
+  ).toBeOnTheScreen();
 });

@@ -31,7 +31,9 @@ export function SendScreen() {
   const [events, setEvents] = useState<PendingFieldEvent[]>([]);
   const [snapshot, setSnapshot] = useState<SyncStateSnapshot | null>(null);
   const [sending, setSending] = useState(false);
-  const [result, setResult] = useState<'sent' | 'offline' | 'busy' | 'error' | null>(null);
+  const [result, setResult] = useState<'sent' | 'rejected' | 'offline' | 'busy' | 'error' | null>(
+    null,
+  );
 
   const load = useCallback(async () => {
     try {
@@ -66,7 +68,15 @@ export function SendScreen() {
       const outcome = await processSyncQueue();
       const state = await getSyncSnapshot();
       setResult(
-        outcome.success ? 'sent' : state.isOffline ? 'offline' : state.isSyncing ? 'busy' : 'error',
+        outcome.rejected > 0
+          ? 'rejected'
+          : outcome.success
+            ? 'sent'
+            : state.isOffline
+              ? 'offline'
+              : state.isSyncing
+                ? 'busy'
+                : 'error',
       );
     } catch {
       setResult('error');
@@ -88,7 +98,15 @@ export function SendScreen() {
         <Banner
           tone="danger"
           action={
-            <Button variant="outline" label="Entendido" onPress={() => void dismissSyncNotice()} />
+            <Button
+              variant="outline"
+              label="Entendido"
+              onPress={() => {
+                setResult(null);
+                // Si falla, el aviso sigue a la vista y se puede volver a descartar.
+                dismissSyncNotice().catch(() => undefined);
+              }}
+            />
           }
         >
           {snapshot.notice}
@@ -99,14 +117,19 @@ export function SendScreen() {
           Sin señal: los registros esperan en el celular y se reintentan solos.
         </Banner>
       ) : snapshot?.serverUnreachable ? (
-        <Banner tone="warning" role="text">
+        <Banner tone="warning" role="text" accessibilityLiveRegion="polite">
           Hay señal, pero no se pudo conectar con el servidor de Garita. Se reintenta solo; si
           sigue, avisale a tu supervisor.
         </Banner>
       ) : null}
-      {result === 'sent' && !snapshot?.notice ? (
+      {result === 'sent' ? (
         <Banner tone="success" accessibilityLiveRegion="polite">
           Registros enviados.
+        </Banner>
+      ) : null}
+      {result === 'rejected' ? (
+        <Banner tone="warning" accessibilityLiveRegion="polite">
+          El servidor rechazó registros: quedaron guardados en el celular.
         </Banner>
       ) : null}
       {result === 'offline' ? (
@@ -123,7 +146,7 @@ export function SendScreen() {
       ) : null}
       {events.length === 0 ? (
         <View style={[styles.empty, { borderColor: colors.border }]}>
-          <Text variant="heading">Todo enviado</Text>
+          <Text variant="heading">{result === 'rejected' ? 'Nada pendiente' : 'Todo enviado'}</Text>
           <Text color="mutedForeground">No hay registros pendientes en este celular.</Text>
         </View>
       ) : (

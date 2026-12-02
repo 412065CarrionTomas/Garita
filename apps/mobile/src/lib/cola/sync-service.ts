@@ -7,6 +7,7 @@ import {
   checkpointRecordRequestSchema,
   CONNECTION_NOTICE_INTERVAL_SECONDS,
   SYNC_BATCH_MAX_EVENTS,
+  SYNC_ERROR_CODES,
   syncEventId,
   type ConnectionNoticeRequest,
   type ConnectionNoticeResponse,
@@ -23,7 +24,7 @@ import { prepareEventClocks, saveTimeReference } from '@/lib/clock/clock';
 import { ApiError, apiGet } from '@/lib/api-client';
 import { sendConnectionNotice, sendSyncBatch } from './api';
 import { computeSyncBackoff } from './backoff';
-import { deleteShiftCredential, getShiftCredentialToken } from './credential';
+import { deleteShiftCredential, readShiftCredentialToken } from './credential';
 import { sendableEvents } from './held-events';
 import { processIncidentPhotos } from '@/lib/fotos/photo-queue';
 import { dispatchPanicAlert } from '@/features/panico/transport';
@@ -74,7 +75,7 @@ const defaultDependencies: SyncServiceDependencies = {
   repository: createDefaultFieldRepository,
   sendBatch: sendSyncBatch,
   sendNotice: sendConnectionNotice,
-  getCredentialToken: getShiftCredentialToken,
+  getCredentialToken: readShiftCredentialToken,
   deleteCredential: deleteShiftCredential,
   fetchShiftStatus: async (shiftId) =>
     (await apiGet(`/turnos/${encodeURIComponent(shiftId)}`, shiftStatusSchema)).status,
@@ -174,31 +175,85 @@ export async function dismissSyncNotice(): Promise<void> {
 
 const NOTICE_KEY = 'sync_notice';
 const shiftStatusSchema = z.object({ status: z.string() });
-/** El turno o su credencial ya no valen en el servidor: reintentar no lo arregla. */
-const SHIFT_REJECTED_STATUSES = new Set([401, 403, 404, 409, 410]);
-/** El lote en sí es inválido: se descartan esos eventos y sigue el resto de la cola. */
-const BATCH_REJECTED_STATUSES = new Set([400, 422]);
 /** La reconciliación consulta al servidor; cada lectura dispara una sincronización. */
 const RECONCILE_INTERVAL_MS = 60_000;
 
 /**
+ * Solo una respuesta JSON de la API de Garita decide algo: un 403/404 en HTML puede venir de un
+ * portal cautivo o un proxy, y borrar el turno por eso perdería registros válidos.
+ */
+function garitaCode(error: unknown): string | null {
+  if (!(error instanceof ApiError)) return null;
+  const payload = error.payload;
+  if (typeof payload !== 'object' || payload === null) return null;
+  return 'code' in payload && typeof payload.code === 'string' ? payload.code : '';
+}
+
+/** El turno o su credencial ya no valen en el servidor: reintentar no lo arregla. */
+function isShiftRejection(error: unknown): error is ApiError {
+  const code = garitaCode(error);
+  const status = error instanceof ApiError ? error.status : undefined;
+  return (
+    (status === 401 && code === SYNC_ERROR_CODES.invalidCredential) ||
+    // Sin constante compartida: la API lo lanza literal en sync-batch.service.ts.
+    (status === 409 && code === 'SHIFT_ID_MISMATCH')
+  );
+}
+
+/** El lote es inválido (lo rechazó la API o ni siquiera pasa el esquema local). */
+function isBatchRejection(error: unknown): boolean {
+  if (error instanceof z.ZodError) return true;
+  const status = error instanceof ApiError ? error.status : undefined;
+  return (status === 400 || status === 422) && garitaCode(error) !== null;
+}
+
+/** Libera el turno del celular: datos, credencial y cualquier reintento pendiente. */
+async function clearLocalShift(repo: FieldRepository, d: SyncServiceDependencies): Promise<void> {
+  await repo.clearShiftData();
+  await d.deleteCredential();
+  await repo.setSyncMeta('shift_closed_done', 'false');
+  if (retryTimerId !== null) {
+    d.clearTimeout(retryTimerId);
+    retryTimerId = null;
+  }
+  consecutiveFailures = 0;
+}
+
+/**
  * El servidor ya no reconoce el turno: lo pendiente queda en el celular marcado como rechazado
- * (para diagnóstico) y se libera el turno para no bloquear el siguiente.
+ * (para diagnóstico) y se libera el turno para no bloquear el siguiente. Devuelve cuántos
+ * registros quedaron sin enviar.
  */
 async function abandonShift(
   repo: FieldRepository,
   d: SyncServiceDependencies,
   notice: string,
-): Promise<void> {
-  for (const event of await repo.listPendingEvents())
-    await repo.markPendingEventRejected(event.id, notice);
+): Promise<number> {
+  const pending = await repo.listPendingEvents();
+  for (const event of pending) await repo.markPendingEventRejected(event.id, notice);
   // shortcut: el archivo de la foto queda en el celular sin referencia; borrarlo si ocupa espacio.
   for (const photo of await repo.listIncidentPhotos())
     await repo.removeIncidentPhoto(photo.photoId);
-  await repo.clearShiftData();
-  await d.deleteCredential();
-  await repo.setSyncMeta('shift_closed_done', 'false');
+  await clearLocalShift(repo, d);
   await repo.setSyncMeta(NOTICE_KEY, notice);
+  return pending.length;
+}
+
+/** Un evento que el servidor no va a aceptar: queda guardado con el motivo y no frena al resto. */
+async function rejectEvent(
+  repo: FieldRepository,
+  event: { id: string; type: string },
+  message: string,
+): Promise<void> {
+  await repo.markPendingEventRejected(event.id, message);
+  if (event.type === 'checkpoint_record')
+    await repo.updateCheckpointRecordServerResult(event.id, 'rejected', message);
+  if (event.type === 'shift_close') await closeRejected(repo, message);
+  else
+    await repo.setSyncMeta(
+      NOTICE_KEY,
+      `El servidor rechazó un registro (${message}). Quedó guardado en el celular; avisale a tu supervisor.`,
+    );
 }
 
 const SHIFT_ENDED: Record<string, string> = {
@@ -217,19 +272,31 @@ async function reconcileShift(
   d: SyncServiceDependencies,
   shiftId: string,
 ): Promise<void> {
+  // Las fotos todavía pueden subir a un turno ya cerrado: se espera a que terminen, sin gastar
+  // la ventana de un minuto.
+  if ((await repo.listIncidentPhotos()).length > 0) return;
   const now = d.now().getTime();
   if (now - lastReconcileAt < RECONCILE_INTERVAL_MS) return;
   lastReconcileAt = now;
-  // Las fotos todavía pueden subir a un turno ya cerrado: se espera a que terminen.
-  if ((await repo.listIncidentPhotos()).length > 0) return;
   let notice: string;
   try {
     const status = await d.fetchShiftStatus(shiftId);
     if (status === 'in_progress') return;
     notice = SHIFT_ENDED[status] ?? 'El turno ya no está en curso en el servidor.';
   } catch (error) {
-    if (!(error instanceof ApiError) || (error.status !== 403 && error.status !== 404)) return;
+    const status = error instanceof ApiError ? error.status : undefined;
+    if ((status !== 403 && status !== 404) || garitaCode(error) === null) return;
     notice = 'El turno ya no está asignado a vos.';
+  }
+  // Mientras esperaba la respuesta pudo entrar una lectura, un incidente o el cierre: el
+  // servidor los acepta aun con el turno cerrado, así que se envían antes de liberar nada.
+  if (
+    (await repo.countPendingEvents()) > 0 ||
+    (await repo.listIncidentPhotos()).length > 0 ||
+    (await repo.getSyncMeta('shift_closed_done')) === 'true'
+  ) {
+    lastReconcileAt = 0;
+    return;
   }
   await abandonShift(repo, d, notice);
 }
@@ -265,10 +332,12 @@ export async function processSyncQueue(): Promise<{
   processed: number;
   batchesSent: number;
   success: boolean;
+  /** Registros que el servidor no va a aceptar: quedan en el celular con el motivo. */
+  rejected: number;
 }> {
   if (isSyncing) {
     syncAgain = true;
-    return { processed: 0, batchesSent: 0, success: false };
+    return { processed: 0, batchesSent: 0, success: false, rejected: 0 };
   }
 
   const d = deps();
@@ -276,7 +345,7 @@ export async function processSyncQueue(): Promise<{
   if (!online) {
     isOffline = true;
     notifySyncState();
-    return { processed: 0, batchesSent: 0, success: false };
+    return { processed: 0, batchesSent: 0, success: false, rejected: 0 };
   }
 
   isOffline = false;
@@ -286,6 +355,9 @@ export async function processSyncQueue(): Promise<{
   let totalProcessed = 0;
   let batchesSent = 0;
   let overallSuccess = true;
+  let rejected = 0;
+  // Si el servidor rechaza un lote entero, se reenvía de a uno para no perder los válidos.
+  let batchLimit = SYNC_BATCH_MAX_EVENTS;
 
   try {
     const repo = await d.repository();
@@ -332,9 +404,7 @@ export async function processSyncQueue(): Promise<{
             // If shift_close was processed, we clear shift data and credentials
             const wasShiftClosed = await repo.getSyncMeta('shift_closed_done');
             if (wasShiftClosed === 'true' && (await repo.listIncidentPhotos()).length === 0) {
-              await repo.clearShiftData();
-              await d.deleteCredential();
-              await repo.setSyncMeta('shift_closed_done', 'false');
+              await clearLocalShift(repo, d);
             } else if (wasShiftClosed !== 'true') {
               await reconcileShift(repo, d, shiftData.shift.id);
             }
@@ -346,7 +416,7 @@ export async function processSyncQueue(): Promise<{
       // Take batch of at most SYNC_BATCH_MAX_EVENTS (100)
       let batchSlice;
       try {
-        batchSlice = await prepareEventClocks(repo, syncableEvents.slice(0, SYNC_BATCH_MAX_EVENTS));
+        batchSlice = await prepareEventClocks(repo, syncableEvents.slice(0, batchLimit));
       } catch {
         scheduleRetry(computeSyncBackoff(consecutiveFailures++));
         overallSuccess = false;
@@ -381,28 +451,49 @@ export async function processSyncQueue(): Promise<{
         syncedUntil: previousSyncedUntil,
       };
 
-      const credentialToken = await d.getCredentialToken();
+      let credentialToken: string | null;
+      try {
+        credentialToken = await d.getCredentialToken();
+      } catch {
+        // Almacenamiento seguro bloqueado (p. ej. pantalla bloqueada): se reintenta.
+        scheduleRetry(computeSyncBackoff(consecutiveFailures++));
+        overallSuccess = false;
+        break;
+      }
+      if (!credentialToken) {
+        // Sin credencial el servidor nunca acepta el lote; tampoco se manda el token de Firebase.
+        rejected += await abandonShift(
+          repo,
+          d,
+          shiftRejectedNotice('falta la credencial del turno en el celular'),
+        );
+        serverUnreachable = false;
+        break;
+      }
       let response: SyncBatchResponse;
 
       try {
         response = await d.sendBatch(batchRequest, credentialToken);
       } catch (error) {
-        const status = error instanceof ApiError ? error.status : undefined;
-        if (status !== undefined && SHIFT_REJECTED_STATUSES.has(status)) {
-          await abandonShift(repo, d, shiftRejectedNotice((error as ApiError).message));
-          consecutiveFailures = 0;
+        if (isShiftRejection(error)) {
+          rejected += await abandonShift(repo, d, shiftRejectedNotice(error.message));
           serverUnreachable = false;
           break;
         }
-        if (status !== undefined && BATCH_REJECTED_STATUSES.has(status)) {
-          const message = (error as ApiError).message;
-          for (const event of batchSlice) {
-            await repo.markPendingEventRejected(event.id, message);
-            if (event.type === 'shift_close') await closeRejected(repo, message);
-          }
+        if (isBatchRejection(error)) {
           serverUnreachable = false;
+          if (batchSlice.length > 1) {
+            batchLimit = 1;
+            continue;
+          }
+          const message =
+            error instanceof ApiError ? error.message : 'el registro no tiene un formato válido';
+          for (const event of batchSlice) await rejectEvent(repo, event, message);
+          rejected += batchSlice.length;
+          batchLimit = SYNC_BATCH_MAX_EVENTS;
           continue;
         }
+        const status = error instanceof ApiError ? error.status : undefined;
         // Red, 5xx o respuesta ilegible: se reintenta sin marcar nada (CA11).
         serverUnreachable = !(error instanceof ApiError) || (status ?? 0) >= 500;
         const waitSeconds = computeSyncBackoff(consecutiveFailures);
@@ -463,6 +554,7 @@ export async function processSyncQueue(): Promise<{
             await repo.updateCheckpointRecordServerResult(result.eventId, 'recorded');
         } else if (result.status === 'rejected') {
           receivedEventIds.add(result.eventId);
+          rejected++;
           // Keep on phone for diagnosis, record reason, and continue with the rest
           await repo.markPendingEventRejected(result.eventId, result.reason);
           if (matchingEvent?.type === 'shift_close') await closeRejected(repo, result.message);
@@ -494,9 +586,7 @@ export async function processSyncQueue(): Promise<{
       const remainingTotal = await repo.countPendingEvents();
       const isShiftClosed = (await repo.getSyncMeta('shift_closed_done')) === 'true';
       if (isShiftClosed && remainingTotal === 0 && (await repo.listIncidentPhotos()).length === 0) {
-        await repo.clearShiftData();
-        await d.deleteCredential();
-        await repo.setSyncMeta('shift_closed_done', 'false');
+        await clearLocalShift(repo, d);
       }
 
       notifySyncState();
@@ -516,7 +606,7 @@ export async function processSyncQueue(): Promise<{
 
   void processIncidentPhotos();
 
-  return { processed: totalProcessed, batchesSent, success: overallSuccess };
+  return { processed: totalProcessed, batchesSent, success: overallSuccess, rejected };
 }
 
 /** Sin nadie que espere el resultado: un error inesperado se reintenta con espera creciente. */
@@ -568,7 +658,9 @@ export async function sendConnectionNoticeIfNeeded(): Promise<boolean> {
 
   const pendingCount = await repo.countPendingEvents();
   const syncedUntil = await repo.getSyncMeta('synced_until');
-  const credentialToken = await d.getCredentialToken();
+  // Ahora la lectura puede fallar (almacenamiento bloqueado): el aviso se reintenta en el próximo ciclo.
+  const credentialToken = await d.getCredentialToken().catch(() => null);
+  if (!credentialToken) return false;
 
   try {
     await d.sendNotice(

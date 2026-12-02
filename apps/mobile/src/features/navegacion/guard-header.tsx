@@ -29,7 +29,7 @@ export function GuardHeader({ shiftId }: { shiftId: string | null }) {
       void getSyncSnapshot().then((snapshot) => {
         if (!mounted) return;
         setPending(snapshot.pendingCount);
-        setNotice(snapshot.notice !== null);
+        setNotice(Boolean(snapshot.notice));
       });
     refresh();
     const unsubscribe = subscribeSyncState(refresh);

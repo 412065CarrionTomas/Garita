@@ -51,7 +51,9 @@ it('sin pendientes dice que todo está enviado y no deja enviar', async () => {
 it('"Enviar ahora" sin señal avisa que se reintenta solo', async () => {
   givenQueue([event]);
   jest.mocked(getSyncSnapshot).mockResolvedValue({ ...snapshot, isOffline: true });
-  jest.mocked(processSyncQueue).mockResolvedValue({ processed: 0, batchesSent: 0, success: false });
+  jest
+    .mocked(processSyncQueue)
+    .mockResolvedValue({ processed: 0, batchesSent: 0, success: false, rejected: 0 });
   const screen = await render(<SendScreen />);
   await screen.findByText('Escaneo de punto');
   await userEvent.setup().press(screen.getByRole('button', { name: 'Enviar ahora' }));
@@ -64,7 +66,9 @@ it.each([
 ])('distinguishes busy or HTTP failure from no signal: %s', async (isSyncing, message) => {
   givenQueue([event]);
   jest.mocked(getSyncSnapshot).mockResolvedValue({ ...snapshot, isSyncing });
-  jest.mocked(processSyncQueue).mockResolvedValue({ processed: 0, batchesSent: 0, success: false });
+  jest
+    .mocked(processSyncQueue)
+    .mockResolvedValue({ processed: 0, batchesSent: 0, success: false, rejected: 0 });
   const screen = await render(<SendScreen />);
   await screen.findByText('Escaneo de punto');
   await userEvent.setup().press(screen.getByRole('button', { name: 'Enviar ahora' }));
@@ -89,4 +93,24 @@ it('muestra el aviso del turno rechazado y deja descartarlo', async () => {
   expect(await screen.findByText('El turno fue cancelado.')).toBeTruthy();
   await userEvent.setup().press(screen.getByRole('button', { name: 'Entendido' }));
   expect(dismissSyncNotice).toHaveBeenCalled();
+});
+
+it('si el servidor rechaza lo enviado no dice "enviados", ni siquiera al descartar el aviso', async () => {
+  givenQueue([event]);
+  jest.mocked(processSyncQueue).mockResolvedValue({
+    processed: 0,
+    batchesSent: 0,
+    success: true,
+    rejected: 1,
+  });
+  const screen = await render(<SendScreen />);
+  await screen.findByText('Escaneo de punto');
+  jest.mocked(getSyncSnapshot).mockResolvedValue({ ...snapshot, notice: 'Turno anulado.' });
+  const user = userEvent.setup();
+  await user.press(screen.getByRole('button', { name: 'Enviar ahora' }));
+  expect(await screen.findByText(/El servidor rechazó registros/)).toBeTruthy();
+  expect(screen.queryByText('Registros enviados.')).toBeNull();
+
+  await user.press(screen.getByRole('button', { name: 'Entendido' }));
+  expect(screen.queryByText('Registros enviados.')).toBeNull();
 });

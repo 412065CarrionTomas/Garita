@@ -51,6 +51,22 @@ export async function getShiftCredentialToken(): Promise<string | null> {
   return credential?.token ?? null;
 }
 
+/**
+ * Para la sincronización: un error al leer el almacenamiento seguro (p. ej. con el celular
+ * bloqueado) se propaga, porque no es lo mismo que no tener credencial.
+ */
+export async function readShiftCredentialToken(): Promise<string | null> {
+  const raw = await deps().getItem(SHIFT_CREDENTIAL_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = shiftCredentialSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data.token : null;
+  } catch {
+    // Un valor corrupto no se arregla reintentando.
+    return null;
+  }
+}
+
 export async function deleteShiftCredential(): Promise<void> {
   try {
     await deps().deleteItem(SHIFT_CREDENTIAL_KEY);

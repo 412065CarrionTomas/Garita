@@ -24,6 +24,7 @@ import {
 } from './sync-service';
 import { holdEvent, releaseEvent } from './held-events';
 import { ApiError } from '@/lib/api-client';
+import { z } from 'zod';
 import { dispatchPanicAlert } from '@/features/panico/transport';
 import * as Network from 'expo-network';
 import { AppState } from 'react-native';
@@ -40,6 +41,19 @@ class MockMemoryDatabase implements FieldDatabase, MigrationDatabase {
   records: LocalCheckpointRecord[] = [];
   meta = new Map<string, string>();
   panics: LocalPanicAlert[] = [];
+  photos: {
+    photoId: string;
+    incidentId: string;
+    uri: string;
+    attempts: number;
+    nextAttemptAt: string | null;
+  }[] = [];
+  async readIncidentPhotos() {
+    return this.photos;
+  }
+  async deleteIncidentPhoto(photoId: string) {
+    this.photos = this.photos.filter((photo) => photo.photoId !== photoId);
+  }
   async readPanicAlerts() {
     return this.panics;
   }
@@ -142,6 +156,7 @@ describe('SyncService (HU-13)', () => {
     [ConnectionNoticeRequest, (string | null)?]
   >;
   let credentialToken: string | null;
+  let credentialReadError: Error | null;
   let deleteCredentialMock: jest.Mock<Promise<void>, []>;
   let fetchShiftStatusMock: jest.Mock<Promise<string>, [string]>;
   let onlineStatus: boolean;
@@ -169,6 +184,7 @@ describe('SyncService (HU-13)', () => {
     repo = createFieldRepository(db);
     await repo.saveShiftData(shiftData);
     credentialToken = 'cred-token-abc';
+    credentialReadError = null;
     onlineStatus = true;
     appStateStatus = 'active';
     timersScheduled = [];
@@ -211,7 +227,10 @@ describe('SyncService (HU-13)', () => {
       repository: async () => repo,
       sendBatch: sendBatchMock,
       sendNotice: sendNoticeMock,
-      getCredentialToken: async () => credentialToken,
+      getCredentialToken: async () => {
+        if (credentialReadError) throw credentialReadError;
+        return credentialToken;
+      },
       deleteCredential: deleteCredentialMock,
       fetchShiftStatus: fetchShiftStatusMock,
       setTimeout: (fn, ms) => {
@@ -1132,45 +1151,139 @@ describe('SyncService (HU-13)', () => {
     });
   }
 
+  const invalidCredential = () =>
+    new ApiError('Credencial de turno no válida o vencida', 401, {
+      code: 'INVALID_SHIFT_CREDENTIAL',
+      message: 'Credencial de turno no válida o vencida',
+    });
+  const photo = {
+    photoId: '00000000-0000-4000-8000-0000000000f1',
+    incidentId: '00000000-0000-4000-8000-0000000000e1',
+    uri: 'file:///foto.jpg',
+    attempts: 0,
+    nextAttemptAt: null,
+  };
+
   describe('rechazos definitivos', () => {
-    it.each([401, 403, 404, 409, 410])(
-      'con %i libera el turno, guarda lo pendiente como rechazado y no reintenta',
-      async (status) => {
-        const id = '00000000-0000-4000-8000-000000000001';
-        await addCheckpointEvent(id, '2026-10-14T08:30:00.000Z');
-        sendBatchMock.mockRejectedValue(new ApiError('Credencial de turno no válida', status));
-
-        await processSyncQueue();
-
-        expect(timersScheduled).toHaveLength(0);
-        expect(sendBatchMock).toHaveBeenCalledTimes(1);
-        expect(await repo.countPendingEvents()).toBe(0);
-        expect(db.rejected.has(id)).toBe(true);
-        expect(await repo.getShiftData()).toBeNull();
-        expect(deleteCredentialMock).toHaveBeenCalled();
-        const snapshot = await getSyncSnapshot();
-        expect(snapshot.notice).toContain('Credencial de turno no válida');
-        expect(snapshot.serverUnreachable).toBe(false);
-      },
-    );
-
-    it('con 400 descarta solo el lote y conserva el turno', async () => {
+    it.each([
+      ['401 de credencial', invalidCredential()],
+      [
+        '409 de turno distinto',
+        new ApiError('No coincide', 409, { code: 'SHIFT_ID_MISMATCH', message: 'No coincide' }),
+      ],
+    ])('con %s libera el turno, guarda lo pendiente y no reintenta', async (_label, error) => {
       const id = '00000000-0000-4000-8000-000000000001';
       await addCheckpointEvent(id, '2026-10-14T08:30:00.000Z');
-      sendBatchMock.mockRejectedValueOnce(new ApiError('Estructura no válida', 400));
+      db.photos = [photo];
+      sendBatchMock.mockRejectedValue(error);
+
+      const outcome = await processSyncQueue();
+
+      expect(outcome.rejected).toBe(1);
+      expect(timersScheduled).toHaveLength(0);
+      expect(sendBatchMock).toHaveBeenCalledTimes(1);
+      expect(await repo.countPendingEvents()).toBe(0);
+      expect(db.rejected.has(id)).toBe(true);
+      expect(db.photos).toHaveLength(0);
+      expect(await repo.getShiftData()).toBeNull();
+      expect(deleteCredentialMock).toHaveBeenCalled();
+      const snapshot = await getSyncSnapshot();
+      expect(snapshot.notice).toContain(error.message);
+      expect(snapshot.serverUnreachable).toBe(false);
+    });
+
+    it.each([
+      ['403 en HTML (portal cautivo)', new ApiError('La API respondió con el estado 403', 403)],
+      ['404 en HTML (proxy)', new ApiError('La API respondió con el estado 404', 404)],
+      ['401 sin el código de la API', new ApiError('No autorizado', 401, { message: 'x' })],
+      ['410', new ApiError('Gone', 410)],
+    ])('con %s no borra nada y reintenta', async (_label, error) => {
+      await addCheckpointEvent('00000000-0000-4000-8000-000000000001', '2026-10-14T08:30:00.000Z');
+      sendBatchMock.mockRejectedValueOnce(error);
 
       await processSyncQueue();
 
-      expect(db.rejected.get(id)).toBe('Estructura no válida');
-      expect(timersScheduled).toHaveLength(0);
+      expect(timersScheduled).toHaveLength(1);
+      expect(await repo.countPendingEvents()).toBe(1);
       expect(await repo.getShiftData()).not.toBeNull();
       expect(deleteCredentialMock).not.toHaveBeenCalled();
+    });
+
+    it('si no puede leer la credencial (celular bloqueado) reintenta sin tocar el turno', async () => {
+      await addCheckpointEvent('00000000-0000-4000-8000-000000000001', '2026-10-14T08:30:00.000Z');
+      credentialReadError = new Error('Keystore bloqueado');
+
+      await processSyncQueue();
+
+      expect(sendBatchMock).not.toHaveBeenCalled();
+      expect(timersScheduled).toHaveLength(1);
+      expect(await repo.getShiftData()).not.toBeNull();
+    });
+
+    it('sin credencial no manda el lote con otro token y libera el turno', async () => {
+      await addCheckpointEvent('00000000-0000-4000-8000-000000000001', '2026-10-14T08:30:00.000Z');
+      credentialToken = null;
+
+      await processSyncQueue();
+
+      expect(sendBatchMock).not.toHaveBeenCalled();
+      expect(await repo.getShiftData()).toBeNull();
+      expect((await getSyncSnapshot()).notice).toContain('falta la credencial');
+    });
+
+    it('con 400 aísla el registro inválido y envía el resto', async () => {
+      const good = '00000000-0000-4000-8000-000000000001';
+      const bad = '00000000-0000-4000-8000-000000000002';
+      await addCheckpointEvent(good, '2026-10-14T08:30:00.000Z');
+      await addCheckpointEvent(bad, '2026-10-14T08:31:00.000Z');
+      await repo.saveCheckpointRecord({
+        recordId: bad,
+        shiftId: 'shift-100',
+        checkpointId: 'cp-1',
+        checkpointName: 'Punto',
+        occurredAtUtc: '2026-10-14T08:31:00.000Z',
+        countedFor: [],
+        outOfWindow: false,
+        createdAt: '2026-10-14T08:31:00.000Z',
+      });
+      const accept = sendBatchMock.getMockImplementation()!;
+      sendBatchMock.mockImplementation(async (request, token) => {
+        const ids = request.events.map((e) => (e.payload as { recordId: string }).recordId);
+        if (ids.includes(bad))
+          throw new ApiError('Estructura no válida', 400, { message: 'Estructura no válida' });
+        return accept(request, token);
+      });
+
+      const outcome = await processSyncQueue();
+
+      expect(outcome.rejected).toBe(1);
+      expect(db.sent.has(good)).toBe(true);
+      expect(db.rejected.get(bad)).toBe('Estructura no válida');
+      expect(db.records.find((r) => r.recordId === bad)?.serverResult).toBe('rejected');
+      expect(timersScheduled).toHaveLength(0);
+      expect(await repo.getShiftData()).not.toBeNull();
+      expect((await getSyncSnapshot()).notice).toContain('Estructura no válida');
+    });
+
+    it('un registro que no pasa el esquema local se descarta en vez de trabar la cola', async () => {
+      const id = '00000000-0000-4000-8000-000000000001';
+      await addCheckpointEvent(id, '2026-10-14T08:30:00.000Z');
+      sendBatchMock.mockImplementationOnce(async () => {
+        throw new z.ZodError([]);
+      });
+
+      const outcome = await processSyncQueue();
+
+      expect(outcome.rejected).toBe(1);
+      expect(db.rejected.has(id)).toBe(true);
+      expect(timersScheduled).toHaveLength(0);
+      expect((await getSyncSnapshot()).serverUnreachable).toBe(false);
     });
 
     it('sigue reintentando con 402, 429 y 5xx', async () => {
       await addCheckpointEvent('00000000-0000-4000-8000-000000000001', '2026-10-14T08:30:00.000Z');
       for (const status of [402, 429, 503]) {
-        sendBatchMock.mockRejectedValueOnce(new ApiError('Falla', status));
+        sendBatchMock.mockRejectedValueOnce(new ApiError('Falla', status, { message: 'Falla' }));
         await processSyncQueue();
       }
       expect(timersScheduled).toHaveLength(3);
@@ -1185,11 +1298,12 @@ describe('SyncService (HU-13)', () => {
       await processSyncQueue();
       expect((await getSyncSnapshot()).serverUnreachable).toBe(true);
 
-      await processSyncQueue();
+      const outcome = await processSyncQueue();
+      expect(outcome).toMatchObject({ success: true, rejected: 0 });
       expect((await getSyncSnapshot()).serverUnreachable).toBe(false);
     });
 
-    it('un cierre rechazado libera el turno y avisa', async () => {
+    it('un cierre rechazado libera el turno, avisa y lo informa como rechazado', async () => {
       const closeId = '00000000-0000-4000-8000-000000000099';
       await addCloseEvent(closeId);
       sendBatchMock.mockResolvedValueOnce({
@@ -1204,15 +1318,16 @@ describe('SyncService (HU-13)', () => {
         receivedAt: '2026-10-14T16:00:01.000Z',
       });
 
-      await processSyncQueue();
+      const outcome = await processSyncQueue();
 
+      expect(outcome.rejected).toBe(1);
       expect(await repo.getShiftData()).toBeNull();
       expect(deleteCredentialMock).toHaveBeenCalled();
       expect((await getSyncSnapshot()).notice).toContain('El turno no está en curso');
     });
 
     it('el aviso se descarta', async () => {
-      sendBatchMock.mockRejectedValueOnce(new ApiError('Credencial vencida', 401));
+      sendBatchMock.mockRejectedValueOnce(invalidCredential());
       await addCheckpointEvent('00000000-0000-4000-8000-000000000001', '2026-10-14T08:30:00.000Z');
       await processSyncQueue();
 
@@ -1243,14 +1358,23 @@ describe('SyncService (HU-13)', () => {
       expect((await getSyncSnapshot()).notice).toBeNull();
     });
 
-    it.each([403, 404])('con %i lo libera: el turno ya no es del vigilador', async (status) => {
-      fetchShiftStatusMock.mockRejectedValueOnce(new ApiError('No', status));
-      await processSyncQueue();
-      expect(await repo.getShiftData()).toBeNull();
-    });
+    it.each([403, 404])(
+      'con %i de la API lo libera: el turno ya no es del vigilador',
+      async (status) => {
+        fetchShiftStatusMock.mockRejectedValueOnce(new ApiError('No', status, { message: 'No' }));
+        await processSyncQueue();
+        expect(await repo.getShiftData()).toBeNull();
+      },
+    );
 
-    it('un error de red o de sesión no decide nada', async () => {
-      fetchShiftStatusMock.mockRejectedValueOnce(new TypeError('Network request failed'));
+    it.each([
+      ['red', new TypeError('Network request failed')],
+      ['sesión vencida', new ApiError('No autorizado', 401, { message: 'No autorizado' })],
+      ['suspensión', new ApiError('Cuenta suspendida', 402, { message: 'x' })],
+      ['5xx', new ApiError('Falla', 500, { message: 'Falla' })],
+      ['404 en HTML', new ApiError('La API respondió con el estado 404', 404)],
+    ])('un error de %s no decide nada', async (_label, error) => {
+      fetchShiftStatusMock.mockRejectedValueOnce(error);
       await processSyncQueue();
       expect(await repo.getShiftData()).not.toBeNull();
       expect(deleteCredentialMock).not.toHaveBeenCalled();
@@ -1261,6 +1385,31 @@ describe('SyncService (HU-13)', () => {
       sendBatchMock.mockRejectedValueOnce(new TypeError('Network request failed'));
       await processSyncQueue();
       expect(fetchShiftStatusMock).not.toHaveBeenCalled();
+    });
+
+    it('si entra un registro mientras consulta, no libera el turno', async () => {
+      fetchShiftStatusMock.mockImplementationOnce(async () => {
+        await addCheckpointEvent(
+          '00000000-0000-4000-8000-000000000001',
+          '2026-10-14T09:59:00.000Z',
+        );
+        return 'auto_closed';
+      });
+
+      await processSyncQueue();
+
+      expect(await repo.getShiftData()).not.toBeNull();
+      expect(db.rejected.size).toBe(0);
+    });
+
+    it('con fotos por subir espera, sin gastar la ventana de un minuto', async () => {
+      db.photos = [photo];
+      await processSyncQueue();
+      expect(fetchShiftStatusMock).not.toHaveBeenCalled();
+
+      db.photos = [];
+      await processSyncQueue();
+      expect(fetchShiftStatusMock).toHaveBeenCalledTimes(1);
     });
 
     it('consulta como mucho una vez por minuto', async () => {
