@@ -9,6 +9,13 @@ it('arma este mes, el mes anterior y tres meses exportables', () => {
   });
 });
 
+it('con una fecha inválida termina en vez de quedarse buscando', () => {
+  expect(periodPresets('no-es-fecha').trimestre).toEqual({
+    desde: 'no-es-fecha',
+    hasta: 'no-es-fecha',
+  });
+});
+
 it('tres meses siempre se puede exportar, también entre febrero y abril', () => {
   for (let day = '2026-01-01'; day < '2027-01-01'; day = shiftDay(day, 1)) {
     const { trimestre } = periodPresets(day);

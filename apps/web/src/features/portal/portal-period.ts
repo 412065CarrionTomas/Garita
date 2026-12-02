@@ -18,7 +18,8 @@ export function periodPresets(today: string) {
   // La exportación toma el fin excluido; tres meses son a lo sumo 92 días.
   const end = shiftDay(today, 1);
   let desde = shiftDay(today, -92);
-  while (!isReportExportPeriodAllowed(desde, end)) desde = shiftDay(desde, 1);
+  // `desde < end` asegura que termine aunque llegue una fecha inválida (shiftDay no avanza).
+  while (desde < end && !isReportExportPeriodAllowed(desde, end)) desde = shiftDay(desde, 1);
   return {
     mes: { desde: firstOfMonth, hasta: today },
     anterior: { desde: `${endOfPrevious.slice(0, 8)}01`, hasta: endOfPrevious },
