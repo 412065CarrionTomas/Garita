@@ -64,6 +64,11 @@ export const shiftBoardSchema = z.object({
     toCover: z.number(),
     /** No presentados de la semana, terminados o no: el dato, sin acción. */
     noShows: z.number(),
+    /**
+     * Vueltas de las rondas activas, todavía no terminadas, que no terminan en ningún turno con
+     * esa ronda. null con el filtro de vigilador: ahí la planilla no muestra todos los turnos.
+     */
+    windowsWithoutShift: z.number().nullable(),
   }),
 });
 export type ShiftBoard = z.infer<typeof shiftBoardSchema>;

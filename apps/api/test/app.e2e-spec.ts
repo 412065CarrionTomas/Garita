@@ -381,8 +381,9 @@ describe('Aplicación (e2e)', () => {
     const round = await prisma.round.findUniqueOrThrow({
       where: { siteId_name: { siteId: northAssignedSiteId, name: 'Perimetral' } },
     });
+    // De 19:00 a 04:00 locales: termina en el borde de una vuelta de las rondas del seed (22–06).
     const startsAt = new Date('2036-01-01T22:00:00Z'),
-      endsAt = new Date('2036-01-02T06:00:00Z');
+      endsAt = new Date('2036-01-02T07:00:00Z');
     const shift = await prisma.shift.create({
       data: {
         companyId: 'norte-company',
@@ -6583,7 +6584,7 @@ describe('Aplicación (e2e)', () => {
     };
     try {
       testNow = new Date('2030-01-01T20:20:00Z');
-      const shift = await makeShift('2030-01-01T20:00:00Z', '2030-01-02T08:00:00Z');
+      const shift = await makeShift('2030-01-01T20:00:00Z', '2030-01-02T09:00:00Z');
       const old = await prisma.shiftAssignment.findFirstOrThrow({ where: { shiftId: shift.id } });
       const path = `/api/v1/turnos/${shift.id}/reasignar`;
       for (const suffix of ['asignaciones', 'reemplazos']) {
@@ -6656,7 +6657,7 @@ describe('Aplicación (e2e)', () => {
         .expect(400);
       const overlapped = await makeShift(
         '2030-01-01T22:00:00Z',
-        '2030-01-02T08:00:00Z',
+        '2030-01-02T09:00:00Z',
         replacement.id,
       );
       const unavailable = await client
@@ -6775,7 +6776,7 @@ describe('Aplicación (e2e)', () => {
         })
         .expect(201);
       testNow = new Date('2030-01-02T20:10:00Z');
-      const race = await makeShift('2030-01-02T20:00:00Z', '2030-01-03T08:00:00Z');
+      const race = await makeShift('2030-01-02T20:00:00Z', '2030-01-03T09:00:00Z');
       const [startRace, reassignRace] = await Promise.all([
         client
           .post(`/api/v1/turnos/${race.id}/iniciar`)
@@ -6799,7 +6800,7 @@ describe('Aplicación (e2e)', () => {
       await prisma.shift.update({ where: { id: race.id }, data: { status: 'closed' } });
 
       testNow = new Date('2030-01-04T20:20:00Z');
-      const repeated = await makeShift('2030-01-04T20:00:00Z', '2030-01-05T08:00:00Z');
+      const repeated = await makeShift('2030-01-04T20:00:00Z', '2030-01-05T09:00:00Z');
       await client
         .post(`/api/v1/turnos/${repeated.id}/reasignar`)
         .set('Authorization', 'Bearer token-admin')
@@ -6846,7 +6847,7 @@ describe('Aplicación (e2e)', () => {
       ).toEqual(['absent', 'replaced', 'absent', 'scheduled']);
 
       testNow = new Date('2030-01-06T20:05:00Z');
-      const early = await makeShift('2030-01-06T20:00:00Z', '2030-01-07T08:00:00Z');
+      const early = await makeShift('2030-01-06T20:00:00Z', '2030-01-07T09:00:00Z');
       await client
         .post(`/api/v1/turnos/${early.id}/iniciar`)
         .set('Authorization', 'Bearer token-reassignment-source')
@@ -6917,7 +6918,7 @@ describe('Aplicación (e2e)', () => {
       );
 
       testNow = new Date('2030-01-08T20:20:00Z');
-      const unassigned = await makeShift('2030-01-08T20:00:00Z', '2030-01-09T08:00:00Z', null);
+      const unassigned = await makeShift('2030-01-08T20:00:00Z', '2030-01-09T09:00:00Z', null);
       const site = await prisma.site.findUniqueOrThrow({ where: { id: northAssignedSiteId } });
       try {
         await prisma.site.update({

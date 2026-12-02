@@ -12,6 +12,8 @@ import {
   roundWindowsAroundShift,
   findUncoveredWindows,
   hasWindowInShift,
+  misalignedBorders,
+  countWindowsWithoutShift,
   buildShiftNotification,
   previousAssignmentResult,
   GUARD_SHIFTS_PAGE_SIZE,
@@ -25,6 +27,8 @@ import {
   type GuardShiftsQuery,
   type ReassignShiftRequest,
   type ShiftInput,
+  type ShiftMisaligned,
+  type RoundWindowConfig,
 } from '@garita/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import type { Prisma } from '../../generated/prisma/client';
@@ -57,6 +61,14 @@ const notRegenerated: Prisma.ShiftWhereInput = {
     { cancellationReason: { not: SCHEDULE_REGENERATION_REASON } },
   ],
 };
+
+function windowConfig(
+  version: Omit<RoundWindowConfig, 'timezone'>,
+  timezone: string,
+): RoundWindowConfig {
+  const { windowStartLocal, windowEndLocal, frequencyMinutes } = version;
+  return { windowStartLocal, windowEndLocal, frequencyMinutes, timezone };
+}
 
 /** Cerrado antes de hora y todavía en su franja: "sin cobertura", aunque en la tabla diga closed. */
 function uncoveredWhere(now: Date): Prisma.ShiftWhereInput {
@@ -217,7 +229,7 @@ export class ShiftsService {
             where: { isCurrent: true },
             select: { guard: { select: { id: true, firstName: true, lastName: true } } },
           },
-          rounds: { select: { round: { select: { name: true } } } },
+          rounds: { select: { roundId: true, round: { select: { name: true } } } },
         },
         orderBy: { startsAt: 'asc' },
       }),
@@ -239,7 +251,22 @@ export class ShiftsService {
       return found;
     };
     for (const site of sites) row(site.id, site.name);
-    const summary = { total: 0, sites: 0, toAssign: 0, toCover: 0, noShows: 0 };
+    const summary = {
+      total: 0,
+      sites: 0,
+      toAssign: 0,
+      toCover: 0,
+      noShows: 0,
+      windowsWithoutShift: query.vigilador
+        ? null
+        : await this.countWindowsWithoutShift(
+            sites.map((site) => site.id),
+            shifts,
+            days,
+            timezone,
+            now,
+          ),
+    };
     const busySites = new Set<string>();
     for (const shift of shifts) {
       const dayIndex = days.indexOf(shift.serviceDate.toISOString().slice(0, 10));
@@ -274,6 +301,42 @@ export class ShiftsService {
       sites: [...rows.values()].sort((a, b) => a.name.localeCompare(b.name, 'es')),
       summary,
     };
+  }
+
+  /** R5: rondas activas × días de la semana × ventanas, en memoria (unas 840 con 5 rondas horarias). */
+  private async countWindowsWithoutShift(
+    siteIds: string[],
+    shifts: {
+      id: string;
+      siteId: string;
+      status: string;
+      startsAt: Date;
+      endsAt: Date;
+      rounds: { roundId: string }[];
+    }[],
+    days: string[],
+    timezone: string,
+    now: Date,
+  ) {
+    const rounds = await this.prisma.tenantPrisma.round.findMany({
+      where: { siteId: { in: siteIds }, status: 'active', currentVersionId: { not: null } },
+      select: { id: true, currentVersion: true },
+    });
+    return countWindowsWithoutShift(
+      rounds.flatMap(({ id, currentVersion }) =>
+        currentVersion ? [{ id, config: windowConfig(currentVersion, timezone) }] : [],
+      ),
+      shifts
+        .filter((shift) => !shift.status.startsWith('cancelled'))
+        .map((shift) => ({
+          id: shift.id,
+          startsAt: shift.startsAt.toISOString(),
+          endsAt: shift.endsAt.toISOString(),
+          roundIds: shift.rounds.map((item) => item.roundId),
+        })),
+      days,
+      now,
+    );
   }
 
   async get(id: string, user: AuthenticatedUser) {
@@ -652,6 +715,25 @@ export class ShiftsService {
       siteId: shift.siteId,
     });
     const minutesToSignal = shift.site.minutesToSignal;
+    // No se bloquea: la hora de entrada del reemplazo la marca la emergencia, no la ronda.
+    const midWindow = shift.rounds
+      .flatMap(({ round }) =>
+        round.currentVersion
+          ? misalignedBorders(windowConfig(round.currentVersion, timezone), {
+              startsAt: startsAt.toISOString(),
+              endsAt: shift.endsAt.toISOString(),
+            })
+              .filter((item) => item.border === 'start')
+              .map((item) => ({
+                roundName: round.name,
+                label: item.window.label,
+                minutesLeft: Math.round(
+                  (Date.parse(item.nextBorderUtc) - startsAt.getTime()) / 60_000,
+                ),
+              }))
+          : [],
+      )
+      .sort((a, b) => a.minutesLeft - b.minutesLeft)[0];
     return {
       shiftId: id,
       assignmentId: assignment.id,
@@ -659,6 +741,7 @@ export class ShiftsService {
       startsAt.getTime() + minutesToSignal * 60_000 > shift.endsAt.getTime()
         ? { warning: 'replacement_late' as const }
         : {}),
+      ...(midWindow ? { midWindow } : {}),
     };
   }
 
@@ -900,24 +983,36 @@ export class ShiftsService {
         code: 'SHIFT_START_IN_PAST',
         message: 'El inicio no puede estar en el pasado',
       });
+    const span = { startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString() };
+    const timezone = site.company.timezone;
     const endsInShift = rounds.some(
       ({ currentVersion }) =>
-        currentVersion &&
-        hasWindowInShift(
-          {
-            windowStartLocal: currentVersion.windowStartLocal,
-            windowEndLocal: currentVersion.windowEndLocal,
-            frequencyMinutes: currentVersion.frequencyMinutes,
-            timezone: site.company.timezone,
-          },
-          { startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString() },
-        ),
+        currentVersion && hasWindowInShift(windowConfig(currentVersion, timezone), span),
     );
     if (!endsInShift)
       throw new BadRequestException({
         code: 'NO_WINDOWS_IN_SHIFT',
         message: 'Ninguna ventana termina dentro del turno',
       });
+    const misaligned = rounds.flatMap((round) =>
+      round.currentVersion
+        ? misalignedBorders(windowConfig(round.currentVersion, timezone), span).map((item) => ({
+            roundId: round.id,
+            roundName: round.name,
+            border: item.border,
+            label: item.window.label,
+            previousBorderUtc: item.previousBorderUtc,
+            nextBorderUtc: item.nextBorderUtc,
+          }))
+        : [],
+    );
+    const [first] = misaligned;
+    if (first)
+      throw new BadRequestException({
+        code: 'SHIFT_MISALIGNED_WITH_ROUND',
+        message: `El turno corta la vuelta ${first.label} de la ronda ${first.roundName}`,
+        misaligned,
+      } satisfies ShiftMisaligned);
     return { invitationPending: guard?.status === 'invitation_pending' };
   }
 
@@ -943,15 +1038,10 @@ export class ShiftsService {
     const ownWindows = shift.rounds.flatMap(({ roundId, round }) => {
       const version = round.currentVersion;
       if (!version) return [];
-      return roundWindowsAroundShift(
-        {
-          windowStartLocal: version.windowStartLocal,
-          windowEndLocal: version.windowEndLocal,
-          frequencyMinutes: version.frequencyMinutes,
-          timezone: site.company.timezone,
-        },
-        { startsAt: shift.startsAt.toISOString(), endsAt: shift.endsAt.toISOString() },
-      ).map((window) => ({ ...window, roundId }));
+      return roundWindowsAroundShift(windowConfig(version, site.company.timezone), {
+        startsAt: shift.startsAt.toISOString(),
+        endsAt: shift.endsAt.toISOString(),
+      }).map((window) => ({ ...window, roundId }));
     });
     // Only shifts touching this shift's windows can cover them; the site history is unbounded.
     const windowStarts = ownWindows.map((window) => Date.parse(window.startUtc));
