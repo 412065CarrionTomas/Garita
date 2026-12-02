@@ -833,3 +833,158 @@ describe('RoundsPanel', () => {
     });
   });
 });
+
+describe('RoundsPanel: permisos, carga y casos sin recorrido', () => {
+  const version = {
+    frequencyMinutes: 60,
+    windowStartLocal: '08:00',
+    windowEndLocal: '08:00',
+    graceMinutes: 5,
+    route: null,
+    checkpoints: [{ position: 0, checkpoint: { id: 'p1', name: 'p1' } }],
+  };
+
+  function mount(options: {
+    role?: string;
+    status?: 'active' | 'inactive';
+    rounds?: unknown;
+    roundsError?: boolean;
+    points?: unknown;
+  }) {
+    jest
+      .mocked(useAuth)
+      .mockReturnValue({ user: { role: options.role ?? 'admin' }, loading: false } as ReturnType<
+        typeof useAuth
+      >);
+    jest.mocked(apiGet).mockImplementation((path: string) => {
+      if (path.includes('puntos'))
+        return options.points === undefined
+          ? Promise.resolve(points)
+          : Promise.resolve(options.points as never);
+      if (options.roundsError) return Promise.reject(new ApiError('falla', 500));
+      return Promise.resolve((options.rounds ?? []) as never);
+    });
+    return renderWithQueryClient(
+      <RoundsPanel site={{ id: 'site-1', status: options.status ?? 'active' }} />,
+    );
+  }
+
+  it('sin permiso de escritura no ofrece crear rondas', async () => {
+    mount({ role: 'cliente', rounds: [] });
+    expect(await screen.findByText('Todavía no hay rondas')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Nueva ronda' })).not.toBeInTheDocument();
+  });
+
+  it('un predio dado de baja no permite escribir aunque el rol sí', async () => {
+    mount({ status: 'inactive', rounds: [] });
+    expect(await screen.findByText('Todavía no hay rondas')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Nueva ronda' })).not.toBeInTheDocument();
+  });
+
+  it('un supervisor sí puede crear rondas', async () => {
+    mount({ role: 'supervisor', rounds: [] });
+    expect(await screen.findByRole('button', { name: 'Nueva ronda' })).toBeInTheDocument();
+  });
+
+  it('si no se pueden leer las rondas, lo avisa', async () => {
+    mount({ roundsError: true });
+    expect(await screen.findByText('No se pudieron cargar las rondas.')).toBeInTheDocument();
+  });
+
+  it('mientras cargan las rondas lo indica', () => {
+    jest
+      .mocked(useAuth)
+      .mockReturnValue({ user: { role: 'admin' }, loading: false } as ReturnType<typeof useAuth>);
+    jest.mocked(apiGet).mockImplementation(() => new Promise(() => undefined));
+    renderWithQueryClient(<RoundsPanel site={site} />);
+    expect(screen.getByText('Cargando rondas…')).toBeInTheDocument();
+  });
+
+  it('una ronda sin versión vigente muestra cero puntos y sin recorrido, y las ventanas en singular', async () => {
+    mount({
+      rounds: [
+        { id: 'r-sin', name: 'Sin versión', status: 'active', currentVersion: null },
+        {
+          id: 'r-dia',
+          name: 'Todo el día',
+          status: 'active',
+          currentVersion: { ...version, frequencyMinutes: 1440, checkpoints: [] },
+        },
+      ],
+    });
+    const list = await screen.findByRole('list', { name: 'Rondas del predio' });
+    expect(within(list).getByRole('button', { name: /^Sin versión/ })).toHaveTextContent(
+      '0 puntos · Sin recorrido',
+    );
+    expect(within(list).getByRole('button', { name: /^Todo el día/ })).toHaveTextContent(
+      'Todo el día · cada 1440 min · 1 ventana',
+    );
+  });
+
+  it('ronda con varias ventanas dice el plural y con un punto, el singular', async () => {
+    mount({
+      rounds: [
+        {
+          id: 'r-varias',
+          name: 'Varias',
+          status: 'active',
+          currentVersion: {
+            ...version,
+            windowStartLocal: '00:00',
+            windowEndLocal: '08:00',
+            checkpoints: [
+              { position: 0, checkpoint: { id: 'p1', name: 'p1' } },
+              { position: 1, checkpoint: { id: 'p2', name: 'p2' } },
+            ],
+          },
+        },
+      ],
+    });
+    const list = await screen.findByRole('list', { name: 'Rondas del predio' });
+    expect(within(list).getByRole('button', { name: /^Varias/ })).toHaveTextContent(
+      '00:00–08:00 · cada 60 min · 8 ventanas',
+    );
+    expect(within(list).getByRole('button', { name: /^Varias/ })).toHaveTextContent('2 puntos');
+  });
+
+  it('editar una ronda sin versión vigente abre el editor vacío de esa ronda', async () => {
+    mount({
+      rounds: [{ id: 'r-sin', name: 'Sin versión', status: 'active', currentVersion: null }],
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Acciones de Sin versión' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Editar' }));
+    expect(
+      await screen.findByRole('heading', { name: 'Editar ronda', level: 3 }),
+    ).toBeInTheDocument();
+  });
+
+  it('con puntos sin ubicación, el mapa del recorrido no arma', async () => {
+    mount({
+      rounds: [],
+      points: [{ id: 'p1', name: 'Sin lugar' }],
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Nueva ronda' }));
+    await screen.findByLabelText('Nombre');
+    await user.click(screen.getByRole('button', { name: 'Sumar Sin lugar' }));
+    expect(
+      screen.getByText('Algunos puntos no tienen ubicación: el recorrido se armará por calles.'),
+    ).toBeInTheDocument();
+  });
+
+  it('si no se puede dar de baja, avisa y la ronda sigue activa', async () => {
+    mount({
+      rounds: [{ id: 'r1', name: 'Perimetral', status: 'active', currentVersion: version }],
+    });
+    jest.mocked(apiPost).mockRejectedValueOnce(new ApiError('falla', 500));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Acciones de Perimetral' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Dar de baja' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Dar de baja la ronda' });
+    await user.click(within(dialog).getByRole('button', { name: 'Confirmar baja' }));
+    expect(
+      await screen.findByText('No se pudo dar de baja la ronda. Intentá de nuevo.'),
+    ).toBeInTheDocument();
+  });
+});

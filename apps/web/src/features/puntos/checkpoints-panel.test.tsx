@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithQueryClient } from '@/test/render';
-import { ApiError, apiGet, apiPatch, apiPost } from '@/lib/api-client';
+import { ApiError, apiDownload, apiGet, apiPatch, apiPost } from '@/lib/api-client';
 import { useAuth } from '../auth/auth-context';
 import { fetchStreetAddress } from '../mapa/photon';
 import { CheckpointsPanel } from './checkpoints-panel';
@@ -21,25 +21,33 @@ jest.mock('@/features/mapa/site-location-map', () => ({
     sites,
     onMove,
     onDrop,
+    onHold,
   }: {
     sites: { id: string; label?: ReactNode }[];
     onMove: (id: string, latitude: number, longitude: number) => void;
     onDrop: (latitude: number, longitude: number) => void;
-  }) =>
-    sites.map((point) => (
-      <span key={point.id}>
-        {point.label}
-        <button
-          type="button"
-          onClick={() => {
-            onMove(point.id, -34.5, -58.5);
-            onDrop(-34.5, -58.5);
-          }}
-        >
-          Arrastrar {point.id}
-        </button>
-      </span>
-    )),
+    onHold?: () => void;
+  }) => (
+    <>
+      {sites.map((point) => (
+        <span key={point.id}>
+          {point.label}
+          <button
+            type="button"
+            onClick={() => {
+              onMove(point.id, -34.5, -58.5);
+              onDrop(-34.5, -58.5);
+            }}
+          >
+            Arrastrar {point.id}
+          </button>
+        </span>
+      ))}
+      <button type="button" onClick={() => onHold?.()}>
+        Mantener el mapa
+      </button>
+    </>
+  ),
 }));
 jest.mock('@/lib/api-client', () => ({
   apiGet: jest.fn(() => Promise.resolve([])),
@@ -486,4 +494,421 @@ it('al soltar un pin en el modo edición muestra su dirección antes de guardar'
   expect(await screen.findByText('Nueva 25')).toBeInTheDocument();
   expect(fetchStreetAddress).toHaveBeenCalledWith(-34.5, -58.5, undefined);
   expect(apiPatch).not.toHaveBeenCalledWith('/predios/site-1/puntos/orden', expect.anything());
+});
+
+describe('CheckpointsPanel: acciones, orden y errores', () => {
+  const alfa = {
+    id: 'a',
+    siteId: site.id,
+    name: 'Alfa',
+    latitude: -34.6,
+    longitude: -58.4,
+    toleranceRadiusMeters: 30,
+    stickerLocation: null,
+    isIndoor: false,
+    qrVersion: 1,
+    status: 'active',
+  };
+  const beta = { ...alfa, id: 'b', name: 'Beta', latitude: -34.61, longitude: -58.41 };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    window.confirm = jest.fn(() => true);
+    setRole('admin');
+    jest.mocked(apiGet).mockResolvedValue([alfa, beta] as never);
+  });
+
+  /** Abre el alta de un punto nuevo con su nombre escrito, sin guardar. */
+  async function openForm(name: string) {
+    const user = userEvent.setup();
+    renderWithQueryClient(<CheckpointsPanel site={site} />);
+    await user.click(await screen.findByRole('button', { name: 'Agregar punto' }));
+    await user.type(await screen.findByLabelText('Nombre del punto'), name);
+    return user;
+  }
+
+  /** Abre el alta, completa el nombre y pulsa Crear. */
+  async function createPoint(name: string) {
+    const user = await openForm(name);
+    await user.click(screen.getByRole('button', { name: 'Crear punto' }));
+    return user;
+  }
+
+  it('si el alta falla sin un código conocido, avisa que no se guardó', async () => {
+    jest.mocked(apiPost).mockRejectedValueOnce(new Error('red'));
+    await createPoint('Nuevo');
+    expect(
+      await screen.findByText(
+        'No se pudo guardar el punto. Verificá si ya existe otro con ese nombre.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('un error de alta con un código sin rondas avisa el conflicto genérico', async () => {
+    jest.mocked(apiPost).mockRejectedValueOnce(new ApiError('x', 409, { code: 'OTRO' }));
+    await createPoint('Nuevo');
+    expect(
+      await screen.findByText(
+        'No se pudo guardar el punto. Verificá si ya existe otro con ese nombre.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('una baja bloqueada por rondas con datos sueltos igual lista las que sirven', async () => {
+    jest.mocked(apiPost).mockRejectedValueOnce(
+      new ApiError('conflicto', 409, {
+        code: 'CHECKPOINT_IN_ACTIVE_ROUNDS',
+        rounds: [{ name: 'Ronda 1' }, 'basura', { id: 'sin-nombre' }],
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithQueryClient(<CheckpointsPanel site={site} />);
+    await user.click(await screen.findByRole('button', { name: 'Más acciones de Alfa' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Dar de baja' }));
+    await user.click(screen.getByRole('button', { name: 'Confirmar baja' }));
+    expect(
+      await screen.findByText('No se puede dar de baja: está incluida en Ronda 1.'),
+    ).toBeInTheDocument();
+  });
+
+  it('una baja bloqueada sin la lista de rondas lo dice en general', async () => {
+    jest
+      .mocked(apiPost)
+      .mockRejectedValueOnce(
+        new ApiError('conflicto', 409, { code: 'CHECKPOINT_IN_ACTIVE_ROUNDS' }),
+      );
+    const user = userEvent.setup();
+    renderWithQueryClient(<CheckpointsPanel site={site} />);
+    await user.click(await screen.findByRole('button', { name: 'Más acciones de Alfa' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Dar de baja' }));
+    await user.click(screen.getByRole('button', { name: 'Confirmar baja' }));
+    expect(
+      await screen.findByText('No se puede dar de baja: está incluida en rondas activas.'),
+    ).toBeInTheDocument();
+  });
+
+  it('un error al dar de baja que no es de conflicto avisa que hay que reintentar', async () => {
+    jest.mocked(apiPost).mockRejectedValueOnce(new Error('red'));
+    const user = userEvent.setup();
+    renderWithQueryClient(<CheckpointsPanel site={site} />);
+    await user.click(await screen.findByRole('button', { name: 'Más acciones de Alfa' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Dar de baja' }));
+    await user.click(screen.getByRole('button', { name: 'Confirmar baja' }));
+    expect(
+      await screen.findByText('No se pudo dar de baja el punto. Intentá de nuevo.'),
+    ).toBeInTheDocument();
+  });
+
+  it('cancelar la confirmación de baja no da de baja nada', async () => {
+    const user = userEvent.setup();
+    renderWithQueryClient(<CheckpointsPanel site={site} />);
+    await user.click(await screen.findByRole('button', { name: 'Más acciones de Alfa' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Dar de baja' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Confirmar baja' });
+    await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+    expect(apiPost).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
+  it('si no se puede regenerar el QR, lo avisa', async () => {
+    jest.mocked(apiPost).mockRejectedValueOnce(new Error('red'));
+    const user = userEvent.setup();
+    renderWithQueryClient(<CheckpointsPanel site={site} />);
+    await user.click(await screen.findByRole('button', { name: 'Más acciones de Alfa' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Regenerar QR' }));
+    expect(
+      await screen.findByText('No se pudo regenerar el QR. Intentá de nuevo.'),
+    ).toBeInTheDocument();
+  });
+
+  it('descarga el sticker de un punto o de todos, y avisa si falla', async () => {
+    const click = jest
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined);
+    URL.createObjectURL = jest.fn(() => 'blob:stickers');
+    const revoke = jest.fn();
+    URL.revokeObjectURL = revoke;
+    const user = userEvent.setup();
+    renderWithQueryClient(<CheckpointsPanel site={site} />);
+    await user.click(await screen.findByRole('button', { name: 'Más acciones de Alfa' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Descargar sticker' }));
+    await waitFor(() => {
+      expect(apiDownload).toHaveBeenCalledWith('/predios/site-1/stickers?puntos=a');
+    });
+    await user.click(screen.getByRole('button', { name: 'Descargar stickers de todos' }));
+    await waitFor(() => {
+      expect(apiDownload).toHaveBeenCalledWith('/predios/site-1/stickers');
+    });
+    expect(click).toHaveBeenCalled();
+    expect(revoke).toHaveBeenCalledWith('blob:stickers');
+
+    jest.mocked(apiDownload).mockRejectedValueOnce(new Error('caído'));
+    await user.click(screen.getByRole('button', { name: 'Descargar stickers de todos' }));
+    expect(
+      await screen.findByText('No se pudo descargar el sticker. Intentá de nuevo.'),
+    ).toBeInTheDocument();
+    click.mockRestore();
+  });
+
+  it('editar un punto sin sticker ni dirección lo guarda con PATCH', async () => {
+    const user = userEvent.setup();
+    renderWithQueryClient(<CheckpointsPanel site={site} />);
+    await user.click(await screen.findByRole('button', { name: 'Más acciones de Alfa' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Editar' }));
+    const name = screen.getByLabelText('Nombre del punto');
+    await user.clear(name);
+    await user.type(name, 'Alfa 2');
+    await user.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+    await waitFor(() => {
+      expect(apiPatch).toHaveBeenCalledWith(
+        '/puntos/a',
+        expect.objectContaining({ name: 'Alfa 2', latitude: -34.6, longitude: -58.4 }),
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+    expect(await screen.findByText('Punto guardado.')).toBeInTheDocument();
+  });
+
+  it('el sticker y el punto interior se guardan al crear el punto', async () => {
+    const user = await openForm('Portón');
+    await user.type(
+      screen.getByLabelText('Descripción de ubicación del sticker (opcional)'),
+      'Pared norte',
+    );
+    await user.click(screen.getByLabelText('Punto interior'));
+    await user.click(screen.getByRole('button', { name: 'Crear punto' }));
+    await waitFor(() => {
+      expect(apiPost).toHaveBeenCalledWith(
+        '/predios/site-1/puntos',
+        expect.objectContaining({ stickerLocation: 'Pared norte', isIndoor: true }),
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+  });
+
+  it('una dirección elegida de las sugerencias ubica el punto', async () => {
+    jest.mocked(fetch).mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: () =>
+        Promise.resolve({
+          features: [
+            {
+              geometry: { type: 'Point', coordinates: [-58.42, -34.62] },
+              properties: { name: 'Calle Falsa', city: 'CABA' },
+            },
+          ],
+        }),
+    } as Response);
+    const user = await openForm('Portón');
+    await user.type(screen.getByLabelText('Dirección (opcional)'), 'Calle');
+    await user.click(await screen.findByRole('option', { name: /Calle Falsa, CABA/ }));
+    await user.click(screen.getByRole('button', { name: 'Crear punto' }));
+    await waitFor(() => {
+      expect(apiPost).toHaveBeenCalledWith(
+        '/predios/site-1/puntos',
+        expect.objectContaining({
+          latitude: -34.62,
+          longitude: -58.42,
+          address: 'Calle Falsa, CABA',
+        }),
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+  });
+
+  it('cancelar el aviso de ubicación lejana vuelve al formulario sin guardar', async () => {
+    jest
+      .mocked(apiPost)
+      .mockRejectedValueOnce(
+        new ApiError('conflicto', 409, { code: 'CHECKPOINT_LOCATION_REQUIRES_CONFIRMATION' }),
+      );
+    const user = await createPoint('Torre');
+    const alert = await screen.findByRole('alertdialog');
+    await user.click(within(alert).getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(apiPost).toHaveBeenCalledTimes(1);
+  });
+
+  it('el aviso de un punto se cierra con su X', async () => {
+    jest
+      .mocked(apiPost)
+      .mockRejectedValueOnce(new ApiError('x', 409, { code: 'CHECKPOINT_IN_ACTIVE_ROUNDS' }));
+    const user = userEvent.setup();
+    renderWithQueryClient(<CheckpointsPanel site={site} />);
+    await user.click(await screen.findByRole('button', { name: 'Más acciones de Alfa' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Dar de baja' }));
+    await user.click(screen.getByRole('button', { name: 'Confirmar baja' }));
+    await screen.findByText(/No se puede dar de baja/);
+    await user.click(screen.getByRole('button', { name: 'Cerrar aviso' }));
+    expect(screen.queryByText(/No se puede dar de baja/)).not.toBeInTheDocument();
+  });
+
+  it('si no se pueden leer los puntos, lo avisa', async () => {
+    jest.mocked(apiGet).mockRejectedValueOnce(new ApiError('falla', 500));
+    renderWithQueryClient(<CheckpointsPanel site={site} />);
+    expect(await screen.findByText('No se pudieron cargar los puntos.')).toBeInTheDocument();
+  });
+
+  it('el número de un punto se cambia con Enter, con Escape o al salir del campo', async () => {
+    const user = userEvent.setup();
+    const actions = document.createElement('div');
+    document.body.append(actions);
+    renderWithQueryClient(<CheckpointsPanel site={site} actions={actions} />);
+    await user.click(await screen.findByRole('button', { name: 'Mantené un pin para editar' }));
+    const rowOrder = () =>
+      screen
+        .getAllByRole('row')
+        .slice(1)
+        .map((row) => row.textContent.slice(1, 5));
+    const editBeta = () => {
+      const [button] = screen.getAllByRole('button', {
+        name: 'Cambiar el número de Beta (ahora 2)',
+      });
+      if (!button) throw new Error('Sin botón para cambiar el número de Beta');
+      return button;
+    };
+
+    // Escape cancela: el orden no cambia.
+    await user.click(editBeta());
+    await user.type(screen.getByLabelText('Nuevo número de Beta'), '1{Escape}');
+    expect(rowOrder()).toEqual(['Alfa', 'Beta']);
+
+    // Un número que no es entero se descarta.
+    await user.click(editBeta());
+    await user.clear(screen.getByLabelText('Nuevo número de Beta'));
+    await user.type(screen.getByLabelText('Nuevo número de Beta'), '1.5{Enter}');
+    expect(rowOrder()).toEqual(['Alfa', 'Beta']);
+
+    // Al salir del campo con un número entero, el punto se mueve.
+    await user.click(editBeta());
+    await user.clear(screen.getByLabelText('Nuevo número de Beta'));
+    await user.type(screen.getByLabelText('Nuevo número de Beta'), '1');
+    await user.click(document.body);
+    expect(rowOrder()).toEqual(['Beta', 'Alfa']);
+    actions.remove();
+  });
+
+  it('el mapa mantenido arranca el modo edición una sola vez', async () => {
+    const user = userEvent.setup();
+    const actions = document.createElement('div');
+    document.body.append(actions);
+    renderWithQueryClient(<CheckpointsPanel site={site} actions={actions} />);
+    await user.click(await screen.findByRole('button', { name: 'Mantener el mapa' }));
+    expect(screen.getByRole('button', { name: 'Guardar' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Mantener el mapa' }));
+    expect(screen.getAllByRole('button', { name: 'Guardar' })).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByRole('button', { name: 'Guardar' })).not.toBeInTheDocument();
+    actions.remove();
+  });
+
+  it('arrastrar un pin y guardar el orden manda la dirección del punto movido', async () => {
+    // Sin dirección para el punto movido: se manda null; el que no se movió va sin dirección.
+    jest.mocked(fetchStreetAddress).mockResolvedValue(null);
+    const user = userEvent.setup();
+    const actions = document.createElement('div');
+    document.body.append(actions);
+    renderWithQueryClient(<CheckpointsPanel site={site} actions={actions} />);
+    await user.click(await screen.findByRole('button', { name: 'Mantené un pin para editar' }));
+    await user.click(screen.getByRole('button', { name: 'Arrastrar a' }));
+    await user.click(screen.getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => {
+      expect(apiPatch).toHaveBeenCalledWith(
+        '/predios/site-1/puntos/orden',
+        {
+          puntos: [
+            expect.objectContaining({ id: 'a', latitude: -34.5, longitude: -58.5, address: null }),
+            { id: 'b', latitude: -34.61, longitude: -58.41 },
+          ],
+          confirmFarLocation: false,
+        },
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+    actions.remove();
+  });
+
+  it('un orden con un punto lejano pide confirmar y lo guarda si se acepta', async () => {
+    jest
+      .mocked(apiPatch)
+      .mockRejectedValueOnce(
+        new ApiError('lejos', 409, { code: 'CHECKPOINT_LOCATION_REQUIRES_CONFIRMATION' }),
+      );
+    const user = userEvent.setup();
+    const actions = document.createElement('div');
+    document.body.append(actions);
+    renderWithQueryClient(<CheckpointsPanel site={site} actions={actions} />);
+    await user.click(await screen.findByRole('button', { name: 'Mantené un pin para editar' }));
+    await user.click(screen.getByRole('button', { name: 'Arrastrar b' }));
+    await user.click(screen.getByRole('button', { name: 'Guardar' }));
+    const dialog = await screen.findByRole('alertdialog', {
+      name: 'Algún punto quedó a más de 1 km del predio',
+    });
+    await user.click(within(dialog).getByRole('button', { name: 'Guardar igual' }));
+    await waitFor(() => {
+      expect(apiPatch).toHaveBeenLastCalledWith(
+        '/predios/site-1/puntos/orden',
+        expect.objectContaining({ confirmFarLocation: true }),
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+    actions.remove();
+  });
+
+  it('si la lista cambió mientras se editaba, sale del modo edición con aviso; otro error solo avisa', async () => {
+    jest
+      .mocked(apiPatch)
+      .mockRejectedValueOnce(new ApiError('x', 409, { code: 'CHECKPOINT_LIST_OUTDATED' }))
+      .mockRejectedValueOnce(new Error('red'));
+    const user = userEvent.setup();
+    const actions = document.createElement('div');
+    document.body.append(actions);
+    renderWithQueryClient(<CheckpointsPanel site={site} actions={actions} />);
+    await user.click(await screen.findByRole('button', { name: 'Mantené un pin para editar' }));
+    await user.click(screen.getByRole('button', { name: 'Guardar' }));
+    expect(
+      await screen.findByText(
+        'Los puntos del predio cambiaron mientras editabas. Volvé a intentarlo.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Guardar' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Mantené un pin para editar' }));
+    await user.click(screen.getByRole('button', { name: 'Guardar' }));
+    expect(
+      await screen.findByText('No se pudieron guardar los puntos. Intentá de nuevo.'),
+    ).toBeInTheDocument();
+    actions.remove();
+  });
+
+  it('ordenar la tabla por Radio cambia el orden de las filas', async () => {
+    jest.mocked(apiGet).mockResolvedValue([
+      { ...alfa, toleranceRadiusMeters: 90 },
+      { ...beta, toleranceRadiusMeters: 10 },
+    ] as never);
+    const user = userEvent.setup();
+    renderWithQueryClient(<CheckpointsPanel site={site} />);
+    const header = await screen.findByRole('columnheader', { name: /Radio/ });
+    await user.click(within(header).getByRole('button'));
+    expect(header).toHaveAttribute('aria-sort', 'ascending');
+    expect(screen.getAllByRole('row')[1]).toHaveTextContent('Beta');
+    await user.click(within(header).getByRole('button'));
+    expect(header).toHaveAttribute('aria-sort', 'descending');
+  });
+
+  it('el alta nueva arranca con el sticker y el interior vacíos', async () => {
+    jest.mocked(apiGet).mockResolvedValue([alfa] as never);
+    const user = userEvent.setup();
+    renderWithQueryClient(<CheckpointsPanel site={site} />);
+    await user.click(await screen.findByRole('button', { name: 'Agregar punto' }));
+    expect(screen.getByLabelText('Descripción de ubicación del sticker (opcional)')).toHaveValue(
+      '',
+    );
+    expect(screen.getByLabelText('Punto interior')).not.toBeChecked();
+  });
 });

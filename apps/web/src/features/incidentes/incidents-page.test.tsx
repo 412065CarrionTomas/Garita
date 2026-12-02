@@ -1,10 +1,10 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type * as ReactRouter from 'react-router';
 import type * as ApiClient from '@/lib/api-client';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { ApiError, apiGet, apiPost } from '@/lib/api-client';
 import { renderWithQueryClient } from '@/test/render';
-import { IncidentDetailPage, IncidentsPage } from './incidents-page';
+import { IncidentDetailPage, IncidentsPage, IncidentsQueueRedirect } from './incidents-page';
 
 jest.mock('@/lib/api-client', () => ({
   ...jest.requireActual<typeof ApiClient>('@/lib/api-client'),
@@ -340,4 +340,38 @@ it('el detalle muestra la bitácora y permite cerrar el seguimiento', async () =
       expect.anything(),
     );
   });
+});
+
+it('la vista Todos muestra el archivo y el segmento de la bandeja vuelve a Por clasificar', async () => {
+  mockApi();
+  renderAt('/incidentes');
+  fireEvent.click(await screen.findByRole('button', { name: 'Todos' }));
+  expect(
+    await screen.findByText(
+      'Todo lo reportado por los vigiladores, para buscar y dar seguimiento.',
+    ),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /Por clasificar/ }));
+  expect(
+    await screen.findByText(
+      'Decidí quién ve cada reporte, qué gravedad tiene y si requiere seguimiento.',
+    ),
+  ).toBeInTheDocument();
+});
+
+it('la cola vieja redirige a la vista Por clasificar', async () => {
+  mockApi();
+  window.history.pushState({}, '', '/cola');
+  renderWithQueryClient(
+    <MemoryRouter initialEntries={['/cola']}>
+      <Routes>
+        <Route path="/cola" element={<IncidentsQueueRedirect />} />
+        <Route path="/incidentes" element={<IncidentsPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+  expect(await screen.findByRole('button', { name: 'Por clasificar (2)' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
 });
