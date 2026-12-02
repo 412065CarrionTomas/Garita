@@ -1,7 +1,8 @@
 import {
   computePortalCompliance,
   medianMs,
-  previousPortalPeriod,
+  portalTotalsFromCounts,
+  previousPeriod,
   portalRoundStatus,
   portalRoundsSchema,
   portalQuerySchema,
@@ -56,6 +57,10 @@ it('usa HU-25: 18/20 = 90%, con dos revisiones aparte, sin campos internos', () 
   expect(result.bySite).toEqual([
     { site: { id: 'p1', name: 'Depósito Ruta 9' }, totals: result.totals },
   ]);
+  // Contar por estado da lo mismo que recorrer las ventanas.
+  const counts: Partial<Record<(typeof windows)[number]['status'], number>> = {};
+  for (const window of windows) counts[window.status] = (counts[window.status] ?? 0) + 1;
+  expect(portalTotalsFromCounts(counts)).toEqual(result.totals);
   const withPrevious = { ...result, previous: { ...period, totals: result.totals } };
   expect(portalRoundsSchema.parse(withPrevious)).toEqual(withPrevious);
   expect(JSON.stringify(result)).not.toMatch(/grave|severity|late|pending_sync|guard/);
@@ -71,11 +76,11 @@ it('rechaza 13 meses, fechas inválidas y selectores de cliente inyectados', () 
   expect(portalQuerySchema.safeParse({ cliente: 'other' }).success).toBe(false);
 });
 it('compara contra el período anterior de igual duración y calcula la mediana', () => {
-  expect(previousPortalPeriod({ desde: '2026-11-01', hasta: '2026-12-01' })).toEqual({
+  expect(previousPeriod({ desde: '2026-11-01', hasta: '2026-12-01' })).toEqual({
     desde: '2026-10-02',
     hasta: '2026-11-01',
   });
-  expect(previousPortalPeriod({ desde: '2026-03-01', hasta: '2026-03-08' })).toEqual({
+  expect(previousPeriod({ desde: '2026-03-01', hasta: '2026-03-08' })).toEqual({
     desde: '2026-02-22',
     hasta: '2026-03-01',
   });

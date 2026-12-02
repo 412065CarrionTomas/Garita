@@ -1,5 +1,10 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { defaultReportPeriod, localDateTimeToUtc, type ReportQuery } from '@garita/shared';
+import {
+  defaultReportPeriod,
+  localDateTimeToUtc,
+  previousPeriod,
+  type ReportQuery,
+} from '@garita/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { TenantResourceService } from '../auth/tenant-resource.service';
 import type { AuthenticatedUser } from '../auth/auth.types';
@@ -43,13 +48,7 @@ export class ReportScopeService {
       )
       .map((site) => site.id);
     // Período anterior de igual cantidad de días, para comparar.
-    const days = Math.round(
-      (Date.parse(`${period.hasta}T00:00:00Z`) - Date.parse(`${period.desde}T00:00:00Z`)) /
-        86_400_000,
-    );
-    const start = new Date(`${period.desde}T00:00:00Z`);
-    start.setUTCDate(start.getUTCDate() - days);
-    const previous = { desde: start.toISOString().slice(0, 10), hasta: period.desde };
+    const previous = previousPeriod(period);
     return {
       ...period,
       timezone: company.timezone,

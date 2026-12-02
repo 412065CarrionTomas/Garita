@@ -5,7 +5,8 @@ import {
   localDateTimeToUtc,
   medianMs,
   portalRoundStatus,
-  previousPortalPeriod,
+  portalTotalsFromCounts,
+  previousPeriod,
   portalSitesSchema,
   portalRoundsSchema,
   portalDaySchema,
@@ -93,19 +94,29 @@ export class PortalService {
   rounds(input: PortalQuery, user: AuthenticatedUser) {
     return this.measured('rounds', input, user, async (scope) => {
       const period = { desde: scope.desde, hasta: scope.hasta };
-      const previous = previousPortalPeriod(period);
+      const previous = previousPeriod(period);
       const [current, before] = await Promise.all([
         this.windows(scope.siteIds, scope.dateRange),
-        this.windows(scope.siteIds, {
-          gte: localDateTimeToUtc(previous.desde, 0, scope.timezone),
-          lt: scope.dateRange.gte,
+        // Del período anterior solo se usan los totales: alcanza con contar por estado.
+        this.prisma.tenantPrisma.roundWindowState.groupBy({
+          by: ['status'],
+          where: {
+            startsAt: {
+              gte: localDateTimeToUtc(previous.desde, 0, scope.timezone),
+              lt: scope.dateRange.gte,
+            },
+            shift: { siteId: { in: scope.siteIds } },
+          },
+          _count: { _all: true },
         }),
       ]);
       return portalRoundsSchema.parse({
         ...computePortalCompliance(current, scope.timezone, period),
         previous: {
           ...previous,
-          totals: computePortalCompliance(before, scope.timezone, previous).totals,
+          totals: portalTotalsFromCounts(
+            Object.fromEntries(before.map((group) => [group.status, group._count._all])),
+          ),
         },
       });
     });
@@ -263,8 +274,8 @@ export class PortalService {
         confirmedAt: { not: null },
       };
       const db = this.prisma.tenantPrisma;
-      const [total, times, rows] = await Promise.all([
-        db.panicAlert.count({ where }),
+      // Los tiempos de todo el período dan el total y el resumen de una sola lectura: no discrepan.
+      const [times, rows] = await Promise.all([
         db.panicAlert.findMany({ where, select: { triggeredAt: true, confirmedAt: true } }),
         db.panicAlert.findMany({
           where,
@@ -283,8 +294,11 @@ export class PortalService {
         Math.max(0, (row.confirmedAt?.getTime() ?? 0) - row.triggeredAt.getTime());
       const all = times.map(response);
       return portalEmergenciesSchema.parse({
-        total,
-        summary: { medianMs: medianMs(all), maxMs: all.length ? Math.max(...all) : null },
+        total: all.length,
+        summary: {
+          medianMs: medianMs(all),
+          maxMs: all.length ? all.reduce((max, value) => Math.max(max, value), 0) : null,
+        },
         page: input.page,
         pageSize: input.pageSize,
         items: rows.map((row) => {

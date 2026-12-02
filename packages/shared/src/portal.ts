@@ -99,8 +99,26 @@ export function computePortalCompliance(
     verificationMessage: PORTAL_VERIFICATION_MESSAGE,
   };
 }
+/**
+ * Los mismos totales que `computePortalCompliance`, desde cantidades por estado (un `groupBy`):
+ * para el período anterior alcanza con contar, sin traer ni fechar cada ventana.
+ */
+export function portalTotalsFromCounts(counts: Partial<Record<RoundWindowStatus, number>>) {
+  const totals = {
+    completa: (counts.complete ?? 0) + (counts.complete_late ?? 0),
+    incompleta: counts.incomplete ?? 0,
+    no_realizada: counts.not_done ?? 0,
+    en_verificacion: counts.in_review ?? 0,
+  };
+  const evaluated = totals.completa + totals.incompleta + totals.no_realizada;
+  return {
+    ...totals,
+    evaluated,
+    percentage: evaluated === 0 ? null : (totals.completa / evaluated) * 100,
+  };
+}
 /** El período inmediatamente anterior, de la misma cantidad de días: contra qué se compara. */
-export function previousPortalPeriod(period: { desde: string; hasta: string }) {
+export function previousPeriod(period: { desde: string; hasta: string }) {
   const desde = new Date(`${period.desde}T00:00:00Z`);
   const days = Math.round(
     (new Date(`${period.hasta}T00:00:00Z`).getTime() - desde.getTime()) / 86_400_000,
