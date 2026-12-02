@@ -13,6 +13,8 @@ import {
   findUncoveredWindows,
   hasWindowInShift,
   misalignedBorders,
+  replacementMidWindow,
+  scheduleDateOffset,
   countWindowsWithoutShift,
   buildShiftNotification,
   previousAssignmentResult,
@@ -200,9 +202,11 @@ export class ShiftsService {
         where: {
           AND: [
             {
+              // Un día más a cada lado: los turnos nocturnos vecinos cubren vueltas de los bordes
+              // de la semana (R5). La grilla y los otros contadores los descartan.
               serviceDate: {
-                gte: new Date(`${days[0]}T00:00:00.000Z`),
-                lte: new Date(`${days[6]}T00:00:00.000Z`),
+                gte: new Date(`${scheduleDateOffset(days[0] ?? today, -1)}T00:00:00.000Z`),
+                lte: new Date(`${scheduleDateOffset(days[6] ?? today, 1)}T00:00:00.000Z`),
               },
             },
             ...(query.predio ? [{ siteId: query.predio }] : []),
@@ -318,6 +322,7 @@ export class ShiftsService {
     timezone: string,
     now: Date,
   ) {
+    if (!siteIds.length) return 0;
     const rounds = await this.prisma.tenantPrisma.round.findMany({
       where: { siteId: { in: siteIds }, status: 'active', currentVersionId: { not: null } },
       select: { id: true, currentVersion: true },
@@ -716,24 +721,14 @@ export class ShiftsService {
     });
     const minutesToSignal = shift.site.minutesToSignal;
     // No se bloquea: la hora de entrada del reemplazo la marca la emergencia, no la ronda.
-    const midWindow = shift.rounds
-      .flatMap(({ round }) =>
+    const midWindow = replacementMidWindow(
+      shift.rounds.flatMap(({ round }) =>
         round.currentVersion
-          ? misalignedBorders(windowConfig(round.currentVersion, timezone), {
-              startsAt: startsAt.toISOString(),
-              endsAt: shift.endsAt.toISOString(),
-            })
-              .filter((item) => item.border === 'start')
-              .map((item) => ({
-                roundName: round.name,
-                label: item.window.label,
-                minutesLeft: Math.round(
-                  (Date.parse(item.nextBorderUtc) - startsAt.getTime()) / 60_000,
-                ),
-              }))
+          ? [{ name: round.name, config: windowConfig(round.currentVersion, timezone) }]
           : [],
-      )
-      .sort((a, b) => a.minutesLeft - b.minutesLeft)[0];
+      ),
+      { startsAt: startsAt.toISOString(), endsAt: shift.endsAt.toISOString() },
+    );
     return {
       shiftId: id,
       assignmentId: assignment.id,

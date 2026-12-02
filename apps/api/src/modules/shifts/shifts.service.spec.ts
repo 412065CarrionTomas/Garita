@@ -500,8 +500,9 @@ describe('weekly shift board', () => {
         AND: expect.arrayContaining([
           {
             serviceDate: {
-              gte: new Date('2026-11-23T00:00:00.000Z'),
-              lte: new Date('2026-11-29T00:00:00.000Z'),
+              // Un día más a cada lado, por los turnos nocturnos vecinos de R5.
+              gte: new Date('2026-11-22T00:00:00.000Z'),
+              lte: new Date('2026-11-30T00:00:00.000Z'),
             },
           },
         ]) as unknown,

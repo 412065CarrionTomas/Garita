@@ -214,6 +214,28 @@ describe('round speed', () => {
     shiftRounds.mockResolvedValue([]);
   });
 
+  it('also warns about the cut window when the same shift loses its windows', async () => {
+    // De 22:00 a 00:00: con la franja de 23:00 a 07:00 pierde la vuelta y su fin corta la 23:00–01:00.
+    shiftRounds.mockResolvedValue([
+      {
+        round: { currentVersion: input },
+        shift: {
+          startsAt: new Date('2026-12-02T01:00:00Z'),
+          endsAt: new Date('2026-12-02T03:00:00Z'),
+          site: { company: { timezone: 'America/Argentina/Buenos_Aires' } },
+        },
+      },
+    ]);
+    const later = { ...input, windowStartLocal: '23:00', windowEndLocal: '07:00' };
+    await expect(service.update('r1', later, user)).rejects.toMatchObject({
+      response: { code: 'SHIFTS_WITHOUT_WINDOWS', total: 1 },
+    });
+    await expect(
+      service.update('r1', { ...later, allowShiftsWithoutWindows: true }, user),
+    ).rejects.toMatchObject({ response: { code: 'SHIFTS_MISALIGNED', total: 1 } });
+    shiftRounds.mockResolvedValue([]);
+  });
+
   it('creates the first version with the speed and previews with the round profile', async () => {
     await service.create('s1', { ...input, speedProfile: 'bicycle' }, user);
     expect(roundCreate).toHaveBeenLastCalledWith({

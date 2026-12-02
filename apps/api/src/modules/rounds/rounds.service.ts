@@ -290,25 +290,25 @@ export class RoundsService {
     const after = config(input);
     if (JSON.stringify(before) === JSON.stringify(after)) return;
     // shortcut: mismo horario local y duración dan el mismo resultado; si la zona tuviera cambio de hora, calcular por día.
-    const known = new Map<string, 'lost' | 'misaligned' | null>();
+    // Los dos efectos son independientes: un turno puede perder ventanas y además quedar cortando una.
+    const known = new Map<string, { lost: boolean; misaligned: boolean }>();
     const shifts = items.map(({ shift }) => {
       const value = { startsAt: shift.startsAt.toISOString(), endsAt: shift.endsAt.toISOString() };
       const key = `${shift.startsAt.toLocaleTimeString('en-GB', { timeZone: timezone })}|${String(shift.endsAt.getTime() - shift.startsAt.getTime())}`;
       let effect = known.get(key);
-      if (effect === undefined) {
-        effect =
-          hasWindowInShift(before, value) && !hasWindowInShift(after, value)
-            ? 'lost'
-            : // Solo los que pasan de alineados a desalineados: no se castiga a los que ya lo estaban.
-              !misalignedBorders(before, value).length && misalignedBorders(after, value).length
-              ? 'misaligned'
-              : null;
+      if (!effect) {
+        effect = {
+          lost: hasWindowInShift(before, value) && !hasWindowInShift(after, value),
+          // Solo los que pasan de alineados a desalineados: no se castiga a los que ya lo estaban.
+          misaligned:
+            !misalignedBorders(before, value).length && misalignedBorders(after, value).length > 0,
+        };
         known.set(key, effect);
       }
       return { ...value, effect };
     });
     const affected = (effect: 'lost' | 'misaligned') => {
-      const found = shifts.filter((shift) => shift.effect === effect);
+      const found = shifts.filter((shift) => shift.effect[effect]);
       return {
         timezone,
         total: found.length,
