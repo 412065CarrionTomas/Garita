@@ -416,7 +416,10 @@ function ScheduleForm({
         : 'Se calcula sola al completar predio, vigilador, días, vigencia y una ronda.'
       : currentError
         ? `No se pudo calcular: ${errorMessage(preview.error)}`
-        : 'Calculando los turnos…';
+        : rounds.isError
+          ? // Sin las rondas no se pide la vista previa: el reintento está en el aviso de arriba.
+            'No se pudieron cargar las rondas. Reintentá las opciones para calcular los turnos.'
+          : 'Calculando los turnos…';
 
   return (
     <form

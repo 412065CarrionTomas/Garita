@@ -312,6 +312,24 @@ it('con un horario que corta una vuelta no pide la vista previa y sugiere las ho
   expect(within(panel).queryByText(/El turno corta la vuelta/)).not.toBeInTheDocument();
 });
 
+it('sin las rondas no pide la vista previa ni dice que está calculando', async () => {
+  const fallback = jest.mocked(apiGet).getMockImplementation();
+  if (!fallback) throw new Error('Falta el mock de consultas');
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path, schema) =>
+      path.includes('/rondas') ? Promise.reject(new Error('Sin conexión')) : fallback(path, schema),
+    );
+  renderWithQueryClient(<SchedulesPage />);
+  const user = userEvent.setup();
+  await openMenu(user);
+  await user.click(screen.getByRole('menuitem', { name: 'Modificar' }));
+  const panel = await screen.findByRole('dialog', { name: 'Modificar programación' });
+  expect(await within(panel).findByText(/No se pudieron cargar las rondas/)).toBeVisible();
+  expect(within(panel).queryByText('Calculando los turnos…')).not.toBeInTheDocument();
+  expect(apiPost).not.toHaveBeenCalled();
+});
+
 it('al extender una programación desalineada explica que hay que modificar el horario', async () => {
   jest.mocked(apiPost).mockRejectedValueOnce(
     Object.assign(new ApiError('desalineado'), {
