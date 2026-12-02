@@ -156,6 +156,7 @@ export function countWindowsWithoutShift(
   const pending = dates.filter(
     (date) => Date.parse(`${scheduleDateOffset(date, 3)}T00:00:00Z`) > nowMs,
   );
+  if (!pending.length) return 0;
   let count = 0;
   for (const round of rounds) {
     const own = shifts
