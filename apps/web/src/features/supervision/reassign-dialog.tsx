@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  misalignedBorders,
   reassignShiftRequestSchema,
   reassignShiftResponseSchema,
+  replacementMidWindow,
   shiftReplacementsResponseSchema,
 } from '@garita/shared';
 import { z } from 'zod';
@@ -14,28 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
-import { shiftRowSchema, type ShiftRow } from '../turnos/shift-utils';
-
-/** La vuelta que el reemplazo encuentra empezada, la de menos tiempo si hay varias rondas. */
-function midWindowAt(shift: ShiftRow, startsAt: number, endsAt: string) {
-  const timezone = shift.site.company.timezone;
-  return shift.rounds
-    .flatMap(({ round }) =>
-      round.currentVersion
-        ? misalignedBorders(
-            { ...round.currentVersion, timezone },
-            { startsAt: new Date(startsAt).toISOString(), endsAt },
-          )
-            .filter((item) => item.border === 'start')
-            .map((item) => ({
-              roundName: round.name,
-              label: item.window.label,
-              minutesLeft: Math.round((Date.parse(item.nextBorderUtc) - startsAt) / 60_000),
-            }))
-        : [],
-    )
-    .sort((a, b) => a.minutesLeft - b.minutesLeft)[0];
-}
+import { shiftRowSchema } from '../turnos/shift-utils';
 
 export function ReassignDialog({
   shiftId,
@@ -105,9 +84,20 @@ export function ReassignDialog({
     queryFn: () => apiGet(`/turnos/${encodeURIComponent(shiftId)}`, shiftRowSchema),
     enabled: open,
   });
-  const midWindow =
-    received?.midWindow ??
-    (shift.data && !invalidTime ? midWindowAt(shift.data, selected, endsAt) : undefined);
+  const timezone = shift.data?.site.company.timezone;
+  // Después de confirmar manda la respuesta de la API: el cálculo local usaba la hora de apertura.
+  const midWindow = warningReceived
+    ? received.midWindow
+    : shift.data && timezone && !invalidTime
+      ? replacementMidWindow(
+          shift.data.rounds.flatMap(({ round }) =>
+            round.currentVersion
+              ? [{ name: round.name, config: { ...round.currentVersion, timezone } }]
+              : [],
+          ),
+          { startsAt: new Date(selected).toISOString(), endsAt },
+        )
+      : undefined;
   const lateReceived = received?.warning === 'replacement_late';
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -151,6 +141,7 @@ export function ReassignDialog({
               id="replacement-start"
               type="datetime-local"
               value={startsAt}
+              disabled={warningReceived}
               onChange={(event) => {
                 setStartsAt(event.target.value);
                 setGuardId('');

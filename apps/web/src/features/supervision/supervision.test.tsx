@@ -477,6 +477,56 @@ it('avisa antes de confirmar que el reemplazo entra a mitad de una vuelta', asyn
   expect(notice).toHaveTextContent('Podés confirmar igual');
 });
 
+it('después de confirmar muestra solo los avisos que devolvió la API', async () => {
+  const fallback = jest.mocked(apiGet).getMockImplementation();
+  if (!fallback) throw new Error('Falta el mock de consultas');
+  jest.mocked(apiGet).mockImplementation((path, schema) =>
+    path === '/turnos/s1'
+      ? Promise.resolve(
+          shiftRow([
+            {
+              roundId: 'r1',
+              round: {
+                name: 'Perímetro',
+                currentVersion: {
+                  windowStartLocal: '00:00',
+                  windowEndLocal: '00:00',
+                  frequencyMinutes: 60,
+                },
+              },
+            },
+          ]) as never,
+        )
+      : fallback(path, schema),
+  );
+  // La API ya no ve la vuelta partida (por ejemplo, porque pasó el minuto): solo el aviso de demora.
+  jest.mocked(apiPost).mockResolvedValueOnce({
+    shiftId: 's1',
+    assignmentId: 'a2',
+    warning: 'replacement_late',
+  });
+  renderWithQueryClient(
+    <ReassignDialog
+      shiftId="s1"
+      endsAt={row.endsAt}
+      minutesToSignal={null}
+      covering={false}
+      open
+      onOpenChange={jest.fn()}
+    />,
+  );
+  const start = screen.getByLabelText('Inicio del reemplazo (opcional: ahora)');
+  fireEvent.change(start, { target: { value: '2030-01-01T12:20' } });
+  await screen.findByText(/entra a mitad de la vuelta/);
+  await userEvent.selectOptions(await screen.findByLabelText('Vigilador'), 'u2');
+  await userEvent.click(screen.getByRole('button', { name: 'Reasignar' }));
+  expect(await screen.findByText(/Turno reasignado/)).toHaveTextContent(
+    'El reemplazo podría no llegar',
+  );
+  expect(screen.queryByText(/entra a mitad de la vuelta/)).not.toBeInTheDocument();
+  expect(start).toBeDisabled();
+});
+
 it('muestra el aviso de vuelta empezada que devuelve la API al reasignar', async () => {
   jest.mocked(apiPost).mockResolvedValueOnce({
     shiftId: 's1',
