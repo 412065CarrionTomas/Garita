@@ -1,5 +1,7 @@
 import {
   computePortalCompliance,
+  medianMs,
+  previousPortalPeriod,
   portalRoundStatus,
   portalRoundsSchema,
   portalQuerySchema,
@@ -51,7 +53,11 @@ it('usa HU-25: 18/20 = 90%, con dos revisiones aparte, sin campos internos', () 
     percentage: 90,
   });
   expect(result.daily).toHaveLength(31);
-  expect(portalRoundsSchema.parse(result)).toEqual(result);
+  expect(result.bySite).toEqual([
+    { site: { id: 'p1', name: 'Depósito Ruta 9' }, totals: result.totals },
+  ]);
+  const withPrevious = { ...result, previous: { ...period, totals: result.totals } };
+  expect(portalRoundsSchema.parse(withPrevious)).toEqual(withPrevious);
   expect(JSON.stringify(result)).not.toMatch(/grave|severity|late|pending_sync|guard/);
   expect(computePortalCompliance([], 'UTC', period).totals.percentage).toBeNull();
 });
@@ -63,4 +69,17 @@ it('rechaza 13 meses, fechas inválidas y selectores de cliente inyectados', () 
     false,
   );
   expect(portalQuerySchema.safeParse({ cliente: 'other' }).success).toBe(false);
+});
+it('compara contra el período anterior de igual duración y calcula la mediana', () => {
+  expect(previousPortalPeriod({ desde: '2026-11-01', hasta: '2026-12-01' })).toEqual({
+    desde: '2026-10-02',
+    hasta: '2026-11-01',
+  });
+  expect(previousPortalPeriod({ desde: '2026-03-01', hasta: '2026-03-08' })).toEqual({
+    desde: '2026-02-22',
+    hasta: '2026-03-01',
+  });
+  expect(medianMs([])).toBeNull();
+  expect(medianMs([30, 10, 20])).toBe(20);
+  expect(medianMs([40, 10, 20, 30])).toBe(25);
 });

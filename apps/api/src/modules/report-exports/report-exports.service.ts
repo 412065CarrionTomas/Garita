@@ -21,6 +21,7 @@ import {
   portalDaySchema,
   portalIncidentsSchema,
   portalEmergenciesSchema,
+  medianMs,
   PORTAL_STATUS_LABELS,
   INCIDENT_FOLLOW_UP_LABELS,
   INCIDENT_SEVERITY_LABELS,
@@ -572,6 +573,7 @@ export class ReportExportsService {
         columns: ['Indicador', 'Valor'],
         rows: [
           ['Cumplimiento', number(report.totals.percentage, ' %')],
+          ['Cumplimiento del período anterior', number(report.previous.totals.percentage, ' %')],
           ['Evaluadas', String(report.totals.evaluated)],
           ['Rondas en verificación', String(report.totals.en_verificacion)],
           ['Verificación', report.verificationMessage],
@@ -584,6 +586,16 @@ export class ReportExportsService {
           value: report.totals[key],
         })),
       ),
+      {
+        title: 'Cumplimiento por predio',
+        columns: ['Predio', 'Cumplimiento', 'No realizadas', 'Evaluadas'],
+        rows: report.bySite.map((row) => [
+          row.site.name,
+          number(row.totals.percentage, ' %'),
+          String(row.totals.no_realizada),
+          String(row.totals.evaluated),
+        ]),
+      },
       countSection(
         'Evolución diaria del cumplimiento',
         report.daily.map((day) => ({ name: day.date, value: day.totals.percentage })),
@@ -609,6 +621,22 @@ export class ReportExportsService {
           row.clientNote ?? 'Sin nota para el cliente.',
           `${row.photoCount} fotos. Se consultan en el portal.`,
         ]),
+      },
+      {
+        title: 'Tiempo de respuesta a emergencias',
+        columns: ['Indicador', 'Valor'],
+        rows: [
+          ['Emergencias', String(emergencies.length)],
+          [
+            'Mediana',
+            number(
+              emergencies.length
+                ? (medianMs(emergencies.map((row) => row.responseTimeMs)) ?? 0) / 1000
+                : null,
+              ' segundos',
+            ),
+          ],
+        ],
       },
       {
         title: 'Emergencias reales',

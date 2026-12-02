@@ -65,7 +65,7 @@ it('oculta, cambia la presentación y los ajustes, y lo guarda todo junto', asyn
   expect(byId('account')?.hidden).toBe(true);
   expect(byId('attention')?.presentation).toBe('column');
   expect(byId('compliance')?.settings).toEqual({ period: '7d' });
-  expect(byId('sites')?.settings).toEqual({ sort: 'name', limit: '5' });
+  expect(byId('sites')?.settings).toEqual({ sort: 'name', limit: '10' });
 });
 
 it('los cambios del panel se deshacen de a uno', async () => {

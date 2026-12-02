@@ -615,13 +615,13 @@ describe('HU-32 programaciones semanales por HTTP', () => {
     const page = shiftScheduleListSchema.parse(
       (
         await http()
-          .get('/api/v1/programaciones-turnos?pagina=1&porPagina=3')
+          .get('/api/v1/programaciones-turnos?pagina=1&porPagina=10')
           .set(auth())
           .expect(200)
       ).body,
     );
     expect(page.pagina).toBe(1);
-    expect(page.items.length).toBeLessThanOrEqual(3);
+    expect(page.items.length).toBeLessThanOrEqual(10);
     expect(page.total).toBeGreaterThanOrEqual(page.items.length);
     await http().get('/api/v1/programaciones-turnos?porPagina=7').set(auth()).expect(400);
     await http()

@@ -15,22 +15,45 @@ const hasOwnPicker = () =>
 
 /**
  * Cerrado, el navegador elige la opción que empieza con la letra tipeada. Acá esa letra abre la
- * lista y la resalta: elegir es siempre un clic o Enter.
+ * lista y la resalta: elegir es siempre un clic o Enter. Sin `base-select` se abre la lista del
+ * sistema, que con letras solo resalta; como no hay `:open`, se recuerda que se abrió hasta que se
+ * elige o se sale.
  */
 function openOnType(event: React.KeyboardEvent<HTMLSelectElement>) {
   const select = event.currentTarget;
   if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
   if (event.key.length !== 1 || event.key === ' ') return;
-  if (!hasOwnPicker() || select.matches(':open')) return;
+  const own = hasOwnPicker();
+  if (own ? select.matches(':open') : select.dataset.pickerOpen) return;
+  if (typeof select.showPicker !== 'function') return;
   event.preventDefault();
-  select.showPicker();
+  try {
+    select.showPicker();
+  } catch {
+    // Sin activación del usuario o en un iframe sin permiso: la letra no elige igual.
+    return;
+  }
+  if (!own) {
+    select.dataset.pickerOpen = 'true';
+    return;
+  }
   const letter = event.key.toLocaleLowerCase('es');
   [...select.options]
     .find((option) => !option.disabled && option.text.toLocaleLowerCase('es').startsWith(letter))
     ?.focus();
 }
+const forgetPicker = (event: React.SyntheticEvent<HTMLSelectElement>) => {
+  delete event.currentTarget.dataset.pickerOpen;
+};
 
-function NativeSelect({ className, size = 'default', onKeyDown, ...props }: NativeSelectProps) {
+function NativeSelect({
+  className,
+  size = 'default',
+  onKeyDown,
+  onChange,
+  onBlur,
+  ...props
+}: NativeSelectProps) {
   return (
     <div
       className={cn(
@@ -47,6 +70,14 @@ function NativeSelect({ className, size = 'default', onKeyDown, ...props }: Nati
         onKeyDown={(event) => {
           onKeyDown?.(event);
           openOnType(event);
+        }}
+        onChange={(event) => {
+          forgetPicker(event);
+          onChange?.(event);
+        }}
+        onBlur={(event) => {
+          forgetPicker(event);
+          onBlur?.(event);
         }}
         {...props}
       />

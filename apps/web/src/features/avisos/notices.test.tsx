@@ -234,7 +234,7 @@ it('si la página queda vacía (se resolvió lo último), vuelve a la última co
     const second = new URLSearchParams(path.split('?')[1]).get('pagina') === '2';
     return Promise.resolve({
       items: second ? [] : [notice],
-      total: second ? 3 : 4,
+      total: second ? 3 : 14,
       openCount: 3,
       unseenOpenCount: 0,
     } as never);
@@ -245,7 +245,6 @@ it('si la página queda vacía (se resolvió lo último), vuelve a la última co
     </MemoryRouter>,
   );
   await screen.findByRole('link', { name: /Ronda incumplida/ });
-  fireEvent.change(screen.getByLabelText('Por página'), { target: { value: '3' } });
   fireEvent.click(await screen.findByRole('button', { name: 'Página 2' }));
   await waitFor(() => {
     expect(screen.getByRole('button', { name: 'Página 1' })).toHaveAttribute(

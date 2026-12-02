@@ -3,7 +3,9 @@ import {
   computePortalCompliance,
   defaultReportPeriod,
   localDateTimeToUtc,
+  medianMs,
   portalRoundStatus,
+  previousPortalPeriod,
   portalSitesSchema,
   portalRoundsSchema,
   portalDaySchema,
@@ -90,28 +92,41 @@ export class PortalService {
 
   rounds(input: PortalQuery, user: AuthenticatedUser) {
     return this.measured('rounds', input, user, async (scope) => {
-      const rows = await this.prisma.tenantPrisma.roundWindowState.findMany({
-        where: { startsAt: scope.dateRange, shift: { siteId: { in: scope.siteIds } } },
-        select: {
-          status: true,
-          startsAt: true,
-          endsAt: true,
-          shift: { select: { site: { select: { id: true, name: true } } } },
+      const period = { desde: scope.desde, hasta: scope.hasta };
+      const previous = previousPortalPeriod(period);
+      const [current, before] = await Promise.all([
+        this.windows(scope.siteIds, scope.dateRange),
+        this.windows(scope.siteIds, {
+          gte: localDateTimeToUtc(previous.desde, 0, scope.timezone),
+          lt: scope.dateRange.gte,
+        }),
+      ]);
+      return portalRoundsSchema.parse({
+        ...computePortalCompliance(current, scope.timezone, period),
+        previous: {
+          ...previous,
+          totals: computePortalCompliance(before, scope.timezone, previous).totals,
         },
       });
-      return portalRoundsSchema.parse(
-        computePortalCompliance(
-          rows.map((row) => ({
-            status: row.status,
-            startsAt: row.startsAt.toISOString(),
-            endsAt: row.endsAt.toISOString(),
-            site: row.shift.site,
-          })),
-          scope.timezone,
-          { desde: scope.desde, hasta: scope.hasta },
-        ),
-      );
     });
+  }
+
+  private async windows(siteIds: string[], startsAt: { gte: Date; lt: Date }) {
+    const rows = await this.prisma.tenantPrisma.roundWindowState.findMany({
+      where: { startsAt, shift: { siteId: { in: siteIds } } },
+      select: {
+        status: true,
+        startsAt: true,
+        endsAt: true,
+        shift: { select: { site: { select: { id: true, name: true } } } },
+      },
+    });
+    return rows.map((row) => ({
+      status: row.status,
+      startsAt: row.startsAt.toISOString(),
+      endsAt: row.endsAt.toISOString(),
+      site: row.shift.site,
+    }));
   }
 
   day(input: PortalDayQuery, user: AuthenticatedUser) {
@@ -170,8 +185,10 @@ export class PortalService {
         ],
       };
       const db = this.prisma.tenantPrisma;
-      const [total, rows] = await Promise.all([
+      const [total, withPhotos, byType, rows] = await Promise.all([
         db.incident.count({ where }),
+        db.incident.count({ where: { ...where, photos: { some: {} } } }),
+        db.incident.groupBy({ by: ['type'], where, _count: { _all: true } }),
         db.incident.findMany({
           where,
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -204,6 +221,14 @@ export class PortalService {
           clientNote: row.classifications[0]?.clientNote ?? null,
           photoCount: row._count.photos,
         })),
+        summary: {
+          withPhotos,
+          // Empate: el primero por nombre de tipo, para que la respuesta no cambie entre consultas.
+          topType:
+            byType
+              .map((group) => ({ type: group.type, count: group._count._all }))
+              .sort((a, b) => b.count - a.count || a.type.localeCompare(b.type))[0] ?? null,
+        },
       });
     });
   }
@@ -238,8 +263,9 @@ export class PortalService {
         confirmedAt: { not: null },
       };
       const db = this.prisma.tenantPrisma;
-      const [total, rows] = await Promise.all([
+      const [total, times, rows] = await Promise.all([
         db.panicAlert.count({ where }),
+        db.panicAlert.findMany({ where, select: { triggeredAt: true, confirmedAt: true } }),
         db.panicAlert.findMany({
           where,
           orderBy: [{ triggeredAt: 'desc' }, { id: 'desc' }],
@@ -252,8 +278,13 @@ export class PortalService {
           },
         }),
       ]);
+      const response = (row: { triggeredAt: Date; confirmedAt: Date | null }) =>
+        // A device clock ahead of the server can put triggeredAt after confirmedAt.
+        Math.max(0, (row.confirmedAt?.getTime() ?? 0) - row.triggeredAt.getTime());
+      const all = times.map(response);
       return portalEmergenciesSchema.parse({
         total,
+        summary: { medianMs: medianMs(all), maxMs: all.length ? Math.max(...all) : null },
         page: input.page,
         pageSize: input.pageSize,
         items: rows.map((row) => {
@@ -261,8 +292,7 @@ export class PortalService {
           return {
             triggeredAt: row.triggeredAt.toISOString(),
             site: row.site,
-            // A device clock ahead of the server can put triggeredAt after confirmedAt.
-            responseTimeMs: Math.max(0, row.confirmedAt.getTime() - row.triggeredAt.getTime()),
+            responseTimeMs: response(row),
           };
         }),
       });

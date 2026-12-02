@@ -176,7 +176,7 @@ describe('reconcileLayout', () => {
     expect(validateLayout(adminSummaryCatalog, result)).toEqual([]);
     expect(result.items.filter((entry) => entry.id === 'compliance')).toHaveLength(1);
     expect(item(result, 'compliance')).toMatchObject({ x: 0, w: 96, presentation: 'line' });
-    expect(item(result, 'sites').settings).toEqual({ sort: 'worst', limit: '5' });
+    expect(item(result, 'sites').settings).toEqual({ sort: 'worst', limit: '10' });
     expect(item(result, 'attention')).toMatchObject({ hidden: false, presentation: 'table' });
   });
 

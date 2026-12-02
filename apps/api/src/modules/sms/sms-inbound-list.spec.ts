@@ -62,7 +62,7 @@ describe('SmsInboundService.list', () => {
       orden: 'origen',
       sentido: 'asc',
       pagina: 2,
-      porPagina: 5,
+      porPagina: 10,
     });
     const args = (db.smsInbound.findMany.mock.calls as unknown[][])[0]?.[0] as {
       where: { AND: unknown[] };
@@ -78,7 +78,7 @@ describe('SmsInboundService.list', () => {
     };
     expect(shiftArgs.where).toEqual({ id: { in: ['shift-1'] } });
     expect(shiftArgs.select.assignments.where).toBeUndefined();
-    expect(args).toMatchObject({ skip: 5, take: 5 });
+    expect(args).toMatchObject({ skip: 10, take: 10 });
     expect(args.orderBy[0]).toEqual({ fromNormalized: 'asc' });
     expect(page.items.map((item) => item.sender)).toEqual([
       { guardName: 'Bruno Paz', siteName: 'Predio Norte' },
@@ -86,7 +86,7 @@ describe('SmsInboundService.list', () => {
       { guardName: 'Ana Gómez', siteName: 'Predio Norte' },
     ]);
     expect(page).toMatchObject({
-      pageSize: 5,
+      pageSize: 10,
       total: 7,
       resumen: { valid: 4, unverified: 2, unknown: 1 },
     });

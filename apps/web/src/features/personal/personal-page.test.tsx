@@ -153,10 +153,10 @@ describe('PersonalPage', () => {
     await waitFor(() => {
       expect(apiGet).toHaveBeenCalledWith(expect.stringContaining('pagina=8'), expect.anything());
     });
-    await userEvent.selectOptions(screen.getByLabelText('Por página'), '5');
+    await userEvent.selectOptions(screen.getByLabelText('Por página'), '20');
     await waitFor(() => {
       expect(apiGet).toHaveBeenLastCalledWith(
-        expect.stringMatching(/pagina=1&porPagina=5/),
+        expect.stringMatching(/pagina=1&porPagina=20/),
         expect.anything(),
       );
     });

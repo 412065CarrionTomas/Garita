@@ -423,10 +423,10 @@ it('si la página queda vacía (se atendió la última), vuelve a la última con
     const second = new URLSearchParams(path.split('?')[1]).get('pagina') === '2';
     return Promise.resolve({
       items: second ? [] : [alert],
-      total: second ? 3 : 4,
+      total: second ? 3 : 14,
       activeCount: 3,
       page: second ? 2 : 1,
-      pageSize: 3,
+      pageSize: 10,
     });
   });
   renderWithQueryClient(
@@ -435,7 +435,6 @@ it('si la página queda vacía (se atendió la última), vuelve a la última con
     </MemoryRouter>,
   );
   await screen.findByRole('link', { name: alert.site.name });
-  fireEvent.change(screen.getByLabelText('Por página'), { target: { value: '3' } });
   fireEvent.click(await screen.findByRole('button', { name: 'Página 2' }));
   await waitFor(() => {
     expect(screen.getByRole('button', { name: 'Página 1' })).toHaveAttribute(

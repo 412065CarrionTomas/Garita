@@ -7,10 +7,10 @@ afterEach(() => {
   Object.defineProperty(globalThis, 'CSS', { configurable: true, value: originalCss });
 });
 
-function renderSelect(open: boolean) {
+function renderSelect(open: boolean, ownPicker = true) {
   Object.defineProperty(globalThis, 'CSS', {
     configurable: true,
-    value: { supports: () => true },
+    value: { supports: () => ownPicker },
   });
   const onChange = jest.fn();
   const onKeyDown = jest.fn();
@@ -52,4 +52,19 @@ it('no interfiere con atajos, flechas ni con la elección', async () => {
   await userEvent.selectOptions(select, 'p');
   expect(onChange).toHaveBeenCalledTimes(1);
   expect(select).toHaveValue('p');
+});
+
+it('sin base-select, una letra abre la lista del sistema y la siguiente solo resalta', () => {
+  const { select, showPicker, onChange } = renderSelect(false, false);
+  expect(fireEvent.keyDown(select, { key: 'p' })).toBe(false);
+  expect(showPicker).toHaveBeenCalledTimes(1);
+  // Con la lista abierta, la letra es del navegador, que solo resalta.
+  expect(fireEvent.keyDown(select, { key: 'l' })).toBe(true);
+  expect(showPicker).toHaveBeenCalledTimes(1);
+  expect(onChange).not.toHaveBeenCalled();
+  expect(select).toHaveValue('');
+  // Al salir se olvida: la próxima letra vuelve a abrir en vez de elegir.
+  fireEvent.blur(select);
+  expect(fireEvent.keyDown(select, { key: 'p' })).toBe(false);
+  expect(showPicker).toHaveBeenCalledTimes(2);
 });

@@ -7,38 +7,26 @@ import {
   portalEmergenciesSchema,
   portalDaySchema,
   portalQuerySchema,
-  PORTAL_STATUS_LABELS,
-  INCIDENT_TYPE_LABELS,
   type PortalQuery,
 } from '@garita/shared';
 import { apiGet } from '@/lib/api-client';
-import { DataTable } from '@/components/data-table';
 import { DateRangeFilter, type DateRange } from '@/components/date-range-filter';
 import { FilterBar, FilterSelect } from '@/components/filter-bar';
-import { Pagination } from '@/components/pagination';
-import { StatusBadge, type StatusTone } from '@/components/status-badge';
 import { PageHeader } from '@/components/page-header';
 import { EmptyState } from '@/components/empty-state';
+import { SegmentedFilter } from '@/components/segmented-filter';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { durationText, fullDateTime, shortRange } from '@/lib/format-date';
 import { DEFAULT_PAGE_SIZE, lastPage, type PageSize } from '@/lib/page-items';
 import { ComplianceChart } from '../reportes/charts/compliance-chart';
-import { IncidentPhotos } from './incident-photos';
+import { percentageTone } from '../reportes/charts/compliance-tone';
 import { ExportPdfButton } from '../reportes/export-pdf-button';
 import { todayIn } from '../turnos/shift-utils';
+import { PortalKpis } from './portal-kpis';
+import { PortalNovedades, type NovedadesTab } from './portal-novedades';
+import { PortalDaySheet } from './portal-day-sheet';
 
-const STATUS_TONE: Record<keyof typeof PORTAL_STATUS_LABELS, StatusTone> = {
-  completa: 'success',
-  incompleta: 'danger',
-  no_realizada: 'danger',
-  en_verificacion: 'neutral',
-};
-const dayText = (day: string) => day.split('-').reverse().join('/');
 const DEFAULT_TIMEZONE = 'America/Argentina/Buenos_Aires';
-/** El portal no recibe ids: dos rondas iguales de un predio solo se distinguen por su lugar. */
-const numbered = <T,>(rows: T[]) => rows.map((row, index) => ({ ...row, id: String(index) }));
 /** Día de calendario corrido `days` días. */
 function shiftDay(day: string, days: number) {
   const date = new Date(`${day}T00:00:00Z`);
@@ -63,15 +51,41 @@ const withPage = (period: string, page: number, pageSize: number) => {
   return params.toString();
 };
 
+/** Atajos de período (las dos fechas incluidas), calculados sobre el día de hoy del predio. */
+function presets(today: string) {
+  const firstOfMonth = `${today.slice(0, 8)}01`;
+  const endOfPrevious = shiftDay(firstOfMonth, -1);
+  return {
+    mes: { desde: firstOfMonth, hasta: today },
+    anterior: { desde: `${endOfPrevious.slice(0, 8)}01`, hasta: endOfPrevious },
+    noventa: { desde: shiftDay(today, -89), hasta: today },
+  };
+}
+const PRESET_LABELS = { mes: 'Este mes', anterior: 'Mes anterior', noventa: '90 días' } as const;
+type Preset = keyof typeof PRESET_LABELS;
+
+/** Página de una lista que vuelve a la 1 al cambiar el tamaño. */
+function usePaging() {
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
+  return {
+    page,
+    pageSize,
+    onPage: setPage,
+    onPageSize: (size: PageSize) => {
+      setPageSize(size);
+      setPage(1);
+    },
+  };
+}
+
 export function PortalPage() {
   const [filters, setFilters] = useState<PortalQuery>({});
   const [day, setDay] = useState<string | null>(null);
-  const [dayPage, setDayPage] = useState(1);
-  const [incidentPage, setIncidentPage] = useState(1);
-  const [emergencyPage, setEmergencyPage] = useState(1);
-  const [dayPageSize, setDayPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
-  const [incidentPageSize, setIncidentPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
-  const [emergencyPageSize, setEmergencyPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
+  const [tab, setTab] = useState<NovedadesTab>('incidentes');
+  const dayPaging = usePaging();
+  const incidentPaging = usePaging();
+  const emergencyPaging = usePaging();
   const query = toQuery(filters);
   const sites = useQuery({
     queryKey: ['portal', 'sites'],
@@ -92,33 +106,34 @@ export function PortalPage() {
       : { desde: data?.desde, hasta: data?.hasta, predio: filters.predio },
   );
   // Con el período del informe anterior no se pide nada: una sola consulta cuando llega el nuevo.
+  const ready = Boolean(data) && !rounds.isPlaceholderData;
   const incidents = useQuery({
-    queryKey: ['portal', 'incidents', period, incidentPage, incidentPageSize],
+    queryKey: ['portal', 'incidents', period, incidentPaging.page, incidentPaging.pageSize],
     queryFn: () =>
       apiGet(
-        `/portal/incidentes?${withPage(period, incidentPage, incidentPageSize)}`,
+        `/portal/incidentes?${withPage(period, incidentPaging.page, incidentPaging.pageSize)}`,
         portalIncidentsSchema,
       ),
-    enabled: Boolean(data) && !rounds.isPlaceholderData,
+    enabled: ready,
     placeholderData: keepPreviousData,
     refetchOnWindowFocus: 'always',
   });
   const emergencies = useQuery({
-    queryKey: ['portal', 'emergencies', period, emergencyPage, emergencyPageSize],
+    queryKey: ['portal', 'emergencies', period, emergencyPaging.page, emergencyPaging.pageSize],
     queryFn: () =>
       apiGet(
-        `/portal/emergencias?${withPage(period, emergencyPage, emergencyPageSize)}`,
+        `/portal/emergencias?${withPage(period, emergencyPaging.page, emergencyPaging.pageSize)}`,
         portalEmergenciesSchema,
       ),
-    enabled: Boolean(data) && !rounds.isPlaceholderData,
+    enabled: ready,
     placeholderData: keepPreviousData,
     refetchOnWindowFocus: 'always',
   });
   const dayQuery = new URLSearchParams({
     fecha: day ?? '',
     ...(filters.predio ? { predio: filters.predio } : {}),
-    page: String(dayPage),
-    pageSize: String(dayPageSize),
+    page: String(dayPaging.page),
+    pageSize: String(dayPaging.pageSize),
   }).toString();
   const detail = useQuery({
     queryKey: ['portal', 'day', dayQuery],
@@ -128,23 +143,21 @@ export function PortalPage() {
     refetchOnWindowFocus: 'always',
   });
   // Quedó fuera de rango al quitarse filas (p. ej. una baja): volver a la última página con datos.
-  const dayLast = lastPage(detail.data?.total ?? 0, dayPageSize);
-  if (day !== null && detail.data && !detail.isPlaceholderData && dayPage > dayLast)
-    setDayPage(dayLast);
-  const incidentsLast = lastPage(incidents.data?.total ?? 0, incidentPageSize);
-  if (incidents.data && !incidents.isPlaceholderData && incidentPage > incidentsLast)
-    setIncidentPage(incidentsLast);
-  const emergenciesLast = lastPage(emergencies.data?.total ?? 0, emergencyPageSize);
-  if (emergencies.data && !emergencies.isPlaceholderData && emergencyPage > emergenciesLast)
-    setEmergencyPage(emergenciesLast);
+  for (const [result, paging] of [
+    [detail, dayPaging],
+    [incidents, incidentPaging],
+    [emergencies, emergencyPaging],
+  ] as const) {
+    const last = lastPage(result.data?.total ?? 0, paging.pageSize);
+    if (result.data && !result.isPlaceholderData && paging.page > last) paging.onPage(last);
+  }
   const timezone = data?.timezone ?? DEFAULT_TIMEZONE;
-  const dateTime = (value: string) => fullDateTime(value, timezone);
   const apply = (next: PortalQuery) => {
     setFilters(next);
     setDay(null);
-    setDayPage(1);
-    setIncidentPage(1);
-    setEmergencyPage(1);
+    dayPaging.onPage(1);
+    incidentPaging.onPage(1);
+    emergencyPaging.onPage(1);
   };
   const from = filters.desde ?? data?.desde ?? '';
   const to = filters.hasta ?? data?.hasta ?? '';
@@ -155,16 +168,18 @@ export function PortalPage() {
     desde: range.desde,
     hasta: shiftDay(range.hasta, 1),
   });
+  const today = todayIn(timezone);
+  const ranges = presets(today);
+  const preset = (Object.keys(ranges) as Preset[]).find(
+    (key) => ranges[key].desde === from && ranges[key].hasta === lastDay,
+  );
+  const showNovedades = (next: NovedadesTab) => {
+    setTab(next);
+    document.getElementById('novedades')?.scrollIntoView({ block: 'start' });
+  };
   return (
-    <div className="min-w-0 space-y-6 break-words">
-      <PageHeader
-        title="Reportes de mis predios"
-        description={
-          from && lastDay
-            ? `Del ${dayText(from)} al ${dayText(lastDay)}, ambos incluidos${rounds.isFetching ? ' · Actualizando…' : ''}`
-            : 'Cumplimiento del servicio, incidentes compartidos y emergencias.'
-        }
-      />
+    <div className="min-w-0 space-y-5 break-words">
+      <PageHeader title="Reportes de mis predios" />
       <FilterBar
         label="Filtros del reporte"
         onClear={
@@ -175,11 +190,18 @@ export function PortalPage() {
             : undefined
         }
         counters={
-          <ExportPdfButton
-            endpoint="/portal/reporte/pdf"
-            filters={{ ...filters, ...(data ? { desde: data.desde, hasta: data.hasta } : {}) }}
-            disabled={!data || rounds.isFetching}
-          />
+          <>
+            {rounds.isFetching && data && (
+              <span role="status" className="text-sm text-muted-foreground">
+                Actualizando…
+              </span>
+            )}
+            <ExportPdfButton
+              endpoint="/portal/reporte/pdf"
+              filters={{ ...filters, ...(data ? { desde: data.desde, hasta: data.hasta } : {}) }}
+              disabled={!data || rounds.isFetching}
+            />
+          </>
         }
       >
         <FilterSelect
@@ -194,13 +216,25 @@ export function PortalPage() {
           required
           desde={from}
           hasta={lastDay}
-          max={todayIn(timezone)}
+          max={today}
           validate={(range) =>
             portalQuerySchema.safeParse(withRange(range)).success ? undefined : 'Hasta 12 meses.'
           }
           onChange={(range) => {
             apply(withRange(range));
           }}
+        />
+        <SegmentedFilter<Preset | 'otro'>
+          ariaLabel="Período rápido"
+          value={preset ?? 'otro'}
+          options={(Object.keys(PRESET_LABELS) as Preset[]).map((key) => ({
+            value: key,
+            label: PRESET_LABELS[key],
+          }))}
+          onChange={(key) => {
+            if (key !== 'otro') apply(withRange(ranges[key]));
+          }}
+          className="shrink-0"
         />
       </FilterBar>
       {(sites.error ?? rounds.error) && (
@@ -220,223 +254,90 @@ export function PortalPage() {
       {rounds.isPending && <p role="status">Cargando reporte…</p>}
       {data && (
         <>
-          <section aria-label="Cumplimiento" className="space-y-4">
-            <h2 className="t-headline">
-              Cumplimiento:{' '}
-              {data.totals.percentage === null
-                ? 'Sin datos'
-                : `${data.totals.percentage.toLocaleString('es-AR', { maximumFractionDigits: 2 })} %`}
-            </h2>
-            <p>
-              Rondas completas sobre rondas evaluadas. Las rondas en verificación se muestran
-              aparte.
-            </p>
-            <Alert role="status">
-              {data.totals.en_verificacion} rondas en verificación. {data.verificationMessage}.
-            </Alert>
-            {data.totals.evaluated === 0 && (
-              <EmptyState
-                title="Sin rondas evaluadas"
-                description="Probá otro período o predio; las rondas en verificación aún no cuentan en el porcentaje."
-              />
-            )}
-            <div className="grid min-w-0 gap-4 lg:grid-cols-2 [&>section]:rounded-md [&>section]:border [&>section]:border-border [&>section]:bg-card">
-              <ComplianceChart
-                title="Rondas por estado"
-                rows={(['completa', 'incompleta', 'no_realizada'] as const).map((status) => ({
-                  id: status,
-                  name: PORTAL_STATUS_LABELS[status],
-                  value: data.totals[status],
-                  tone: status === 'completa' ? 'ink' : 'failure',
-                }))}
-              />
-              <ComplianceChart
-                title="Evolución diaria del cumplimiento"
-                percentage
-                evolution
-                rows={data.daily.map((row) => ({
-                  id: row.date,
-                  name: row.date,
-                  value: row.totals.percentage,
-                }))}
-                onSelect={(date) => {
-                  setDay(date);
-                  setDayPage(1);
-                }}
-              />
-            </div>
-          </section>
-          {day && (
-            <section aria-label={`Rondas del ${dayText(day)}`} className="space-y-3">
-              <h2 className="t-headline">Rondas del {dayText(day)}</h2>
-              {detail.isPending && <p role="status">Cargando rondas…</p>}
-              {detail.error && (
-                <Alert role="alert">
-                  No se pudieron cargar las rondas.{' '}
-                  <Button variant="outline" onClick={() => void detail.refetch()}>
-                    Reintentar rondas
-                  </Button>
-                </Alert>
-              )}
-              {detail.data?.total === 0 && (
-                <EmptyState
-                  title="Sin rondas para este día"
-                  description="Elegí otro día en la tabla de evolución."
-                />
-              )}
-              {detail.data && detail.data.total > 0 && (
-                <>
-                  <div className="overflow-x-auto border-[1.5px] border-input">
-                    <DataTable
-                      label={`Rondas del ${dayText(day)}`}
-                      sortable={false}
-                      rows={numbered(detail.data.items)}
-                      getRowId={(row) => row.id}
-                      columns={[
-                        {
-                          id: 'window',
-                          header: 'Ventana',
-                          width: 240,
-                          className: 'tabular-nums',
-                          cell: (row) => shortRange(row.startsAt, row.endsAt, timezone),
-                        },
-                        { id: 'site', header: 'Predio', cell: (row) => row.site.name },
-                        {
-                          id: 'status',
-                          header: 'Estado',
-                          width: 200,
-                          cell: (row) => (
-                            <StatusBadge tone={STATUS_TONE[row.status]}>
-                              {PORTAL_STATUS_LABELS[row.status]}
-                            </StatusBadge>
-                          ),
-                        },
-                      ]}
-                    />
-                  </div>
-                  <Pagination
-                    page={dayPage}
-                    pageSize={dayPageSize}
-                    total={detail.data.total}
-                    shown={detail.data.items.length}
-                    label="rondas"
-                    onPage={setDayPage}
-                    onPageSize={(size) => {
-                      setDayPageSize(size);
-                      setDayPage(1);
-                    }}
-                  />
-                </>
-              )}
-            </section>
-          )}
-          <section aria-label="Incidentes" className="space-y-3">
-            <h2 className="t-headline">Incidentes compartidos</h2>
-            {incidents.isPending && <p role="status">Cargando incidentes…</p>}
-            {incidents.error && (
-              <Alert role="alert">
-                No se pudieron cargar los incidentes.{' '}
-                <Button variant="outline" onClick={() => void incidents.refetch()}>
-                  Reintentar incidentes
-                </Button>
-              </Alert>
-            )}
-            {incidents.data?.total === 0 && (
-              <EmptyState
-                title="Sin incidentes compartidos"
-                description="No hay incidentes visibles en el período elegido."
-              />
-            )}
-            {incidents.data?.items.map((incident) => (
-              <Card key={incident.id}>
-                <CardHeader>
-                  <CardTitle>{INCIDENT_TYPE_LABELS[incident.type]}</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  <p>
-                    {incident.site.name} · {dateTime(incident.occurredAt)}
-                  </p>
-                  <p className="whitespace-pre-wrap break-words">
-                    {incident.clientNote ?? 'Sin nota para el cliente.'}
-                  </p>
-                  <IncidentPhotos id={incident.id} count={incident.photoCount} />
-                </CardContent>
-              </Card>
-            ))}
-            {incidents.data && incidents.data.total > 0 && (
-              <Pagination
-                page={incidentPage}
-                pageSize={incidentPageSize}
-                total={incidents.data.total}
-                shown={incidents.data.items.length}
-                label="incidentes"
-                onPage={setIncidentPage}
-                onPageSize={(size) => {
-                  setIncidentPageSize(size);
-                  setIncidentPage(1);
-                }}
-              />
-            )}
-          </section>
-          <section aria-label="Emergencias" className="space-y-3">
-            <h2 className="t-headline">Emergencias</h2>
-            {emergencies.isPending && <p role="status">Cargando emergencias…</p>}
-            {emergencies.error && (
-              <Alert role="alert">
-                No se pudieron cargar las emergencias.{' '}
-                <Button variant="outline" onClick={() => void emergencies.refetch()}>
-                  Reintentar emergencias
-                </Button>
-              </Alert>
-            )}
-            {emergencies.data?.total === 0 && (
-              <EmptyState
-                title="Sin emergencias"
-                description="No hay emergencias resueltas en el período elegido."
-              />
-            )}
-            {emergencies.data && emergencies.data.total > 0 && (
-              <>
-                <div className="overflow-x-auto border-[1.5px] border-input">
-                  <DataTable
-                    label="Emergencias"
-                    sortable={false}
-                    rows={numbered(emergencies.data.items)}
-                    getRowId={(row) => row.id}
-                    columns={[
-                      {
-                        id: 'when',
-                        header: 'Fecha',
-                        width: 184,
-                        className: 'tabular-nums',
-                        cell: (row) => dateTime(row.triggeredAt),
-                      },
-                      { id: 'site', header: 'Predio', cell: (row) => row.site.name },
-                      {
-                        id: 'response',
-                        header: 'Respuesta de la empresa',
-                        width: 260,
-                        className: 'tabular-nums',
-                        cell: (row) => durationText(row.responseTimeMs),
-                      },
-                    ]}
-                  />
-                </div>
-                <Pagination
-                  page={emergencyPage}
-                  pageSize={emergencyPageSize}
-                  total={emergencies.data.total}
-                  shown={emergencies.data.items.length}
-                  label="emergencias"
-                  onPage={setEmergencyPage}
-                  onPageSize={(size) => {
-                    setEmergencyPageSize(size);
-                    setEmergencyPage(1);
+          <PortalKpis
+            report={data}
+            incidents={incidents.data}
+            emergencies={emergencies.data}
+            onIncidents={() => {
+              showNovedades('incidentes');
+            }}
+            onEmergencies={() => {
+              showNovedades('emergencias');
+            }}
+          />
+          {data.totals.evaluated === 0 ? (
+            <EmptyState
+              title="Sin rondas evaluadas"
+              description="Probá otro período o predio; las rondas en verificación aún no cuentan en el porcentaje."
+            />
+          ) : (
+            <section aria-labelledby="cumplimiento-title" className="space-y-3">
+              <h2 id="cumplimiento-title" className="t-headline">
+                Cumplimiento
+              </h2>
+              <div className="grid min-w-0 gap-4 lg:grid-cols-3 [&>section]:rounded-md [&>section]:border [&>section]:border-border [&>section]:bg-card">
+                <ComplianceChart
+                  className="lg:col-span-2"
+                  title="Evolución diaria (tocá un día para ver sus rondas)"
+                  percentage
+                  evolution
+                  rows={data.daily.map((row) => ({
+                    id: row.date,
+                    name: row.date,
+                    value: row.totals.percentage,
+                  }))}
+                  onSelect={(date) => {
+                    setDay(date);
+                    dayPaging.onPage(1);
                   }}
                 />
-              </>
-            )}
-          </section>
+                <ComplianceChart
+                  title={
+                    filters.predio
+                      ? 'Cumplimiento del predio'
+                      : 'Por predio, del más bajo al más alto'
+                  }
+                  percentage
+                  rows={[...data.bySite]
+                    .sort(
+                      (a, b) =>
+                        (a.totals.percentage ?? Infinity) - (b.totals.percentage ?? Infinity),
+                    )
+                    .map((row) => ({
+                      id: row.site.id,
+                      name: row.site.name,
+                      value: row.totals.percentage,
+                      tone: percentageTone(row.totals.percentage),
+                    }))}
+                  onSelect={
+                    filters.predio
+                      ? undefined
+                      : (predio) => {
+                          apply({ ...filters, predio });
+                        }
+                  }
+                />
+              </div>
+            </section>
+          )}
+          <PortalNovedades
+            tab={tab}
+            onTab={setTab}
+            incidents={incidents}
+            emergencies={emergencies}
+            incidentPage={incidentPaging}
+            emergencyPage={emergencyPaging}
+            timezone={timezone}
+          />
+          <PortalDaySheet
+            day={day}
+            onClose={() => {
+              setDay(null);
+            }}
+            detail={detail}
+            paging={dayPaging}
+            timezone={timezone}
+          />
         </>
       )}
     </div>
