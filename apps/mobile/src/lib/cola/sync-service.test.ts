@@ -1265,6 +1265,32 @@ describe('SyncService (HU-13)', () => {
       expect((await getSyncSnapshot()).notice).toContain('Estructura no válida');
     });
 
+    it('tras descartar un registro por 400 reinicia la espera creciente', async () => {
+      const first = '00000000-0000-4000-8000-000000000001';
+      await addCheckpointEvent(first, '2026-10-14T08:30:00.000Z');
+      sendBatchMock.mockRejectedValueOnce(new TypeError('Network request failed'));
+      await processSyncQueue();
+      sendBatchMock.mockRejectedValueOnce(new TypeError('Network request failed'));
+      await processSyncQueue();
+      expect(timersScheduled.map((t) => t.ms)).toEqual([5000, 10000]);
+
+      sendBatchMock.mockRejectedValueOnce(new ApiError('Inválido', 400, { message: 'Inválido' }));
+      await processSyncQueue();
+      await addCheckpointEvent('00000000-0000-4000-8000-000000000002', '2026-10-14T08:31:00.000Z');
+      sendBatchMock.mockRejectedValueOnce(new TypeError('Network request failed'));
+      await processSyncQueue();
+
+      expect(timersScheduled.at(-1)!.ms).toBe(5000);
+    });
+
+    it('un payload JSON que es un arreglo no cuenta como respuesta de la API', async () => {
+      await addCheckpointEvent('00000000-0000-4000-8000-000000000001', '2026-10-14T08:30:00.000Z');
+      sendBatchMock.mockRejectedValueOnce(new ApiError('Raro', 400, []));
+      await processSyncQueue();
+      expect(await repo.countPendingEvents()).toBe(1);
+      expect(timersScheduled).toHaveLength(1);
+    });
+
     it('un registro que no pasa el esquema local se descarta en vez de trabar la cola', async () => {
       const id = '00000000-0000-4000-8000-000000000001';
       await addCheckpointEvent(id, '2026-10-14T08:30:00.000Z');

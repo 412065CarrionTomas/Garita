@@ -108,9 +108,33 @@ it('si el servidor rechaza lo enviado no dice "enviados", ni siquiera al descart
   jest.mocked(getSyncSnapshot).mockResolvedValue({ ...snapshot, notice: 'Turno anulado.' });
   const user = userEvent.setup();
   await user.press(screen.getByRole('button', { name: 'Enviar ahora' }));
-  expect(await screen.findByText(/El servidor rechazó registros/)).toBeTruthy();
+  expect(await screen.findByText('Turno anulado.')).toBeTruthy();
+  // El aviso rojo ya lo cuenta: no se repite en amarillo.
+  expect(screen.queryByText(/El servidor rechazó registros/)).toBeNull();
   expect(screen.queryByText('Registros enviados.')).toBeNull();
 
   await user.press(screen.getByRole('button', { name: 'Entendido' }));
   expect(screen.queryByText('Registros enviados.')).toBeNull();
+});
+
+it('un rechazo sin aviso se informa en amarillo', async () => {
+  givenQueue([event]);
+  jest.mocked(processSyncQueue).mockResolvedValue({
+    processed: 1,
+    batchesSent: 1,
+    success: true,
+    rejected: 1,
+  });
+  const screen = await render(<SendScreen />);
+  await screen.findByText('Escaneo de punto');
+  await userEvent.setup().press(screen.getByRole('button', { name: 'Enviar ahora' }));
+  expect(await screen.findByText(/El servidor rechazó registros/)).toBeTruthy();
+});
+
+it('si entra con un aviso activo no dice "Todo enviado"', async () => {
+  givenQueue([]);
+  jest.mocked(getSyncSnapshot).mockResolvedValue({ ...snapshot, notice: 'Turno anulado.' });
+  const screen = await render(<SendScreen />);
+  expect(await screen.findByText('Nada pendiente')).toBeTruthy();
+  expect(screen.queryByText('Todo enviado')).toBeNull();
 });

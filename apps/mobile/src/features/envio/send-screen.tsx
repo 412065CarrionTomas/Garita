@@ -127,7 +127,8 @@ export function SendScreen() {
           Registros enviados.
         </Banner>
       ) : null}
-      {result === 'rejected' ? (
+      {/* Con aviso, el banner rojo ya cuenta lo mismo. */}
+      {result === 'rejected' && !snapshot?.notice ? (
         <Banner tone="warning" accessibilityLiveRegion="polite">
           El servidor rechazó registros: quedaron guardados en el celular.
         </Banner>
@@ -146,7 +147,9 @@ export function SendScreen() {
       ) : null}
       {events.length === 0 ? (
         <View style={[styles.empty, { borderColor: colors.border }]}>
-          <Text variant="heading">{result === 'rejected' ? 'Nada pendiente' : 'Todo enviado'}</Text>
+          <Text variant="heading">
+            {result === 'rejected' || snapshot?.notice ? 'Nada pendiente' : 'Todo enviado'}
+          </Text>
           <Text color="mutedForeground">No hay registros pendientes en este celular.</Text>
         </View>
       ) : (

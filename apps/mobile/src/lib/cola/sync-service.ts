@@ -185,7 +185,7 @@ const RECONCILE_INTERVAL_MS = 60_000;
 function garitaCode(error: unknown): string | null {
   if (!(error instanceof ApiError)) return null;
   const payload = error.payload;
-  if (typeof payload !== 'object' || payload === null) return null;
+  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return null;
   return 'code' in payload && typeof payload.code === 'string' ? payload.code : '';
 }
 
@@ -491,6 +491,12 @@ export async function processSyncQueue(): Promise<{
           for (const event of batchSlice) await rejectEvent(repo, event, message);
           rejected += batchSlice.length;
           batchLimit = SYNC_BATCH_MAX_EVENTS;
+          // El servidor respondió: un reintento por un error anterior ya no hace falta.
+          consecutiveFailures = 0;
+          if (retryTimerId !== null) {
+            d.clearTimeout(retryTimerId);
+            retryTimerId = null;
+          }
           continue;
         }
         const status = error instanceof ApiError ? error.status : undefined;
