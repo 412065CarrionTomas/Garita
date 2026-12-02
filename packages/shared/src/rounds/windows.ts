@@ -17,7 +17,8 @@ export interface ShiftWindowResult {
 }
 
 export function defaultGraceMinutes(frequencyMinutes: number): number {
-  return Math.min(15, frequencyMinutes / 2);
+  // Entera: la gracia se guarda en minutos enteros (con 15 o una frecuencia impar, la mitad no lo es).
+  return Math.min(15, Math.floor(frequencyMinutes / 2));
 }
 
 export function validateWindowConfig(
@@ -47,7 +48,7 @@ export function validateWindowConfig(
   if (config.graceMinutes > config.frequencyMinutes / 2) {
     errors.push({
       field: 'graceMinutes',
-      message: `La gracia puede ser, como máximo, ${config.frequencyMinutes / 2} minutos: la mitad de la frecuencia.`,
+      message: `La gracia puede ser, como máximo, ${Math.floor(config.frequencyMinutes / 2)} minutos: la mitad de la frecuencia.`,
     });
   }
   if (!isLocalTime(config.windowStartLocal) || !isLocalTime(config.windowEndLocal)) {
@@ -61,7 +62,7 @@ export function validateWindowConfig(
       const suggested = suggestedFrequencies(span);
       errors.push({
         field: 'frequencyMinutes',
-        message: `La franja dura ${formatSpan(span)}: la frecuencia tiene que dividirla en partes iguales${
+        message: `La franja dura ${formatDuration(span)}: la frecuencia tiene que dividirla en partes iguales${
           suggested.length ? ` (por ejemplo, ${suggested.join(', ')} minutos)` : ''
         }.`,
       });
@@ -85,11 +86,13 @@ export function suggestedFrequencies(spanMinutes: number): number[] {
   return result;
 }
 
-function formatSpan(spanMinutes: number): string {
-  const hours = Math.floor(spanMinutes / 60);
-  const rest = spanMinutes % 60;
-  if (!hours) return `${rest} minutos`;
-  return rest ? `${hours} h ${rest} min` : `${hours} horas`;
+/** Duración legible: "45 minutos", "1 hora", "8 horas", "1 h 30 min". */
+export function formatDuration(totalMinutes: number): string {
+  const hours = Math.floor(totalMinutes / 60);
+  const rest = totalMinutes % 60;
+  if (!hours) return `${rest} ${rest === 1 ? 'minuto' : 'minutos'}`;
+  if (rest) return `${hours} h ${rest} min`;
+  return `${hours} ${hours === 1 ? 'hora' : 'horas'}`;
 }
 
 function isLocalTime(value: string): boolean {
@@ -100,6 +103,25 @@ function minutes(value: string): number {
   const hours = Number(value.slice(0, 2));
   const mins = Number(value.slice(3, 5));
   return hours * 60 + mins;
+}
+
+// Crear un Intl.DateTimeFormat es caro y la planilla convierte miles de horas por pedido.
+const zoneFormatters = new Map<string, Intl.DateTimeFormat>();
+function zoneFormatter(timezone: string): Intl.DateTimeFormat {
+  let formatter = zoneFormatters.get(timezone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
+    zoneFormatters.set(timezone, formatter);
+  }
+  return formatter;
 }
 
 export function localDateTimeToUtc(date: string, minuteOfDay: number, timezone: string): Date {
@@ -117,15 +139,7 @@ export function localDateTimeToUtc(date: string, minuteOfDay: number, timezone: 
     minute % 60,
   );
   let guess = target;
-  const formatter = new Intl.DateTimeFormat('en-CA', {
-    timeZone: timezone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  });
+  const formatter = zoneFormatter(timezone);
   for (let attempt = 0; attempt < 4; attempt += 1) {
     const parts = Object.fromEntries(
       formatter.formatToParts(new Date(guess)).map((part) => [part.type, part.value]),

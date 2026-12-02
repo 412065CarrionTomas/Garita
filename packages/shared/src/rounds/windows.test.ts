@@ -1,6 +1,7 @@
 import {
   computeRoundWindows,
   defaultGraceMinutes,
+  formatDuration,
   localDateTimeToUtc,
   previewWindows,
   suggestedFrequencies,
@@ -54,6 +55,8 @@ describe('round windows', () => {
   it('sets the default grace', () => {
     expect(defaultGraceMinutes(120)).toBe(15);
     expect(defaultGraceMinutes(20)).toBe(10);
+    // Entera: la gracia se guarda en minutos enteros.
+    expect(defaultGraceMinutes(15)).toBe(7);
   });
   it('associates window validation messages with their input fields', () => {
     expect(
@@ -114,6 +117,9 @@ describe('round windows', () => {
       expect(windowSpanMinutes('22:00', '06:00')).toBe(480);
       expect(windowSpanMinutes('06:00', '06:00')).toBe(1440);
       expect(suggestedFrequencies(90)).toEqual([90, 45, 30, 15]);
+      expect(formatDuration(60)).toBe('1 hora');
+      expect(formatDuration(90)).toBe('1 h 30 min');
+      expect(formatDuration(45)).toBe('45 minutos');
     });
   });
 });

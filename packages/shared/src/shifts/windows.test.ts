@@ -5,6 +5,7 @@ import {
   findUncoveredWindows,
   hasWindowInShift,
   misalignedBorders,
+  replacementMidWindow,
 } from './windows';
 
 const round = {
@@ -203,6 +204,54 @@ it('cuenta las vueltas pendientes que no terminan en ningún turno con la ronda'
       new Date('2026-10-13T21:00:00.000Z'),
     ),
   ).toBe(4);
+});
+
+it('no cuenta las fechas cuyas vueltas ya terminaron todas', () => {
+  const config = {
+    windowStartLocal: '00:00',
+    windowEndLocal: '00:00',
+    frequencyMinutes: 60,
+    timezone: 'America/Argentina/Buenos_Aires',
+  };
+  const later = new Date('2026-10-20T00:00:00.000Z');
+  expect(countWindowsWithoutShift([{ id: 'r', config }], [], ['2026-10-13'], later)).toBe(0);
+});
+
+describe('vuelta empezada al entrar el reemplazo', () => {
+  const rounds = [
+    {
+      name: 'Perímetro',
+      config: {
+        windowStartLocal: '00:00',
+        windowEndLocal: '00:00',
+        frequencyMinutes: 60,
+        timezone: 'America/Argentina/Buenos_Aires',
+      },
+    },
+  ];
+  // Turno hasta las 14:00 locales.
+  const endsAt = '2026-10-13T17:00:00.000Z';
+
+  it('da los minutos enteros que le quedan, sin contar los segundos', () => {
+    expect(replacementMidWindow(rounds, { startsAt: '2026-10-13T13:20:45.000Z', endsAt })).toEqual({
+      roundName: 'Perímetro',
+      label: '10:00–11:00',
+      minutesLeft: 40,
+    });
+    // 10:00:15 es, al minuto, el borde de la vuelta: no la parte.
+    expect(
+      replacementMidWindow(rounds, { startsAt: '2026-10-13T13:00:15.000Z', endsAt }),
+    ).toBeUndefined();
+  });
+
+  it('ignora la vuelta que termina después del turno', () => {
+    expect(
+      replacementMidWindow(rounds, {
+        startsAt: '2026-10-13T13:10:00.000Z',
+        endsAt: '2026-10-13T13:30:00.000Z',
+      }),
+    ).toBeUndefined();
+  });
 });
 
 it('cuenta en un turno nocturno la ronda que empieza después de medianoche', () => {
