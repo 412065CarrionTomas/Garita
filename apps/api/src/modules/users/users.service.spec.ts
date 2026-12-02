@@ -60,14 +60,14 @@ describe('UsersService invitation lifecycle', () => {
 
   it('busca cada palabra en nombre, correo o legajo y filtra envíos fallidos', async () => {
     // Conteos: activos, pendientes (incluye fallidos), fallidos, desactivados.
-    for (const n of [12, 7, 6, 1]) db.user.count.mockResolvedValueOnce(n);
+    for (const n of [12, 17, 16, 1]) db.user.count.mockResolvedValueOnce(n);
     db.user.findMany.mockResolvedValue([]);
     const page = await service.list({
       buscar: ' bruno  paz ',
       estado: 'invitation_failed',
       orden: 'nombre',
       pagina: 2,
-      porPagina: 5,
+      porPagina: 10,
     });
     const args = (db.user.findMany.mock.calls as unknown[][])[0]?.[0] as {
       where: { AND: { OR: object[] }[]; status: string; invitations: object };
@@ -83,12 +83,12 @@ describe('UsersService invitation lifecycle', () => {
     expect(args.where.invitations).toEqual({
       some: { sendStatus: 'failed', usedAt: null, replacedAt: null },
     });
-    expect(args).toMatchObject({ skip: 5, take: 5 });
+    expect(args).toMatchObject({ skip: 10, take: 10 });
     expect(args.orderBy[0]).toEqual({ firstName: 'asc' });
     expect(page).toMatchObject({
-      total: 6,
+      total: 16,
       paginas: 2,
-      resumen: { active: 12, invitation_pending: 7, invitation_failed: 6, deactivated: 1 },
+      resumen: { active: 12, invitation_pending: 17, invitation_failed: 16, deactivated: 1 },
     });
   });
 
