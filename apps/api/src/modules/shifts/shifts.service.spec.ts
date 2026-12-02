@@ -457,6 +457,34 @@ describe('weekly shift board', () => {
   );
   const user = { userId: 'u', companyId: 'company', role: 'admin', status: 'active' } as const;
 
+  it('covers the last night of the week with the next Monday shift, outside the grid', async () => {
+    const [night, early, live] = (await findMany.getMockImplementation()?.()) as unknown[];
+    findMany.mockResolvedValueOnce([
+      night,
+      early,
+      live,
+      // Domingo de 22:00 a 00:00 y lunes siguiente de 00:00 a 06:00 (otra semana).
+      shift({
+        id: 'sunday',
+        startsAt: new Date('2026-11-30T01:00:00Z'),
+        endsAt: new Date('2026-11-30T03:00:00Z'),
+        serviceDate: new Date('2026-11-29T00:00:00Z'),
+      }),
+      shift({
+        id: 'monday',
+        startsAt: new Date('2026-11-30T03:00:00Z'),
+        endsAt: new Date('2026-11-30T09:00:00Z'),
+        serviceDate: new Date('2026-11-30T00:00:00Z'),
+      }),
+    ]);
+    const board = await service.board({}, user);
+    const barrio = board.sites.find((site) => site.name === 'Barrio');
+    expect(barrio?.days[6]?.map((item) => item.id)).toEqual(['sunday']);
+    expect(barrio?.days.flat().map((item) => item.id)).not.toContain('monday');
+    // Las vueltas del domingo que terminan el lunes las cubre el turno del lunes: siguen siendo 12.
+    expect(board.summary).toMatchObject({ total: 4, windowsWithoutShift: 12 });
+  });
+
   it('places a night shift on its start day, keeps empty sites and splits gaps by action', async () => {
     const board = await service.board({}, user);
     expect(board.today).toBe('2026-11-26');
