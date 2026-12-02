@@ -55,8 +55,41 @@ export function validateWindowConfig(
       errors.push({ field: 'windowStartLocal', message: 'La hora debe tener formato HH:mm.' });
     if (!isLocalTime(config.windowEndLocal))
       errors.push({ field: 'windowEndLocal', message: 'La hora debe tener formato HH:mm.' });
+  } else if (!errors.some((error) => error.field === 'frequencyMinutes')) {
+    const span = windowSpanMinutes(config.windowStartLocal, config.windowEndLocal);
+    if (span % config.frequencyMinutes !== 0) {
+      const suggested = suggestedFrequencies(span);
+      errors.push({
+        field: 'frequencyMinutes',
+        message: `La franja dura ${formatSpan(span)}: la frecuencia tiene que dividirla en partes iguales${
+          suggested.length ? ` (por ejemplo, ${suggested.join(', ')} minutos)` : ''
+        }.`,
+      });
+    }
   }
   return errors;
+}
+
+/** Minutos de la franja; si el fin no es posterior al inicio, cruza la medianoche (inicio == fin: 24 h). */
+export function windowSpanMinutes(windowStartLocal: string, windowEndLocal: string): number {
+  const start = minutes(windowStartLocal);
+  const end = minutes(windowEndLocal);
+  return (end <= start ? end + 1440 : end) - start;
+}
+
+/** Frecuencias que dividen la franja: múltiplos de 15 entre 15 y 240, como mucho 4, de mayor a menor. */
+export function suggestedFrequencies(spanMinutes: number): number[] {
+  const result: number[] = [];
+  for (let frequency = 240; frequency >= 15 && result.length < 4; frequency -= 15)
+    if (spanMinutes % frequency === 0) result.push(frequency);
+  return result;
+}
+
+function formatSpan(spanMinutes: number): string {
+  const hours = Math.floor(spanMinutes / 60);
+  const rest = spanMinutes % 60;
+  if (!hours) return `${rest} minutos`;
+  return rest ? `${hours} h ${rest} min` : `${hours} horas`;
 }
 
 function isLocalTime(value: string): boolean {
@@ -126,10 +159,10 @@ export function computeRoundWindows(
     throw new Error('La fecha debe tener formato YYYY-MM-DD.');
   if (!(config.frequencyMinutes > 0)) throw new Error('La frecuencia debe ser mayor a 0.');
   const start = minutes(config.windowStartLocal);
-  const end = minutes(config.windowEndLocal);
-  const duration = (end <= start ? end + 1440 : end) - start;
+  const duration = windowSpanMinutes(config.windowStartLocal, config.windowEndLocal);
   const result: RoundWindow[] = [];
   for (let offset = 0; offset < duration; offset += config.frequencyMinutes) {
+    // El recorte solo afecta a rondas anteriores a la regla de franja divisible.
     const windowEnd = Math.min(offset + config.frequencyMinutes, duration);
     result.push({
       ...config,
@@ -143,8 +176,7 @@ export function computeRoundWindows(
 
 export function previewWindows(config: Omit<RoundWindowConfig, 'timezone'>): string[] {
   const start = minutes(config.windowStartLocal);
-  const end = minutes(config.windowEndLocal);
-  const duration = (end <= start ? end + 1440 : end) - start;
+  const duration = windowSpanMinutes(config.windowStartLocal, config.windowEndLocal);
   const labels: string[] = [];
   if (!(config.frequencyMinutes > 0)) return labels;
   for (let offset = 0; offset < duration; offset += config.frequencyMinutes)

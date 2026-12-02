@@ -3,7 +3,9 @@ import {
   defaultGraceMinutes,
   localDateTimeToUtc,
   previewWindows,
+  suggestedFrequencies,
   validateWindowConfig,
+  windowSpanMinutes,
   windowsForShift,
 } from './windows';
 
@@ -73,5 +75,45 @@ describe('round windows', () => {
       { field: 'windowStartLocal', message: 'La hora debe tener formato HH:mm.' },
       { field: 'windowEndLocal', message: 'La hora debe tener formato HH:mm.' },
     ]);
+  });
+
+  describe('franja divisible por la frecuencia', () => {
+    const config = (windowStartLocal: string, windowEndLocal: string, frequencyMinutes: number) =>
+      validateWindowConfig({ windowStartLocal, windowEndLocal, frequencyMinutes, graceMinutes: 0 });
+
+    it('acepta franjas que la frecuencia divide en partes iguales', () => {
+      expect(config('06:00', '14:00', 60)).toEqual([]);
+      expect(config('22:00', '06:00', 120)).toEqual([]);
+      expect(config('00:00', '00:00', 90)).toEqual([]);
+    });
+
+    it('rechaza la frecuencia que deja una última vuelta más corta y sugiere frecuencias válidas', () => {
+      expect(config('06:00', '14:00', 90)).toEqual([
+        {
+          field: 'frequencyMinutes',
+          message:
+            'La franja dura 8 horas: la frecuencia tiene que dividirla en partes iguales (por ejemplo, 240, 120, 60, 30 minutos).',
+        },
+      ]);
+      expect(config('00:00', '00:00', 100)).toHaveLength(1);
+    });
+
+    it('no suma el error de la franja si una hora o la frecuencia ya son inválidas', () => {
+      expect(config('6:00', '14:00', 90)).toEqual([
+        { field: 'windowStartLocal', message: 'La hora debe tener formato HH:mm.' },
+      ]);
+      expect(config('06:00', '14:00', 10)).toEqual([
+        {
+          field: 'frequencyMinutes',
+          message: 'La frecuencia debe estar entre 15 minutos y 24 horas.',
+        },
+      ]);
+    });
+
+    it('calcula la franja cruzando la medianoche y sugiere múltiplos de 15', () => {
+      expect(windowSpanMinutes('22:00', '06:00')).toBe(480);
+      expect(windowSpanMinutes('06:00', '06:00')).toBe(1440);
+      expect(suggestedFrequencies(90)).toEqual([90, 45, 30, 15]);
+    });
   });
 });

@@ -53,6 +53,39 @@ export function hasWindowInShift(
   );
 }
 
+export interface MisalignedBorder {
+  border: 'start' | 'end';
+  /** La ventana que el borde deja partida. */
+  window: RoundWindow;
+  /** Bordes de la ventana: las dos horas a las que se puede mover el borde del turno. */
+  previousBorderUtc: string;
+  nextBorderUtc: string;
+}
+
+/** Bordes del turno que caen estrictamente dentro de una ventana de la ronda (como mucho uno por borde). */
+export function misalignedBorders(
+  config: RoundWindowConfig,
+  shift: { startsAt: string; endsAt: string },
+): MisalignedBorder[] {
+  const windows = roundWindowsAroundShift(config, shift);
+  const result: MisalignedBorder[] = [];
+  for (const border of ['start', 'end'] as const) {
+    const instant = Date.parse(border === 'start' ? shift.startsAt : shift.endsAt);
+    const window = windows.find(
+      (candidate) =>
+        Date.parse(candidate.startUtc) < instant && instant < Date.parse(candidate.endUtc),
+    );
+    if (window)
+      result.push({
+        border,
+        window,
+        previousBorderUtc: window.startUtc,
+        nextBorderUtc: window.endUtc,
+      });
+  }
+  return result;
+}
+
 /** Assigns a window to the shift active at its end; an exact shift end is included. */
 export function assignWindowsToShifts(
   windows: readonly RoundWindow[],
@@ -78,6 +111,37 @@ export function assignWindowsToShifts(
       })[0];
     return { window, shiftId: shift?.id ?? null, notEvaluable: !shift };
   });
+}
+
+/**
+ * Ventanas de las rondas que empiezan en esas fechas, todavía no terminadas, que no terminan en
+ * ningún turno vigente con la ronda asignada: horas de ronda que nadie va a hacer.
+ */
+export function countWindowsWithoutShift(
+  rounds: readonly { id: string; config: RoundWindowConfig }[],
+  shifts: readonly ShiftWindowSource[],
+  dates: readonly string[],
+  now: Date,
+): number {
+  let count = 0;
+  for (const round of rounds) {
+    const own = shifts.filter(
+      (shift) =>
+        shift.status !== 'cancelled' &&
+        shift.status !== 'cancelled_by_suspension' &&
+        (shift.roundIds ?? []).includes(round.id),
+    );
+    for (const date of dates)
+      for (const window of computeRoundWindows(date, round.config)) {
+        const end = Date.parse(window.endUtc);
+        if (end <= now.getTime()) continue;
+        if (
+          !own.some((shift) => Date.parse(shift.startsAt) < end && end <= Date.parse(shift.endsAt))
+        )
+          count += 1;
+      }
+  }
+  return count;
 }
 
 /** Finds windows that start during a shift but whose end is not covered by a same-round shift. */

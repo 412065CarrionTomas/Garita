@@ -17,6 +17,8 @@ export const roundInputSchema = z
     allowStraight: z.boolean().optional(),
     /** El supervisor aceptó dejar turnos programados sin ventanas de esta ronda. */
     allowShiftsWithoutWindows: z.boolean().optional(),
+    /** El supervisor aceptó que turnos programados queden cortando una ventana; los corrige después. */
+    allowMisalignedShifts: z.boolean().optional(),
     /** Sin perfil (o null): la ronda usa la velocidad del predio. */
     speedProfile: speedProfileSchema.nullish(),
     /** Solo con el perfil personalizado; los demás usan su velocidad por defecto. */
@@ -58,6 +60,12 @@ export const shiftsWithoutWindowsErrorSchema = z.object({
   shifts: z.array(z.object({ startsAt: z.iso.datetime(), endsAt: z.iso.datetime() })),
 });
 export type ShiftsWithoutWindows = z.infer<typeof shiftsWithoutWindowsErrorSchema>;
+
+/** Cuerpo del 422 al editar franja o frecuencia: turnos alineados quedarían cortando una ventana. */
+export const shiftsMisalignedErrorSchema = shiftsWithoutWindowsErrorSchema.extend({
+  code: z.literal('SHIFTS_MISALIGNED'),
+});
+export type ShiftsMisaligned = z.infer<typeof shiftsMisalignedErrorSchema>;
 
 export const previewRoundSchema = z
   .object({
