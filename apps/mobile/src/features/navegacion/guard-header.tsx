@@ -22,11 +22,14 @@ export function GuardHeader({ shiftId }: { shiftId: string | null }) {
     TAB_ROOTS.includes(pathname) || (Boolean(shiftId) && pathname === `/turno/${shiftId}`);
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(0);
+  const [notice, setNotice] = useState(false);
   useEffect(() => {
     let mounted = true;
     const refresh = () =>
       void getSyncSnapshot().then((snapshot) => {
-        if (mounted) setPending(snapshot.pendingCount);
+        if (!mounted) return;
+        setPending(snapshot.pendingCount);
+        setNotice(snapshot.notice !== null);
       });
     refresh();
     const unsubscribe = subscribeSyncState(refresh);
@@ -64,16 +67,24 @@ export function GuardHeader({ shiftId }: { shiftId: string | null }) {
             <Icon name="back" size={24} />
           </Pressable>
         )}
-        {pending > 0 && (
+        {(pending > 0 || notice) && (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`${pending} registros por enviar. Ver envíos`}
+            accessibilityLabel={
+              notice
+                ? 'Hay un aviso sobre tu turno. Ver envíos'
+                : `${pending} registros por enviar. Ver envíos`
+            }
             onPress={() => {
               if (pathname !== '/envio') router.push('/envio');
             }}
             style={styles.touch}
           >
-            <Badge tone="warning" variant="dashed" label={`${pending} por enviar`} />
+            {notice ? (
+              <Badge tone="danger" label="Aviso del turno" />
+            ) : (
+              <Badge tone="warning" variant="dashed" label={`${pending} por enviar`} />
+            )}
           </Pressable>
         )}
       </View>

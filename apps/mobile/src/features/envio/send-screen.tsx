@@ -4,7 +4,12 @@ import { radius, space } from '@garita/tokens';
 import type { PendingFieldEvent } from '@garita/shared';
 import { Badge, Banner, Button, Screen, Text, useTheme } from '@/ui';
 import { createDefaultFieldRepository } from '@/lib/db/database';
-import { getSyncSnapshot, processSyncQueue, subscribeSyncState } from '@/lib/cola';
+import {
+  dismissSyncNotice,
+  getSyncSnapshot,
+  processSyncQueue,
+  subscribeSyncState,
+} from '@/lib/cola';
 import type { SyncStateSnapshot } from '@/lib/cola';
 
 const TYPE_LABELS: Record<string, string> = {
@@ -79,12 +84,27 @@ export function SendScreen() {
         <Text variant="title">Para enviar</Text>
         <Text color="mutedForeground">Se guardan en el celular hasta tener señal.</Text>
       </View>
+      {snapshot?.notice ? (
+        <Banner
+          tone="danger"
+          action={
+            <Button variant="outline" label="Entendido" onPress={() => void dismissSyncNotice()} />
+          }
+        >
+          {snapshot.notice}
+        </Banner>
+      ) : null}
       {snapshot?.isOffline ? (
         <Banner tone="info" role="text">
           Sin señal: los registros esperan en el celular y se reintentan solos.
         </Banner>
+      ) : snapshot?.serverUnreachable ? (
+        <Banner tone="warning" role="text">
+          Hay señal, pero no se pudo conectar con el servidor de Garita. Se reintenta solo; si
+          sigue, avisale a tu supervisor.
+        </Banner>
       ) : null}
-      {result === 'sent' ? (
+      {result === 'sent' && !snapshot?.notice ? (
         <Banner tone="success" accessibilityLiveRegion="polite">
           Registros enviados.
         </Banner>
@@ -94,7 +114,7 @@ export function SendScreen() {
           Sin señal: no se pudo enviar. Se reintenta solo.
         </Banner>
       ) : null}
-      {result === 'busy' || result === 'error' ? (
+      {result === 'busy' || (result === 'error' && !snapshot?.serverUnreachable) ? (
         <Banner tone="warning" accessibilityLiveRegion="polite">
           {result === 'busy'
             ? 'Ya hay un envío en curso.'

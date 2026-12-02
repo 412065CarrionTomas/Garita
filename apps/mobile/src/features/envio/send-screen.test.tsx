@@ -1,10 +1,11 @@
 import { render, userEvent } from '@testing-library/react-native';
 import { createDefaultFieldRepository } from '@/lib/db/database';
-import { getSyncSnapshot, processSyncQueue } from '@/lib/cola';
+import { dismissSyncNotice, getSyncSnapshot, processSyncQueue } from '@/lib/cola';
 import { SendScreen } from './send-screen';
 
 jest.mock('@/lib/db/database', () => ({ createDefaultFieldRepository: jest.fn() }));
 jest.mock('@/lib/cola', () => ({
+  dismissSyncNotice: jest.fn(async () => undefined),
   getSyncSnapshot: jest.fn(),
   processSyncQueue: jest.fn(),
   subscribeSyncState: jest.fn(() => () => undefined),
@@ -17,7 +18,14 @@ const event = {
   occurredAtDevice: '2026-10-13T21:03:00.000Z',
   createdAt: '2026-10-13T21:03:01.000Z',
 };
-const snapshot = { isSyncing: false, isOffline: false, pendingCount: 1, lastSyncAt: null };
+const snapshot = {
+  isSyncing: false,
+  isOffline: false,
+  serverUnreachable: false,
+  pendingCount: 1,
+  lastSyncAt: null,
+  notice: null,
+};
 
 function givenQueue(events: unknown[]) {
   jest
@@ -62,4 +70,23 @@ it.each([
   await userEvent.setup().press(screen.getByRole('button', { name: 'Enviar ahora' }));
   expect(await screen.findByText(message)).toBeOnTheScreen();
   expect(screen.queryByText(/Sin señal:/)).toBeNull();
+});
+
+it('con señal y sin servidor no dice "sin señal"', async () => {
+  givenQueue([event]);
+  jest.mocked(getSyncSnapshot).mockResolvedValue({ ...snapshot, serverUnreachable: true });
+  const screen = await render(<SendScreen />);
+  expect(await screen.findByText(/Hay señal, pero no se pudo conectar/)).toBeTruthy();
+  expect(screen.queryByText(/Sin señal:/)).toBeNull();
+});
+
+it('muestra el aviso del turno rechazado y deja descartarlo', async () => {
+  givenQueue([]);
+  jest
+    .mocked(getSyncSnapshot)
+    .mockResolvedValue({ ...snapshot, notice: 'El turno fue cancelado.' });
+  const screen = await render(<SendScreen />);
+  expect(await screen.findByText('El turno fue cancelado.')).toBeTruthy();
+  await userEvent.setup().press(screen.getByRole('button', { name: 'Entendido' }));
+  expect(dismissSyncNotice).toHaveBeenCalled();
 });

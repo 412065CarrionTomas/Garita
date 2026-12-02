@@ -1,5 +1,6 @@
 import { AppState, type AppStateStatus } from 'react-native';
 import * as Network from 'expo-network';
+import { z } from 'zod';
 import {
   computeSyncedUntil,
   checkpointRecordResponseSchema,
@@ -19,6 +20,7 @@ import {
   type LocalPanicAlert,
 } from '@/lib/db/database';
 import { prepareEventClocks, saveTimeReference } from '@/lib/clock/clock';
+import { ApiError, apiGet } from '@/lib/api-client';
 import { sendConnectionNotice, sendSyncBatch } from './api';
 import { computeSyncBackoff } from './backoff';
 import { deleteShiftCredential, getShiftCredentialToken } from './credential';
@@ -30,8 +32,12 @@ import { blockPanicAfterClose, isPanicAfterLocalClose } from '@/features/panico/
 export interface SyncStateSnapshot {
   isSyncing: boolean;
   isOffline: boolean;
+  /** Hay señal pero el servidor no respondió el último envío (caído, inalcanzable o 5xx). */
+  serverUnreachable: boolean;
   pendingCount: number;
   lastSyncAt: string | null;
+  /** Aviso al vigilador cuando el servidor dio por terminado o rechazó el turno del celular. */
+  notice: string | null;
 }
 
 export interface SyncServiceDependencies {
@@ -46,6 +52,8 @@ export interface SyncServiceDependencies {
   ): Promise<ConnectionNoticeResponse>;
   getCredentialToken(): Promise<string | null>;
   deleteCredential(): Promise<void>;
+  /** Estado del turno en el servidor; 403/404 si ya no es del vigilador. */
+  fetchShiftStatus(shiftId: string): Promise<string>;
   setTimeout(fn: () => void, ms: number): unknown;
   clearTimeout(id: unknown): void;
   setInterval(fn: () => void, ms: number): unknown;
@@ -68,6 +76,8 @@ const defaultDependencies: SyncServiceDependencies = {
   sendNotice: sendConnectionNotice,
   getCredentialToken: getShiftCredentialToken,
   deleteCredential: deleteShiftCredential,
+  fetchShiftStatus: async (shiftId) =>
+    (await apiGet(`/turnos/${encodeURIComponent(shiftId)}`, shiftStatusSchema)).status,
   setTimeout: (fn, ms) => setTimeout(fn, ms),
   clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
   setInterval: (fn, ms) => setInterval(fn, ms),
@@ -85,6 +95,8 @@ export function resetSyncServiceForTesting(): void {
   isSyncing = false;
   syncAgain = false;
   isOffline = false;
+  serverUnreachable = false;
+  lastReconcileAt = 0;
   consecutiveFailures = 0;
   retryTimerId = null;
   noticeTimerId = null;
@@ -100,6 +112,8 @@ let isSyncing = false;
 /** Pidieron sincronizar durante un envío: lo nuevo puede no haber entrado en ese lote. */
 let syncAgain = false;
 let isOffline = false;
+let serverUnreachable = false;
+let lastReconcileAt = 0;
 let consecutiveFailures = 0;
 let retryTimerId: unknown = null;
 let noticeTimerId: unknown = null;
@@ -132,20 +146,105 @@ export async function getSyncSnapshot(): Promise<SyncStateSnapshot> {
       ? await repo.countPendingEvents()
       : ((await repo.listPendingEvents?.())?.length ?? 0);
     const lastSyncAt = repo.getSyncMeta ? await repo.getSyncMeta('last_sync_at') : null;
+    const notice = repo.getSyncMeta ? await repo.getSyncMeta(NOTICE_KEY) : null;
     return {
       isSyncing,
       isOffline,
+      serverUnreachable,
       pendingCount,
       lastSyncAt,
+      notice: notice || null,
     };
   } catch {
     return {
       isSyncing,
       isOffline,
+      serverUnreachable,
       pendingCount: 0,
       lastSyncAt: null,
+      notice: null,
     };
   }
+}
+
+export async function dismissSyncNotice(): Promise<void> {
+  await (await deps().repository()).setSyncMeta(NOTICE_KEY, '');
+  notifySyncState();
+}
+
+const NOTICE_KEY = 'sync_notice';
+const shiftStatusSchema = z.object({ status: z.string() });
+/** El turno o su credencial ya no valen en el servidor: reintentar no lo arregla. */
+const SHIFT_REJECTED_STATUSES = new Set([401, 403, 404, 409, 410]);
+/** El lote en sí es inválido: se descartan esos eventos y sigue el resto de la cola. */
+const BATCH_REJECTED_STATUSES = new Set([400, 422]);
+/** La reconciliación consulta al servidor; cada lectura dispara una sincronización. */
+const RECONCILE_INTERVAL_MS = 60_000;
+
+/**
+ * El servidor ya no reconoce el turno: lo pendiente queda en el celular marcado como rechazado
+ * (para diagnóstico) y se libera el turno para no bloquear el siguiente.
+ */
+async function abandonShift(
+  repo: FieldRepository,
+  d: SyncServiceDependencies,
+  notice: string,
+): Promise<void> {
+  for (const event of await repo.listPendingEvents())
+    await repo.markPendingEventRejected(event.id, notice);
+  // shortcut: el archivo de la foto queda en el celular sin referencia; borrarlo si ocupa espacio.
+  for (const photo of await repo.listIncidentPhotos())
+    await repo.removeIncidentPhoto(photo.photoId);
+  await repo.clearShiftData();
+  await d.deleteCredential();
+  await repo.setSyncMeta('shift_closed_done', 'false');
+  await repo.setSyncMeta(NOTICE_KEY, notice);
+}
+
+const SHIFT_ENDED: Record<string, string> = {
+  closed: 'El turno ya figura cerrado en el servidor.',
+  auto_closed: 'El turno se cerró automáticamente en el servidor.',
+  cancelled: 'El turno fue cancelado.',
+  cancelled_by_suspension: 'El turno fue cancelado por la suspensión de la cuenta.',
+};
+
+/**
+ * Con la cola vacía, el turno del celular se compara con el del servidor: si allá ya no está en
+ * curso o no es del vigilador, se libera. Un error de red no decide nada.
+ */
+async function reconcileShift(
+  repo: FieldRepository,
+  d: SyncServiceDependencies,
+  shiftId: string,
+): Promise<void> {
+  const now = d.now().getTime();
+  if (now - lastReconcileAt < RECONCILE_INTERVAL_MS) return;
+  lastReconcileAt = now;
+  // Las fotos todavía pueden subir a un turno ya cerrado: se espera a que terminen.
+  if ((await repo.listIncidentPhotos()).length > 0) return;
+  let notice: string;
+  try {
+    const status = await d.fetchShiftStatus(shiftId);
+    if (status === 'in_progress') return;
+    notice = SHIFT_ENDED[status] ?? 'El turno ya no está en curso en el servidor.';
+  } catch (error) {
+    if (!(error instanceof ApiError) || (error.status !== 403 && error.status !== 404)) return;
+    notice = 'El turno ya no está asignado a vos.';
+  }
+  await abandonShift(repo, d, notice);
+}
+
+function shiftRejectedNotice(message: string): string {
+  return `El servidor ya no acepta los registros de este turno (${message}). Quedaron guardados en el celular; avisale a tu supervisor.`;
+}
+
+async function closeRejected(repo: FieldRepository, message: string): Promise<void> {
+  // El cierre no se reintenta: el turno se libera igual que con un cierre confirmado.
+  await repo.setSyncMeta('shift_closed_done', 'true');
+  await repo.setSyncMeta(
+    NOTICE_KEY,
+    `El servidor rechazó el cierre del turno (${message}). Avisale a tu supervisor.`,
+  );
 }
 
 /**
@@ -236,6 +335,8 @@ export async function processSyncQueue(): Promise<{
               await repo.clearShiftData();
               await d.deleteCredential();
               await repo.setSyncMeta('shift_closed_done', 'false');
+            } else if (wasShiftClosed !== 'true') {
+              await reconcileShift(repo, d, shiftData.shift.id);
             }
           }
         }
@@ -285,9 +386,25 @@ export async function processSyncQueue(): Promise<{
 
       try {
         response = await d.sendBatch(batchRequest, credentialToken);
-      } catch {
-        // Network error, 5xx or server failure
-        // Do not mark anything as sent; back off and retry later (CA11)
+      } catch (error) {
+        const status = error instanceof ApiError ? error.status : undefined;
+        if (status !== undefined && SHIFT_REJECTED_STATUSES.has(status)) {
+          await abandonShift(repo, d, shiftRejectedNotice((error as ApiError).message));
+          consecutiveFailures = 0;
+          serverUnreachable = false;
+          break;
+        }
+        if (status !== undefined && BATCH_REJECTED_STATUSES.has(status)) {
+          const message = (error as ApiError).message;
+          for (const event of batchSlice) {
+            await repo.markPendingEventRejected(event.id, message);
+            if (event.type === 'shift_close') await closeRejected(repo, message);
+          }
+          serverUnreachable = false;
+          continue;
+        }
+        // Red, 5xx o respuesta ilegible: se reintenta sin marcar nada (CA11).
+        serverUnreachable = !(error instanceof ApiError) || (status ?? 0) >= 500;
         const waitSeconds = computeSyncBackoff(consecutiveFailures);
         consecutiveFailures++;
         scheduleRetry(waitSeconds);
@@ -298,6 +415,7 @@ export async function processSyncQueue(): Promise<{
       // Success for this batch
       if (response.serverTime) await saveTimeReference(repo, response.serverTime);
       consecutiveFailures = 0;
+      serverUnreachable = false;
       if (retryTimerId !== null) {
         d.clearTimeout(retryTimerId);
         retryTimerId = null;
@@ -347,6 +465,7 @@ export async function processSyncQueue(): Promise<{
           receivedEventIds.add(result.eventId);
           // Keep on phone for diagnosis, record reason, and continue with the rest
           await repo.markPendingEventRejected(result.eventId, result.reason);
+          if (matchingEvent?.type === 'shift_close') await closeRejected(repo, result.message);
           if (matchingEvent?.type === 'checkpoint_record')
             await repo.updateCheckpointRecordServerResult(
               result.eventId,

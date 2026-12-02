@@ -14,6 +14,8 @@ import {
   type LocalPanicAlert,
 } from '@/lib/db/database';
 import {
+  dismissSyncNotice,
+  getSyncSnapshot,
   processSyncQueue,
   resetSyncServiceForTesting,
   sendConnectionNoticeIfNeeded,
@@ -21,6 +23,7 @@ import {
   initSyncService,
 } from './sync-service';
 import { holdEvent, releaseEvent } from './held-events';
+import { ApiError } from '@/lib/api-client';
 import { dispatchPanicAlert } from '@/features/panico/transport';
 import * as Network from 'expo-network';
 import { AppState } from 'react-native';
@@ -140,6 +143,7 @@ describe('SyncService (HU-13)', () => {
   >;
   let credentialToken: string | null;
   let deleteCredentialMock: jest.Mock<Promise<void>, []>;
+  let fetchShiftStatusMock: jest.Mock<Promise<string>, [string]>;
   let onlineStatus: boolean;
   let appStateStatus: 'active' | 'background' | 'inactive';
   let timersScheduled: { fn: () => void; ms: number }[];
@@ -198,6 +202,8 @@ describe('SyncService (HU-13)', () => {
       credentialToken = null;
     });
 
+    fetchShiftStatusMock = jest.fn(async (_shiftId: string) => 'in_progress');
+
     setSyncServiceForTesting({
       now: () => new Date('2026-10-14T10:00:00.000Z'),
       online: async () => onlineStatus,
@@ -207,6 +213,7 @@ describe('SyncService (HU-13)', () => {
       sendNotice: sendNoticeMock,
       getCredentialToken: async () => credentialToken,
       deleteCredential: deleteCredentialMock,
+      fetchShiftStatus: fetchShiftStatusMock,
       setTimeout: (fn, ms) => {
         timersScheduled.push({ fn, ms });
         return timersScheduled.length;
@@ -1102,4 +1109,164 @@ describe('SyncService (HU-13)', () => {
       );
     },
   );
+
+  async function addCloseEvent(id: string) {
+    await repo.addPendingEvent({
+      id,
+      type: 'shift_close',
+      payload: {
+        shiftId: 'shift-100',
+        eventId: id,
+        occurredAtDevice: '2026-10-14T16:00:00.000Z',
+        location: {
+          status: 'disabled',
+          latitude: null,
+          longitude: null,
+          accuracyMeters: null,
+          simulation: 'unavailable',
+          takenAt: null,
+        },
+      },
+      occurredAtDevice: '2026-10-14T16:00:00.000Z',
+      createdAt: '2026-10-14T16:00:00.000Z',
+    });
+  }
+
+  describe('rechazos definitivos', () => {
+    it.each([401, 403, 404, 409, 410])(
+      'con %i libera el turno, guarda lo pendiente como rechazado y no reintenta',
+      async (status) => {
+        const id = '00000000-0000-4000-8000-000000000001';
+        await addCheckpointEvent(id, '2026-10-14T08:30:00.000Z');
+        sendBatchMock.mockRejectedValue(new ApiError('Credencial de turno no válida', status));
+
+        await processSyncQueue();
+
+        expect(timersScheduled).toHaveLength(0);
+        expect(sendBatchMock).toHaveBeenCalledTimes(1);
+        expect(await repo.countPendingEvents()).toBe(0);
+        expect(db.rejected.has(id)).toBe(true);
+        expect(await repo.getShiftData()).toBeNull();
+        expect(deleteCredentialMock).toHaveBeenCalled();
+        const snapshot = await getSyncSnapshot();
+        expect(snapshot.notice).toContain('Credencial de turno no válida');
+        expect(snapshot.serverUnreachable).toBe(false);
+      },
+    );
+
+    it('con 400 descarta solo el lote y conserva el turno', async () => {
+      const id = '00000000-0000-4000-8000-000000000001';
+      await addCheckpointEvent(id, '2026-10-14T08:30:00.000Z');
+      sendBatchMock.mockRejectedValueOnce(new ApiError('Estructura no válida', 400));
+
+      await processSyncQueue();
+
+      expect(db.rejected.get(id)).toBe('Estructura no válida');
+      expect(timersScheduled).toHaveLength(0);
+      expect(await repo.getShiftData()).not.toBeNull();
+      expect(deleteCredentialMock).not.toHaveBeenCalled();
+    });
+
+    it('sigue reintentando con 402, 429 y 5xx', async () => {
+      await addCheckpointEvent('00000000-0000-4000-8000-000000000001', '2026-10-14T08:30:00.000Z');
+      for (const status of [402, 429, 503]) {
+        sendBatchMock.mockRejectedValueOnce(new ApiError('Falla', status));
+        await processSyncQueue();
+      }
+      expect(timersScheduled).toHaveLength(3);
+      expect(await repo.countPendingEvents()).toBe(1);
+      expect(await repo.getShiftData()).not.toBeNull();
+    });
+
+    it('un error de red marca al servidor como inalcanzable hasta el próximo envío exitoso', async () => {
+      await addCheckpointEvent('00000000-0000-4000-8000-000000000001', '2026-10-14T08:30:00.000Z');
+      sendBatchMock.mockRejectedValueOnce(new TypeError('Network request failed'));
+
+      await processSyncQueue();
+      expect((await getSyncSnapshot()).serverUnreachable).toBe(true);
+
+      await processSyncQueue();
+      expect((await getSyncSnapshot()).serverUnreachable).toBe(false);
+    });
+
+    it('un cierre rechazado libera el turno y avisa', async () => {
+      const closeId = '00000000-0000-4000-8000-000000000099';
+      await addCloseEvent(closeId);
+      sendBatchMock.mockResolvedValueOnce({
+        results: [
+          {
+            status: 'rejected',
+            eventId: closeId,
+            reason: 'invalid_data',
+            message: 'El turno no está en curso',
+          },
+        ],
+        receivedAt: '2026-10-14T16:00:01.000Z',
+      });
+
+      await processSyncQueue();
+
+      expect(await repo.getShiftData()).toBeNull();
+      expect(deleteCredentialMock).toHaveBeenCalled();
+      expect((await getSyncSnapshot()).notice).toContain('El turno no está en curso');
+    });
+
+    it('el aviso se descarta', async () => {
+      sendBatchMock.mockRejectedValueOnce(new ApiError('Credencial vencida', 401));
+      await addCheckpointEvent('00000000-0000-4000-8000-000000000001', '2026-10-14T08:30:00.000Z');
+      await processSyncQueue();
+
+      await dismissSyncNotice();
+
+      expect((await getSyncSnapshot()).notice).toBeNull();
+    });
+  });
+
+  describe('reconciliación con el servidor', () => {
+    it.each(['closed', 'auto_closed', 'cancelled'])(
+      'con la cola vacía libera el turno si el servidor lo tiene %s',
+      async (status) => {
+        fetchShiftStatusMock.mockResolvedValueOnce(status);
+
+        await processSyncQueue();
+
+        expect(fetchShiftStatusMock).toHaveBeenCalledWith('shift-100');
+        expect(await repo.getShiftData()).toBeNull();
+        expect(deleteCredentialMock).toHaveBeenCalled();
+        expect((await getSyncSnapshot()).notice).not.toBeNull();
+      },
+    );
+
+    it('mantiene el turno si sigue en curso', async () => {
+      await processSyncQueue();
+      expect(await repo.getShiftData()).not.toBeNull();
+      expect((await getSyncSnapshot()).notice).toBeNull();
+    });
+
+    it.each([403, 404])('con %i lo libera: el turno ya no es del vigilador', async (status) => {
+      fetchShiftStatusMock.mockRejectedValueOnce(new ApiError('No', status));
+      await processSyncQueue();
+      expect(await repo.getShiftData()).toBeNull();
+    });
+
+    it('un error de red o de sesión no decide nada', async () => {
+      fetchShiftStatusMock.mockRejectedValueOnce(new TypeError('Network request failed'));
+      await processSyncQueue();
+      expect(await repo.getShiftData()).not.toBeNull();
+      expect(deleteCredentialMock).not.toHaveBeenCalled();
+    });
+
+    it('no consulta mientras queda algo por enviar', async () => {
+      await addCheckpointEvent('00000000-0000-4000-8000-000000000001', '2026-10-14T08:30:00.000Z');
+      sendBatchMock.mockRejectedValueOnce(new TypeError('Network request failed'));
+      await processSyncQueue();
+      expect(fetchShiftStatusMock).not.toHaveBeenCalled();
+    });
+
+    it('consulta como mucho una vez por minuto', async () => {
+      await processSyncQueue();
+      await processSyncQueue();
+      expect(fetchShiftStatusMock).toHaveBeenCalledTimes(1);
+    });
+  });
 });
