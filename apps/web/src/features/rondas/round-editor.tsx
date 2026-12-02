@@ -6,6 +6,7 @@ import {
   roundRoutePreviewInputSchema,
   roundRoutePreviewResponseSchema,
   routeFailuresErrorSchema,
+  shiftsMisalignedErrorSchema,
   shiftsWithoutWindowsErrorSchema,
   staleLegs,
   type LngLat,
@@ -13,6 +14,7 @@ import {
   type RouteFailure,
   type RouteInput,
   type RouteMode,
+  type ShiftsMisaligned,
   type ShiftsWithoutWindows,
   type SpeedProfile,
 } from '@garita/shared';
@@ -199,9 +201,10 @@ export function RoundEditor({
       : undefined,
   );
   const [routeFailures, setRouteFailures] = useState<RouteFailure[]>();
-  const [withoutWindows, setWithoutWindows] = useState<ShiftsWithoutWindows>();
-  // Franja con la que se aceptó dejar turnos sin ventanas: si cambia, se vuelve a avisar.
+  const [withoutWindows, setWithoutWindows] = useState<ShiftsWithoutWindows | ShiftsMisaligned>();
+  // Franja con la que se aceptó cada aviso sobre turnos: si cambia, se vuelve a avisar.
   const acceptedWindows = useRef('');
+  const acceptedMisaligned = useRef('');
   const { busy, run } = useBusy();
   const sectionRef = useRef<HTMLElement>(null);
 
@@ -426,6 +429,7 @@ export function RoundEditor({
       ...(speed === 'custom' ? { maxSpeedKmh: customKmh.trim() || undefined } : {}),
       ...(allowStraight ? { allowStraight } : {}),
       ...(acceptedWindows.current === windowsKey ? { allowShiftsWithoutWindows: true } : {}),
+      ...(acceptedMisaligned.current === windowsKey ? { allowMisalignedShifts: true } : {}),
     });
     if (!parsed.success) {
       const errors = parsed.error.issues.reduce<Record<string, string[]>>((all, issue) => {
@@ -468,7 +472,7 @@ export function RoundEditor({
       }
       const lost =
         error instanceof ApiError && error.status === 422
-          ? shiftsWithoutWindowsErrorSchema.safeParse(error.body)
+          ? shiftsWithoutWindowsErrorSchema.or(shiftsMisalignedErrorSchema).safeParse(error.body)
           : undefined;
       if (lost?.success) {
         setWithoutWindows(lost.data);
@@ -600,15 +604,29 @@ export function RoundEditor({
       {withoutWindows && (
         <Alert
           role="alertdialog"
-          aria-label="Turnos sin ventanas"
+          aria-label={
+            withoutWindows.code === 'SHIFTS_MISALIGNED'
+              ? 'Turnos que cortan una vuelta'
+              : 'Turnos sin ventanas'
+          }
           className="m-3 mb-0 w-auto space-y-3"
         >
           <p className="font-medium">
-            {withoutWindows.total === 1
-              ? 'Con este horario, 1 turno programado queda sin ventanas de esta ronda.'
-              : `Con este horario, ${String(withoutWindows.total)} turnos programados quedan sin ventanas de esta ronda.`}{' '}
+            {withoutWindows.code === 'SHIFTS_MISALIGNED'
+              ? withoutWindows.total === 1
+                ? 'Con este horario, 1 turno programado queda cortando una vuelta de esta ronda.'
+                : `Con este horario, ${String(withoutWindows.total)} turnos programados quedan cortando una vuelta de esta ronda.`
+              : withoutWindows.total === 1
+                ? 'Con este horario, 1 turno programado queda sin ventanas de esta ronda.'
+                : `Con este horario, ${String(withoutWindows.total)} turnos programados quedan sin ventanas de esta ronda.`}{' '}
             No se guardó nada.
           </p>
+          {withoutWindows.code === 'SHIFTS_MISALIGNED' && (
+            <p>
+              Si guardás igual, vas a tener que corregir estos turnos y sus programaciones: no se
+              pueden editar ni extender hasta que empiecen y terminen en el borde de una vuelta.
+            </p>
+          )}
           <ul className="list-disc pl-5">
             {withoutWindows.shifts.map((shift, i) => (
               <li key={`${shift.startsAt}-${String(i)}`}>
@@ -626,7 +644,9 @@ export function RoundEditor({
               variant="outline"
               disabled={busy}
               onClick={() => {
-                acceptedWindows.current = windowsKey;
+                if (withoutWindows.code === 'SHIFTS_MISALIGNED')
+                  acceptedMisaligned.current = windowsKey;
+                else acceptedWindows.current = windowsKey;
                 void save();
               }}
             >
