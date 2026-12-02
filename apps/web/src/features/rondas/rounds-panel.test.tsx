@@ -610,6 +610,51 @@ describe('RoundsPanel', () => {
     );
   });
 
+  it('cierra el aviso de turnos al cambiar el horario: aceptarlo no vale para el horario nuevo', async () => {
+    const rounds = [
+      {
+        id: 'r1',
+        name: 'Perimetral',
+        status: 'active',
+        currentVersion: {
+          frequencyMinutes: 60,
+          windowStartLocal: '20:00',
+          windowEndLocal: '08:00',
+          graceMinutes: 10,
+          route: null,
+          checkpoints: [{ position: 0, checkpoint: { id: 'p1', name: 'Portón' } }],
+        },
+      },
+    ];
+    jest
+      .mocked(useAuth)
+      .mockReturnValue({ user: { role: 'admin' }, loading: false } as ReturnType<typeof useAuth>);
+    jest
+      .mocked(apiGet)
+      .mockImplementation((path: string) =>
+        Promise.resolve((path.includes('puntos') ? points : rounds) as never),
+      );
+    jest.mocked(apiPatch).mockRejectedValueOnce(
+      new ApiError('422', 422, {
+        code: 'SHIFTS_MISALIGNED',
+        message: 'x',
+        timezone: 'America/Argentina/Buenos_Aires',
+        total: 1,
+        shifts: [{ startsAt: '2030-01-02T01:00:00.000Z', endsAt: '2030-01-02T09:00:00.000Z' }],
+      }),
+    );
+    renderWithQueryClient(<RoundsPanel site={site} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Acciones de Perimetral' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Editar' }));
+    await user.click(await screen.findByRole('button', { name: 'Guardar' }));
+    await screen.findByRole('alertdialog', { name: 'Turnos que cortan una vuelta' });
+    fireEvent.change(screen.getByLabelText('Frecuencia (min)'), { target: { value: '120' } });
+    expect(
+      screen.queryByRole('alertdialog', { name: 'Turnos que cortan una vuelta' }),
+    ).not.toBeInTheDocument();
+  });
+
   it('con una frecuencia que no divide la franja, sugiere las válidas y no guarda', async () => {
     const rounds = [
       {
@@ -683,6 +728,18 @@ describe('RoundsPanel', () => {
     );
     expect(screen.getByLabelText('Frecuencia (min)')).toHaveValue(120);
     expect(screen.getByText(/La franja dura 8 horas: 4 vueltas iguales/)).toBeInTheDocument();
+    // La gracia sugerida es entera aunque la mitad de la frecuencia no lo sea.
+    const frequency = screen.getByLabelText('Frecuencia (min)');
+    fireEvent.change(frequency, { target: { value: '15' } });
+    expect(screen.getByLabelText('Gracia (minutos)')).toHaveValue(7);
+    // Con una frecuencia fuera de rango no se dice que divide la franja.
+    fireEvent.change(frequency, { target: { value: '10' } });
+    expect(screen.queryByText(/La franja dura/)).not.toBeInTheDocument();
+    // Sin frecuencias sugeridas no queda una frase colgada.
+    fireEvent.change(frequency, { target: { value: '60' } });
+    fireEvent.change(screen.getByLabelText('Fin de franja'), { target: { value: '07:05' } });
+    expect(screen.getByText(/Cambiá la franja o la frecuencia/)).toBeInTheDocument();
+    expect(screen.queryByText(/Frecuencias que la dividen/)).not.toBeInTheDocument();
   });
 
   it('al duplicar omite los puntos dados de baja y avisa cuáles', async () => {

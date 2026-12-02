@@ -543,6 +543,8 @@ export function RoundEditor({
             setStart(next.start);
             setEnd(next.end);
             setGrace(next.grace);
+            // El aviso de turnos afectados era del horario anterior: aceptarlo no vale para este.
+            setWithoutWindows(undefined);
           }}
         />
         <SpeedField

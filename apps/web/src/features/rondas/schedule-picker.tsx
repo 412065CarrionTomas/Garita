@@ -1,5 +1,6 @@
 import {
   defaultGraceMinutes,
+  formatDuration,
   previewWindows,
   suggestedFrequencies,
   windowSpanMinutes,
@@ -10,13 +11,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
-
-function formatMinutes(value: number): string {
-  const hours = Math.floor(value / 60);
-  const rest = value % 60;
-  if (!hours) return `${String(rest)} minutos`;
-  return rest ? `${String(hours)} h ${String(rest)} min` : `${String(hours)} horas`;
-}
 
 export interface Schedule {
   frequency: number;
@@ -56,10 +50,16 @@ export function SchedulePicker({
     errors.graceMinutes,
   );
   const validTime = (value: string) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+  // Con una frecuencia fuera de rango manda su propio error al guardar, no la ayuda de la franja.
+  const validFrequency =
+    Number.isInteger(schedule.frequency) && schedule.frequency >= 15 && schedule.frequency <= 1440;
   const span =
-    validTime(schedule.start) && validTime(schedule.end) && schedule.frequency > 0
+    validTime(schedule.start) && validTime(schedule.end) && validFrequency
       ? windowSpanMinutes(schedule.start, schedule.end)
       : null;
+  const divides = span !== null && span % schedule.frequency === 0;
+  const suggested = span !== null && !divides ? suggestedFrequencies(span) : [];
+  const laps = span !== null ? span / schedule.frequency : 0;
   const labels = previewWindows({
     windowStartLocal: schedule.start,
     windowEndLocal: schedule.end,
@@ -159,7 +159,7 @@ export function SchedulePicker({
         <p id="round-grace-help" className="text-sm text-muted-foreground">
           Gracia: minutos después del fin de cada ventana en que un escaneo todavía cuenta, marcado
           como tarde. Sugerida {defaultGraceMinutes(schedule.frequency)}, entre 0 y{' '}
-          {Math.min(60, schedule.frequency / 2)}.
+          {Math.min(60, Math.floor(schedule.frequency / 2))}.
           {schedule.start === schedule.end && ' Todo el día (24 h).'}
         </p>
         {span !== null && !errors.frequencyMinutes && (
@@ -167,29 +167,28 @@ export function SchedulePicker({
             id="round-span-help"
             className={cn(
               'flex flex-wrap items-center gap-1.5 text-sm',
-              span % schedule.frequency === 0 ? 'text-muted-foreground' : 'text-warning',
+              divides ? 'text-muted-foreground' : 'text-warning',
             )}
           >
-            La franja dura {formatMinutes(span)}
-            {span % schedule.frequency === 0
-              ? `: ${String(span / schedule.frequency)} vueltas iguales.`
-              : ': con esta frecuencia la última vuelta queda más corta. Frecuencias que la dividen:'}
-            {span % schedule.frequency !== 0 &&
-              suggestedFrequencies(span).map((frequency) => (
-                <Button
-                  key={frequency}
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="tabular-nums"
-                  aria-label={`Usar una frecuencia de ${String(frequency)} minutos`}
-                  onClick={() => {
-                    onChange({ ...schedule, frequency, grace: defaultGraceMinutes(frequency) });
-                  }}
-                >
-                  {frequency}
-                </Button>
-              ))}
+            La franja dura {formatDuration(span)}
+            {divides
+              ? `: ${laps === 1 ? 'una sola vuelta' : `${String(laps)} vueltas iguales`}.`
+              : `: con esta frecuencia la última vuelta queda más corta.${suggested.length ? ' Frecuencias que la dividen:' : ' Cambiá la franja o la frecuencia para que la divida.'}`}
+            {suggested.map((frequency) => (
+              <Button
+                key={frequency}
+                type="button"
+                size="sm"
+                variant="outline"
+                className="tabular-nums"
+                aria-label={`Usar una frecuencia de ${String(frequency)} minutos`}
+                onClick={() => {
+                  onChange({ ...schedule, frequency, grace: defaultGraceMinutes(frequency) });
+                }}
+              >
+                {frequency}
+              </Button>
+            ))}
           </p>
         )}
         {errorOf('frequencyMinutes', 'round-frequency-error')}
