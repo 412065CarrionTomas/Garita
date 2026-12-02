@@ -67,7 +67,7 @@ export class RoundsController {
   @ApiResponse({
     status: 422,
     description:
-      'Secciones sin calcular (reenviar con allowStraight) o turnos que quedan sin ventanas (allowShiftsWithoutWindows)',
+      'Secciones sin calcular (reenviar con allowStraight), turnos que quedan sin ventanas (allowShiftsWithoutWindows) o turnos que quedan cortando una vuelta (allowMisalignedShifts)',
   })
   update(@Param('id') id: string, @Body() body: unknown, @CurrentUser() user: AuthenticatedUser) {
     const parsed = roundInputSchema.safeParse(body);

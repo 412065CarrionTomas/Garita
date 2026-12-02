@@ -21,8 +21,18 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { ApiError, apiGet, apiPatch, apiPost } from '@/lib/api-client';
 import { useBusy } from '@/lib/use-busy';
 import { loadAvailableGuards } from '../personal/available-guards';
+import { MisalignedAlert } from './misaligned-alert';
+import {
+  ALIGNMENT_HINT,
+  findMisalignments,
+  misalignmentsFromError,
+  type Misalignment,
+} from './misalignment';
 import {
   formatDateTime,
+  formatShiftTime,
+  guardName,
+  isCancelled,
   roundsSchema,
   shiftPageSchema,
   shiftRowSchema,
@@ -177,7 +187,8 @@ function ShiftForm({
         `/turnos?${new URLSearchParams({
           predio: form.siteId,
           desde: new Date(`${addDays(form.startDate, -1)}T00:00:00Z`).toISOString(),
-          hasta: new Date(`${addDays(form.startDate, 2)}T00:00:00Z`).toISOString(),
+          // Tres días: un turno de 24 h que empieza de noche termina dos días UTC después en UTC-3.
+          hasta: new Date(`${addDays(form.startDate, 3)}T00:00:00Z`).toISOString(),
           porPagina: '100',
         }).toString()}`,
         shiftPageSchema,
@@ -191,7 +202,7 @@ function ShiftForm({
 
   const preview = useMemo(() => {
     if (!form.startDate || !form.startTime || !form.endDate || !form.endTime)
-      return { expected: [], uncovered: [], without: [] };
+      return { expected: [], uncovered: [], without: [], misaligned: [], overlapping: [] };
     const startsAt = localDateTimeToUtc(
       form.startDate,
       timeToMinutes(form.startTime),
@@ -202,6 +213,9 @@ function ShiftForm({
       timeToMinutes(form.endTime),
       timezone,
     ).toISOString();
+    // Mientras se tipea un nocturno el fin puede quedar antes del inicio: no hay turno que evaluar.
+    if (Date.parse(endsAt) <= Date.parse(startsAt))
+      return { expected: [], uncovered: [], without: [], misaligned: [], overlapping: [] };
     const configs = (rounds.data ?? [])
       .filter((round) => form.roundIds.includes(round.id))
       .flatMap((round) =>
@@ -238,8 +252,50 @@ function ShiftForm({
     const without = configs
       .filter(({ version }) => !hasWindowInShift({ ...version, timezone }, { startsAt, endsAt }))
       .map(({ name }) => name);
-    return { expected, without, uncovered: [...new Set(uncovered.map((window) => window.label))] };
+    const misaligned = findMisalignments(configs, { startsAt, endsAt }, timezone);
+    // R6: cada turno tiene sus propias vueltas; los registros de uno no cuentan para el otro.
+    const overlapping = (neighbours.data?.items ?? [])
+      .filter(
+        (shift) =>
+          shift.id !== editing?.id &&
+          !isCancelled(shift.status) &&
+          Date.parse(shift.startsAt) < Date.parse(endsAt) &&
+          Date.parse(shift.endsAt) > Date.parse(startsAt),
+      )
+      .flatMap((shift) => {
+        const shared = configs.filter(({ roundId }) =>
+          shift.rounds.some((item) => item.roundId === roundId),
+        );
+        return shared.length
+          ? [
+              {
+                id: shift.id,
+                guard: guardName(shift.assignments[0]?.guard) ?? 'Sin vigilador',
+                hours: `${formatShiftTime(shift.startsAt, timezone)} a ${formatShiftTime(shift.endsAt, timezone)}`,
+                rounds: shared.map(({ name }) => name).join(', '),
+              },
+            ]
+          : [];
+      });
+    return {
+      expected,
+      without,
+      uncovered: [...new Set(uncovered.map((window) => window.label))],
+      misaligned,
+      overlapping,
+    };
   }, [form, rounds.data, timezone, neighbours.data, editing?.id]);
+  // El 400 de la API solo vale para los datos con que se guardó.
+  const [serverMisaligned, setServerMisaligned] = useState<{
+    key: string;
+    items: Misalignment[];
+  } | null>(null);
+  const formKey = JSON.stringify(form);
+  const misaligned = preview.misaligned.length
+    ? preview.misaligned
+    : serverMisaligned?.key === formKey
+      ? serverMisaligned.items
+      : [];
 
   const saveNow = async () => {
     setError('');
@@ -275,6 +331,13 @@ function ShiftForm({
       else await apiPost('/turnos', parsed.data, shiftInputSchema, shiftResponseSchema);
       onSaved(editing ? 'Turno actualizado.' : 'Turno creado.');
     } catch (cause) {
+      const fromServer = misalignmentsFromError(cause, timezone);
+      if (fromServer) {
+        setServerMisaligned({ key: formKey, items: fromServer });
+        // La ronda cambió desde que se abrió el modal: con la versión nueva, el cálculo local coincide.
+        void rounds.refetch();
+        return;
+      }
       if (cause instanceof ApiError && typeof cause.body === 'object' && cause.body !== null) {
         const body = cause.body as {
           code?: unknown;
@@ -477,6 +540,31 @@ function ShiftForm({
             : 'Elegí otro horario o sumá otra ronda.'}
         </Alert>
       )}
+      <MisalignedAlert
+        items={misaligned}
+        onPick={(border, value) => {
+          set(
+            border === 'start'
+              ? { startDate: value.date, startTime: value.time }
+              : { endDate: value.date, endTime: value.time },
+          );
+        }}
+      />
+      {preview.overlapping.length > 0 && (
+        <Alert role="status" className="border-warning bg-warning-soft text-warning">
+          <p>
+            Se superpone con{' '}
+            {preview.overlapping
+              .map((shift) => `el turno de ${shift.guard} (${shift.hours}, ${shift.rounds})`)
+              .join(' y con ')}
+            .
+          </p>
+          <p>
+            Cada turno tiene sus propias vueltas: los registros de un vigilador no cuentan para el
+            otro, así que los dos tienen que hacerlas. Podés guardar igual.
+          </p>
+        </Alert>
+      )}
       {preview.uncovered.length > 0 && (
         <Alert role="status" className="border-warning bg-warning-soft text-warning">
           Estas ventanas no quedan cubiertas por ningún turno: {preview.uncovered.join(', ')}. Podés
@@ -507,11 +595,12 @@ function ShiftForm({
               Elegí horario y rondas para calcularlas.
             </p>
           )}
+          <p className="mt-1 text-sm text-muted-foreground">{ALIGNMENT_HINT}</p>
         </section>
         <Button type="button" variant="outline" onClick={onClose}>
           Cancelar
         </Button>
-        <Button type="submit" disabled={busy}>
+        <Button type="submit" disabled={busy || misaligned.length > 0}>
           Guardar turno
         </Button>
       </footer>

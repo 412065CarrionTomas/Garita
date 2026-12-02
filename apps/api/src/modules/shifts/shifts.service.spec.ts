@@ -33,6 +33,7 @@ it.each([
       closeReason: covering ? 'Fin anticipado' : null,
       endsAt,
       assignments: [current],
+      rounds: [],
       site: {
         company: { timezone: 'America/Argentina/Buenos_Aires' },
         connectivityType: 'with_signal',
@@ -86,6 +87,78 @@ it.each([
     );
   },
 );
+
+it('reasignar a mitad de una vuelta avisa cuántos minutos le quedan al reemplazo, sin bloquear', async () => {
+  // Turno de 06:00 a 14:00 (UTC-3) con ronda horaria; el reemplazo entra a las 10:20.
+  const shift = {
+    id: 'shift',
+    companyId: 'company',
+    siteId: 'site',
+    status: 'scheduled',
+    closedEarly: false,
+    closeReason: null,
+    endsAt: new Date('2030-05-10T17:00:00Z'),
+    assignments: [
+      {
+        id: 'previous',
+        guardId: 'previous-guard',
+        guard: { status: 'active' },
+        startsAt: new Date('2030-05-10T09:00:00Z'),
+      },
+    ],
+    rounds: [
+      {
+        round: {
+          name: 'Perímetro',
+          currentVersion: {
+            windowStartLocal: '06:00',
+            windowEndLocal: '14:00',
+            frequencyMinutes: 60,
+          },
+        },
+      },
+    ],
+    site: {
+      company: { timezone: 'America/Argentina/Buenos_Aires' },
+      connectivityType: 'with_signal',
+      minutesToSignal: 0,
+    },
+  };
+  const tx = {
+    shiftAssignment: {
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      create: jest.fn().mockResolvedValue({ id: 'replacement' }),
+    },
+    shift: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+  };
+  const service = new ShiftsService(
+    {
+      tenantPrisma: {
+        shift: { findFirst: jest.fn().mockResolvedValueOnce(shift).mockResolvedValueOnce(null) },
+        user: { findFirst: jest.fn().mockResolvedValue({ id: 'new-guard' }) },
+        $transaction: jest.fn((action: (transaction: typeof tx) => Promise<unknown>) => action(tx)),
+      },
+    } as unknown as PrismaService,
+    {
+      findOwnedOrThrow: jest.fn().mockResolvedValue(undefined),
+    } as unknown as TenantResourceService,
+    { now: () => new Date('2030-05-10T13:00:00Z') },
+    { notifyUsers: jest.fn().mockResolvedValue(undefined), notifySiteStaff: jest.fn() },
+    { resolve: jest.fn().mockResolvedValue(undefined), raise: jest.fn() },
+    { emitToSite: jest.fn() },
+  );
+  await expect(
+    service.reassign(
+      'shift',
+      { guardId: 'new-guard', startsAt: '2030-05-10T13:20:00Z' },
+      { userId: 'admin', companyId: 'company', role: 'admin', status: 'active' },
+    ),
+  ).resolves.toEqual({
+    shiftId: 'shift',
+    assignmentId: 'replacement',
+    midWindow: { roundName: 'Perímetro', label: '10:00–11:00', minutesLeft: 40 },
+  });
+});
 
 describe('audit shift list filters', () => {
   const now = new Date('2030-05-10T22:30:00Z');
@@ -319,9 +392,15 @@ describe('weekly shift board', () => {
     scheduleId: 'schedule',
     individuallyModified: false,
     assignments: [{ guard: { id: 'g1', firstName: 'Valentina', lastName: 'Castro' } }],
-    rounds: [{ round: { name: 'Perimetral' } }],
+    rounds: [{ roundId: 'r', round: { name: 'Perimetral' } }],
     ...overrides,
   });
+  const roundFindMany = jest.fn().mockResolvedValue([
+    {
+      id: 'r',
+      currentVersion: { windowStartLocal: '22:00', windowEndLocal: '06:00', frequencyMinutes: 120 },
+    },
+  ]);
   const findMany = jest.fn().mockResolvedValue([
     shift({}),
     shift({
@@ -359,6 +438,8 @@ describe('weekly shift board', () => {
           }),
         },
         shift: { findMany },
+        round: { findMany: roundFindMany },
+        user: { findFirst: jest.fn().mockResolvedValue({ id: 'g1', status: 'active' }) },
         site: {
           findMany: jest.fn().mockResolvedValue([
             { id: 'site-b', name: 'Barrio' },
@@ -375,6 +456,34 @@ describe('weekly shift board', () => {
     { emitToSite: jest.fn() },
   );
   const user = { userId: 'u', companyId: 'company', role: 'admin', status: 'active' } as const;
+
+  it('covers the last night of the week with the next Monday shift, outside the grid', async () => {
+    const [night, early, live] = (await findMany.getMockImplementation()?.()) as unknown[];
+    findMany.mockResolvedValueOnce([
+      night,
+      early,
+      live,
+      // Domingo de 22:00 a 00:00 y lunes siguiente de 00:00 a 06:00 (otra semana).
+      shift({
+        id: 'sunday',
+        startsAt: new Date('2026-11-30T01:00:00Z'),
+        endsAt: new Date('2026-11-30T03:00:00Z'),
+        serviceDate: new Date('2026-11-29T00:00:00Z'),
+      }),
+      shift({
+        id: 'monday',
+        startsAt: new Date('2026-11-30T03:00:00Z'),
+        endsAt: new Date('2026-11-30T09:00:00Z'),
+        serviceDate: new Date('2026-11-30T00:00:00Z'),
+      }),
+    ]);
+    const board = await service.board({}, user);
+    const barrio = board.sites.find((site) => site.name === 'Barrio');
+    expect(barrio?.days[6]?.map((item) => item.id)).toEqual(['sunday']);
+    expect(barrio?.days.flat().map((item) => item.id)).not.toContain('monday');
+    // Las vueltas del domingo que terminan el lunes las cubre el turno del lunes: siguen siendo 12.
+    expect(board.summary).toMatchObject({ total: 4, windowsWithoutShift: 12 });
+  });
 
   it('places a night shift on its start day, keeps empty sites and splits gaps by action', async () => {
     const board = await service.board({}, user);
@@ -395,19 +504,101 @@ describe('weekly shift board', () => {
       expect.objectContaining({ id: 'gap', origin: 'manual', guard: null }),
     ]);
     // El nocturno del lunes terminó sin iniciarse: cuenta como no presentado aunque diga scheduled.
-    expect(board.summary).toEqual({ total: 4, sites: 1, toAssign: 1, toCover: 1, noShows: 2 });
+    // Ronda de 22:00 a 06:00 cada 120: de jueves a sábado a la noche no hay turno (3 × 4 vueltas).
+    expect(board.summary).toEqual({
+      total: 4,
+      sites: 1,
+      toAssign: 1,
+      toCover: 1,
+      noShows: 2,
+      windowsWithoutShift: 12,
+    });
+    expect(roundFindMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: {
+          siteId: { in: ['site-b', 'site-a'] },
+          status: 'active',
+          currentVersionId: { not: null },
+        },
+      }),
+    );
     expect(barrio.days[2]).toEqual([expect.objectContaining({ id: 'early', status: 'uncovered' })]);
     expect((findMany.mock.lastCall as unknown[] | undefined)?.[0]).toMatchObject({
       where: {
         AND: expect.arrayContaining([
           {
             serviceDate: {
-              gte: new Date('2026-11-23T00:00:00.000Z'),
-              lte: new Date('2026-11-29T00:00:00.000Z'),
+              // Un día más a cada lado, por los turnos nocturnos vecinos de R5.
+              gte: new Date('2026-11-22T00:00:00.000Z'),
+              lte: new Date('2026-11-30T00:00:00.000Z'),
             },
           },
         ]) as unknown,
       },
     });
+  });
+
+  it('does not count rounds without a shift when filtering by guard', async () => {
+    roundFindMany.mockClear();
+    const board = await service.board({ vigilador: 'g1' }, user);
+    expect(board.summary.windowsWithoutShift).toBeNull();
+    expect(roundFindMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('shift aligned with its rounds (R2)', () => {
+  const service = new ShiftsService(
+    {} as PrismaService,
+    {} as TenantResourceService,
+    { now: () => new Date('2030-05-01T00:00:00Z') },
+    { notifyUsers: jest.fn(), notifySiteStaff: jest.fn() },
+    { resolve: jest.fn(), raise: jest.fn() },
+    { emitToSite: jest.fn() },
+  );
+  const version = { windowStartLocal: '06:00', windowEndLocal: '14:00', frequencyMinutes: 60 };
+  const context = {
+    site: { company: { timezone: 'America/Argentina/Buenos_Aires' } },
+    guard: null,
+    rounds: [{ id: 'r', name: 'Perímetro', currentVersion: version }],
+  } as unknown as Parameters<ShiftsService['validatePrepared']>[1];
+  // Hora local = UTC-3.
+  const input = (from: string, to: string) => ({
+    siteId: 's',
+    guardId: null,
+    startsAt: `2030-05-10T${from}:00-03:00`,
+    endsAt: `2030-05-10T${to}:00-03:00`,
+    roundIds: ['r'],
+  });
+
+  it('rejects a start inside a window, with the window and the borders to move it to', () => {
+    expect(() => service.validatePrepared(input('06:30', '14:00'), context)).toThrow(
+      expect.objectContaining({
+        response: {
+          code: 'SHIFT_MISALIGNED_WITH_ROUND',
+          message: 'El turno corta la vuelta 06:00–07:00 de la ronda Perímetro',
+          misaligned: [
+            {
+              roundId: 'r',
+              roundName: 'Perímetro',
+              border: 'start',
+              label: '06:00–07:00',
+              previousBorderUtc: '2030-05-10T09:00:00.000Z',
+              nextBorderUtc: '2030-05-10T10:00:00.000Z',
+            },
+          ],
+        },
+      }) as Error,
+    );
+  });
+
+  it('accepts aligned shifts and keeps NO_WINDOWS_IN_SHIFT first when there are no windows', () => {
+    expect(service.validatePrepared(input('06:00', '14:00'), context)).toEqual({
+      invitationPending: false,
+    });
+    expect(() => service.validatePrepared(input('15:30', '20:00'), context)).toThrow(
+      expect.objectContaining({
+        response: expect.objectContaining({ code: 'NO_WINDOWS_IN_SHIFT' }) as unknown,
+      }) as Error,
+    );
   });
 });

@@ -27,6 +27,23 @@ export const shiftInputSchema = z
       });
   });
 
+/** Cuerpo del 400 cuando un borde del turno cae dentro de una ventana de una de sus rondas. */
+export const shiftMisalignedErrorSchema = z.object({
+  code: z.literal('SHIFT_MISALIGNED_WITH_ROUND'),
+  message: z.string(),
+  misaligned: z.array(
+    z.object({
+      roundId: z.string(),
+      roundName: z.string(),
+      border: z.enum(['start', 'end']),
+      label: z.string(),
+      previousBorderUtc: z.iso.datetime(),
+      nextBorderUtc: z.iso.datetime(),
+    }),
+  ),
+});
+export type ShiftMisaligned = z.infer<typeof shiftMisalignedErrorSchema>;
+
 export const shiftOutputSchema = z.object({
   id: z.string(),
   siteId: z.string(),

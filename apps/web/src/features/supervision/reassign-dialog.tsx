@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  formatDuration,
   reassignShiftRequestSchema,
   reassignShiftResponseSchema,
+  replacementMidWindow,
   shiftReplacementsResponseSchema,
 } from '@garita/shared';
 import { z } from 'zod';
@@ -13,6 +15,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
+import { shiftRowSchema } from '../turnos/shift-utils';
 
 export function ReassignDialog({
   shiftId,
@@ -32,7 +35,11 @@ export function ReassignDialog({
   const [guardId, setGuardId] = useState('');
   const [startsAt, setStartsAt] = useState('');
   const [error, setError] = useState('');
-  const [warningReceived, setWarningReceived] = useState(false);
+  // Respuesta con avisos: el diálogo queda abierto para leerlos y no se puede volver a enviar.
+  const [received, setReceived] = useState<z.infer<typeof reassignShiftResponseSchema> | null>(
+    null,
+  );
+  const warningReceived = received !== null;
   const [openedAt] = useState(() => Date.now());
   const selected = startsAt ? Date.parse(startsAt) : openedAt;
   const invalidTime =
@@ -59,7 +66,7 @@ export function ReassignDialog({
     onSuccess: (response) => {
       void queryClient.invalidateQueries({ queryKey: ['supervision'] });
       void queryClient.invalidateQueries({ queryKey: ['turnos'] });
-      if (response.warning) setWarningReceived(true);
+      if (response.warning || response.midWindow) setReceived(response);
       else onOpenChange(false);
     },
     onError: (cause: unknown) => {
@@ -72,6 +79,27 @@ export function ReassignDialog({
   });
   const warning =
     minutesToSignal !== null && selected + minutesToSignal * 60_000 > Date.parse(endsAt);
+  // R4: la ronda la tiene el turno; con la hora elegida se ve antes de confirmar si parte una vuelta.
+  const shift = useQuery({
+    queryKey: ['turnos', 'detalle', shiftId],
+    queryFn: () => apiGet(`/turnos/${encodeURIComponent(shiftId)}`, shiftRowSchema),
+    enabled: open,
+  });
+  const timezone = shift.data?.site.company.timezone;
+  // Después de confirmar manda la respuesta de la API: el cálculo local usaba la hora de apertura.
+  const midWindow = warningReceived
+    ? received.midWindow
+    : shift.data && timezone && !invalidTime
+      ? replacementMidWindow(
+          shift.data.rounds.flatMap(({ round }) =>
+            round.currentVersion
+              ? [{ name: round.name, config: { ...round.currentVersion, timezone } }]
+              : [],
+          ),
+          { startsAt: new Date(selected).toISOString(), endsAt },
+        )
+      : undefined;
+  const lateReceived = received?.warning === 'replacement_late';
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
@@ -114,6 +142,7 @@ export function ReassignDialog({
               id="replacement-start"
               type="datetime-local"
               value={startsAt}
+              disabled={warningReceived}
               onChange={(event) => {
                 setStartsAt(event.target.value);
                 setGuardId('');
@@ -139,10 +168,19 @@ export function ReassignDialog({
           {data?.length === 0 && !invalidTime && (
             <p role="status">No hay vigiladores disponibles para ese horario.</p>
           )}
-          {(warning || warningReceived) && (
+          {((warning && !warningReceived) || lateReceived) && (
             <Alert role="status">
               {warningReceived && 'Turno reasignado. '}
               El reemplazo podría no llegar al predio antes del fin del turno.
+              {!warningReceived && ' Podés confirmar igual.'}
+            </Alert>
+          )}
+          {midWindow && (
+            <Alert role="status" className="border-warning bg-warning-soft text-warning">
+              {warningReceived && !lateReceived && 'Turno reasignado. '}
+              El reemplazo entra a mitad de la vuelta {midWindow.label} de {midWindow.roundName}: va
+              a tener {formatDuration(midWindow.minutesLeft)}. Si no llega, podés validar la vuelta
+              desde la revisión.
               {!warningReceived && ' Podés confirmar igual.'}
             </Alert>
           )}

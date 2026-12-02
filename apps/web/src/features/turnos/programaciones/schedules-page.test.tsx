@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { apiGet, apiPatch, apiPost } from '@/lib/api-client';
+import { ApiError, apiGet, apiPatch, apiPost } from '@/lib/api-client';
 import { renderWithQueryClient } from '@/test/render';
 import { SchedulePreviewTable, WeekdaySelector } from './schedule-form-dialog';
 import { numericPeriod, scheduleResultText } from './schedule-format';
@@ -263,6 +263,104 @@ it('extender empieza el día siguiente al fin actual', async () => {
   await user.click(screen.getByRole('menuitem', { name: 'Extender' }));
   expect(screen.getByLabelText('Nueva fecha final incluida')).toHaveAttribute('min', '2030-10-31');
   expect(screen.getByText(/Se agregan turnos desde el 31 oct/)).toBeInTheDocument();
+});
+
+it('con un horario que corta una vuelta no pide la vista previa y sugiere las horas válidas', async () => {
+  const fallback = jest.mocked(apiGet).getMockImplementation();
+  if (!fallback) throw new Error('Falta el mock de consultas');
+  jest.mocked(apiGet).mockImplementation((path, schema) =>
+    path.includes('/rondas')
+      ? Promise.resolve([
+          {
+            id: 'round',
+            name: 'Perimetral',
+            status: 'active',
+            currentVersion: {
+              windowStartLocal: '22:00',
+              windowEndLocal: '06:00',
+              frequencyMinutes: 120,
+            },
+          },
+        ] as never)
+      : fallback(path, schema),
+  );
+  renderWithQueryClient(<SchedulesPage />);
+  const user = userEvent.setup();
+  await openMenu(user);
+  await user.click(screen.getByRole('menuitem', { name: 'Modificar' }));
+  const panel = await screen.findByRole('dialog', { name: 'Modificar programación' });
+  fireEvent.change(within(panel).getByLabelText('Hora de inicio'), {
+    target: { value: '23:00' },
+  });
+  expect(
+    await within(panel).findByText('El turno corta la vuelta 22:00–00:00 de la ronda Perimetral.'),
+  ).toBeInTheDocument();
+  expect(within(panel).getByText('Corregí el horario para calcular los turnos.')).toBeVisible();
+  expect(within(panel).getByRole('button', { name: 'Confirmar modificación' })).toBeDisabled();
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(apiPost).not.toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ startTime: '23:00' }),
+    expect.anything(),
+    expect.anything(),
+    expect.anything(),
+  );
+  await user.click(
+    within(panel).getByRole('button', { name: /^Empezar el turno a las 00:00 \(ronda / }),
+  );
+  expect(within(panel).getByLabelText('Hora de inicio')).toHaveValue('00:00');
+  expect(within(panel).queryByText(/El turno corta la vuelta/)).not.toBeInTheDocument();
+});
+
+it('sin las rondas no pide la vista previa ni dice que está calculando', async () => {
+  const fallback = jest.mocked(apiGet).getMockImplementation();
+  if (!fallback) throw new Error('Falta el mock de consultas');
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path, schema) =>
+      path.includes('/rondas') ? Promise.reject(new Error('Sin conexión')) : fallback(path, schema),
+    );
+  renderWithQueryClient(<SchedulesPage />);
+  const user = userEvent.setup();
+  await openMenu(user);
+  await user.click(screen.getByRole('menuitem', { name: 'Modificar' }));
+  const panel = await screen.findByRole('dialog', { name: 'Modificar programación' });
+  expect(await within(panel).findByText(/No se pudieron cargar las rondas/)).toBeVisible();
+  expect(within(panel).queryByText('Calculando los turnos…')).not.toBeInTheDocument();
+  expect(apiPost).not.toHaveBeenCalled();
+});
+
+it('al extender una programación desalineada explica que hay que modificar el horario', async () => {
+  jest.mocked(apiPost).mockRejectedValueOnce(
+    Object.assign(new ApiError('desalineado'), {
+      status: 400,
+      body: {
+        code: 'SHIFT_MISALIGNED_WITH_ROUND',
+        message: 'El turno corta la vuelta 04:00–06:00 de la ronda Perimetral',
+        misaligned: [
+          {
+            roundId: 'round',
+            roundName: 'Perimetral',
+            border: 'end',
+            label: '04:00–06:00',
+            previousBorderUtc: '2030-11-01T07:00:00.000Z',
+            nextBorderUtc: '2030-11-01T09:00:00.000Z',
+          },
+        ],
+      },
+    }),
+  );
+  renderWithQueryClient(<SchedulesPage />);
+  const user = userEvent.setup();
+  await openMenu(user);
+  await user.click(screen.getByRole('menuitem', { name: 'Extender' }));
+  fireEvent.change(screen.getByLabelText('Nueva fecha final incluida'), {
+    target: { value: '2030-11-06' },
+  });
+  await user.click(screen.getByRole('button', { name: 'Confirmar' }));
+  expect(await screen.findByText(/modificá el horario antes de extenderla/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Modificar programación' }));
+  expect(await screen.findByRole('dialog', { name: 'Modificar programación' })).toBeVisible();
 });
 
 it('con las fechas al revés explica qué corregir en lugar de esperar la vista previa', async () => {

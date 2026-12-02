@@ -124,7 +124,8 @@ describe('HU-32 programaciones semanales por HTTP', () => {
         versionNumber: 1,
         frequencyMinutes: 180,
         windowStartLocal: '22:00',
-        windowEndLocal: '08:00',
+        // Tres vueltas iguales (22–01, 01–04, 04–07): la franja es divisible por la frecuencia.
+        windowEndLocal: '07:00',
         graceMinutes: 15,
         createdById: adminId,
       },
@@ -136,7 +137,7 @@ describe('HU-32 programaciones semanales por HTTP', () => {
       roundIds: [roundId],
       weekdays: [1, 2, 3, 4, 5],
       startTime: '22:00',
-      endTime: '06:00',
+      endTime: '07:00',
       startDate: '2026-10-05',
       endDate: '2026-10-30',
     };
@@ -169,7 +170,8 @@ describe('HU-32 programaciones semanales por HTTP', () => {
       (await post('programaciones-turnos/previsualizar', input, 'supervisor').expect(201)).body,
     );
     expect(preview.shifts).toHaveLength(20);
-    expect(preview.uncoveredWindows.length).toBeGreaterThan(0);
+    // Con el turno alineado, una vuelta que empieza en él también termina en él: no quedan sin cubrir.
+    expect(preview.uncoveredWindows).toEqual([]);
     expect(await db.shiftSchedule.count({ where: { companyId } })).toBe(0);
     const created = await create();
     expect(created.generated).toHaveLength(20);
@@ -259,10 +261,11 @@ describe('HU-32 programaciones semanales por HTTP', () => {
           siteId,
           guardId: guard,
           roundIds: [roundId],
-          startsAt: new Date(
-            shift.startsAt.getTime() + (shift.id === edited.id ? 60 * 60 * 1000 : 0),
+          startsAt: shift.startsAt.toISOString(),
+          endsAt: new Date(
+            // Tres horas antes: en el borde de la vuelta 04:00–07:00.
+            shift.endsAt.getTime() - (shift.id === edited.id ? 3 * 60 * 60 * 1000 : 0),
           ).toISOString(),
-          endsAt: shift.endsAt.toISOString(),
         })
         .expect(200);
     await post(`turnos/${reassigned.id}/reasignar`, {
@@ -294,8 +297,8 @@ describe('HU-32 programaciones semanales por HTTP', () => {
         .expect(200);
       expect((listed.body as { items: unknown[] }).items).toHaveLength(20);
       expect(
-        (await db.shift.findUniqueOrThrow({ where: { id: edited.id } })).startsAt.getTime(),
-      ).toBe(edited.startsAt.getTime() + 60 * 60 * 1000);
+        (await db.shift.findUniqueOrThrow({ where: { id: edited.id } })).endsAt.getTime(),
+      ).toBe(edited.endsAt.getTime() - 3 * 60 * 60 * 1000);
       const active = await db.shift.findMany({
         where: { scheduleId: created.schedule.id, status: 'scheduled' },
       });

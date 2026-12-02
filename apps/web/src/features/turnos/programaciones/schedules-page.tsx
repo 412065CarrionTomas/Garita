@@ -8,6 +8,7 @@ import {
   SCHEDULE_LIST_STATES,
   scheduleDateOffset,
   scheduleOperationSchema,
+  shiftMisalignedErrorSchema,
   shiftScheduleExtensionSchema,
   shiftScheduleListSchema,
   type ScheduleListState,
@@ -34,7 +35,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
-import { apiGet, apiPost } from '@/lib/api-client';
+import { ApiError, apiGet, apiPost } from '@/lib/api-client';
 import { errorMessage } from '@/lib/error-message';
 import { useFloatingNotice } from '@/lib/use-floating-notice';
 import { useSearchDraft } from '@/lib/use-search-draft';
@@ -535,7 +536,32 @@ export function SchedulesPage() {
                 />
               </div>
             )}
-            {change.error && <Alert variant="destructive">{errorMessage(change.error)}</Alert>}
+            {change.error &&
+              (action?.kind === 'extend' &&
+              shiftMisalignedErrorSchema.safeParse(
+                change.error instanceof ApiError ? change.error.body : null,
+              ).success ? (
+                <Alert variant="destructive" className="space-y-2">
+                  <p>
+                    {errorMessage(change.error)}. El horario de esta programación es anterior a la
+                    regla de alineación: modificá el horario antes de extenderla.
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const { schedule } = action;
+                      setAction(null);
+                      setFormTarget({ editing: schedule });
+                    }}
+                  >
+                    Modificar programación
+                  </Button>
+                </Alert>
+              ) : (
+                <Alert variant="destructive">{errorMessage(change.error)}</Alert>
+              ))}
             <div className="flex justify-end gap-2">
               <Button
                 type="button"
