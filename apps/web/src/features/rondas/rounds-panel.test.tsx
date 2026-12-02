@@ -693,6 +693,10 @@ describe('RoundsPanel', () => {
     ).not.toHaveLength(0);
     expect(screen.getByLabelText('Frecuencia (min)')).toHaveAttribute('aria-invalid', 'true');
     expect(apiPatch).not.toHaveBeenCalled();
+    // Al corregir, el error del guardado se va y vuelve la ayuda en vivo.
+    fireEvent.change(screen.getByLabelText('Frecuencia (min)'), { target: { value: '120' } });
+    expect(screen.getByLabelText('Frecuencia (min)')).toHaveAttribute('aria-invalid', 'false');
+    expect(screen.getByText(/La franja dura 8 horas: 4 vueltas iguales/)).toBeInTheDocument();
   });
 
   it('el horario sugiere frecuencias válidas mientras se escribe', async () => {

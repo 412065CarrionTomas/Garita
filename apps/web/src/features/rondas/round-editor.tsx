@@ -545,6 +545,16 @@ export function RoundEditor({
             setGrace(next.grace);
             // El aviso de turnos afectados era del horario anterior: aceptarlo no vale para este.
             setWithoutWindows(undefined);
+            // Los errores del último guardado tapan la ayuda en vivo, que ya mira el horario nuevo.
+            setFieldErrors(
+              ({
+                frequencyMinutes: _frequency,
+                windowStartLocal: _start,
+                windowEndLocal: _end,
+                graceMinutes: _grace,
+                ...rest
+              }) => rest,
+            );
           }}
         />
         <SpeedField
