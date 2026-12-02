@@ -46,7 +46,12 @@ export function CoverageStrip({
   );
   return (
     <div className="overflow-hidden rounded-md border border-border">
-      <dl className="grid gap-px bg-border sm:grid-cols-2 lg:grid-cols-4">
+      <dl
+        className={cn(
+          'grid gap-px bg-border sm:grid-cols-2',
+          summary.windowsWithoutShift === null ? 'lg:grid-cols-4' : 'lg:grid-cols-5',
+        )}
+      >
         <Kpi
           label="Turnos de la semana"
           value={summary.total}
@@ -61,6 +66,15 @@ export function CoverageStrip({
         )}
         {tile('cubrir', 'Para cubrir ahora', summary.toCover, 'En hora y sin nadie', 'text-danger')}
         {tile('ausencias', 'No presentados', summary.noShows, 'En la semana, como dato', '')}
+        {summary.windowsWithoutShift !== null && (
+          // R5: horas de ronda que no terminan en ningún turno con esa ronda; nadie las va a hacer.
+          <Kpi
+            label="Vueltas sin turno"
+            value={summary.windowsWithoutShift}
+            tone={summary.windowsWithoutShift > 0 ? 'text-warning' : undefined}
+            detail="Pendientes, sin turno con esa ronda"
+          />
+        )}
       </dl>
     </div>
   );

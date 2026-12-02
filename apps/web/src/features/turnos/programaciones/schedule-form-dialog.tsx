@@ -2,6 +2,8 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import {
+  localDateTimeToUtc,
+  scheduleDateOffset,
   scheduleOperationSchema,
   schedulePreviewSchema,
   shiftScheduleDefinitionSchema,
@@ -21,14 +23,36 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { ApiError, apiGet, apiPatch, apiPost } from '@/lib/api-client';
 import { errorMessage } from '@/lib/error-message';
 import { loadAvailableGuards } from '../../personal/available-guards';
+import { MisalignedAlert } from '../misaligned-alert';
+import { ALIGNMENT_HINT, findMisalignments } from '../misalignment';
+import { timeToMinutes, todayIn } from '../shift-utils';
 import { WEEKDAYS, WEEK_ORDER, crossesMidnight, dateTime, shortDate } from './schedule-format';
 
 // looseObject: comparte la caché ['predios', 'activos'] con Turnos, que usa el resto.
-const sitesSchema = z.array(z.looseObject({ id: z.string(), name: z.string() }));
+const sitesSchema = z.array(
+  z.looseObject({
+    id: z.string(),
+    name: z.string(),
+    company: z.looseObject({ timezone: z.string() }).optional(),
+  }),
+);
 // looseObject: comparte la caché ['rondas', predio] con Predios → Rondas, que necesita el resto.
 const roundsSchema = z.array(
-  z.looseObject({ id: z.string(), name: z.string(), status: z.string() }),
+  z.looseObject({
+    id: z.string(),
+    name: z.string(),
+    status: z.string(),
+    currentVersion: z
+      .looseObject({
+        windowStartLocal: z.string(),
+        windowEndLocal: z.string(),
+        frequencyMinutes: z.number(),
+      })
+      .nullable()
+      .optional(),
+  }),
 );
+const DEFAULT_TIMEZONE = 'America/Argentina/Buenos_Aires';
 const emptyForm: ShiftScheduleInput = {
   siteId: '',
   guardId: '',
@@ -257,15 +281,43 @@ function ScheduleForm({
     requestAnimationFrame(() => errorRef.current?.focus());
   };
   const query = editing ? `?programacion=${encodeURIComponent(editing.id)}` : '';
+  const timezone =
+    sites.data?.find((site) => site.id === form.siteId)?.company?.timezone ?? DEFAULT_TIMEZONE;
+  // Todos los turnos tienen el mismo horario local: alcanza con uno de muestra.
+  const sampleDate = form.startDate || todayIn(timezone);
+  const misaligned =
+    form.startTime && form.endTime
+      ? findMisalignments(
+          (rounds.data ?? [])
+            .filter((round) => form.roundIds.includes(round.id))
+            .map((round) => ({ name: round.name, version: round.currentVersion ?? null })),
+          {
+            startsAt: localDateTimeToUtc(
+              sampleDate,
+              timeToMinutes(form.startTime),
+              timezone,
+            ).toISOString(),
+            endsAt: localDateTimeToUtc(
+              crossesMidnight(form.startTime, form.endTime)
+                ? scheduleDateOffset(sampleDate, 1)
+                : sampleDate,
+              timeToMinutes(form.endTime),
+              timezone,
+            ).toISOString(),
+          },
+          timezone,
+        )
+      : [];
   const parsed = inputSchema.safeParse(form);
-  const previewKey = parsed.success ? JSON.stringify(parsed.data) : '';
+  // Desalineado no se pide la vista previa: la API la rechazaría con el mismo motivo.
+  const previewKey = parsed.success && !misaligned.length ? JSON.stringify(parsed.data) : '';
   // La vista previa se pide sola cuando los datos están completos, con una pausa para no
   // consultar en cada tecla. Es una consulta por datos: una respuesta vieja que llega tarde
   // queda en su propia clave y no pisa la vigente.
   const [requested, setRequested] = useState<ShiftScheduleInput | null>(null);
   useEffect(() => {
     // Con datos inválidos no se pide nada; la vista previa anterior deja de valer por la clave.
-    if (!parsed.success) return;
+    if (!parsed.success || !previewKey) return;
     const input = parsed.data;
     const timer = setTimeout(() => {
       setRequested(input);
@@ -345,13 +397,15 @@ function ScheduleForm({
     form.endDate &&
     form.roundIds.length,
   );
-  const previewHint = !parsed.success
-    ? complete
-      ? (parsed.error.issues[0]?.message ?? 'Revisá los datos.')
-      : 'Se calcula sola al completar predio, vigilador, días, vigencia y una ronda.'
-    : currentError
-      ? `No se pudo calcular: ${errorMessage(preview.error)}`
-      : 'Calculando los turnos…';
+  const previewHint = misaligned.length
+    ? 'Corregí el horario para calcular los turnos.'
+    : !parsed.success
+      ? complete
+        ? (parsed.error.issues[0]?.message ?? 'Revisá los datos.')
+        : 'Se calcula sola al completar predio, vigilador, días, vigencia y una ronda.'
+      : currentError
+        ? `No se pudo calcular: ${errorMessage(preview.error)}`
+        : 'Calculando los turnos…';
 
   return (
     <form
@@ -494,6 +548,13 @@ function ScheduleForm({
               Hasta tres meses por período; después se puede extender.
             </p>
           </div>
+          <MisalignedAlert
+            items={misaligned}
+            onPick={(border, value) => {
+              set(border === 'start' ? { startTime: value.time } : { endTime: value.time });
+            }}
+          />
+          <p className="text-sm text-muted-foreground">{ALIGNMENT_HINT}</p>
         </div>
         <div className="min-w-0 space-y-4">
           <fieldset className="space-y-2">

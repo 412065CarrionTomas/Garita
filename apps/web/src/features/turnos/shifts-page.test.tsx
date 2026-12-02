@@ -52,7 +52,7 @@ const boardWith = (cells: ReturnType<typeof cell>[][] = days.map(() => [])) => (
   today: '2030-10-14',
   days,
   sites: [{ id: 'site-1', name: 'Predio A', days: cells }],
-  summary: { total: 0, sites: 0, toAssign: 0, toCover: 0, noShows: 0 },
+  summary: { total: 0, sites: 0, toAssign: 0, toCover: 0, noShows: 0, windowsWithoutShift: 0 },
 });
 const listRow = (overrides: Record<string, unknown> = {}) => ({
   id: 'shift-1',
@@ -153,7 +153,14 @@ describe('<ShiftsPage /> planilla', () => {
     mockQueries({
       board: {
         ...boardWith(days.map((_, i) => (i === 1 ? [gap] : []))),
-        summary: { total: 1, sites: 1, toAssign: 1, toCover: 0, noShows: 0 },
+        summary: {
+          total: 1,
+          sites: 1,
+          toAssign: 1,
+          toCover: 0,
+          noShows: 0,
+          windowsWithoutShift: 0,
+        },
       },
       detail: listRow({ id: 'gap', status: 'unassigned', assignments: [] }),
     });
@@ -219,7 +226,14 @@ describe('<ShiftsPage /> planilla', () => {
     mockQueries({
       board: {
         ...boardWith(days.map((_, i) => (i === 0 ? [cell()] : i === 1 ? [gap] : []))),
-        summary: { total: 2, sites: 1, toAssign: 1, toCover: 0, noShows: 0 },
+        summary: {
+          total: 2,
+          sites: 1,
+          toAssign: 1,
+          toCover: 0,
+          noShows: 0,
+          windowsWithoutShift: 0,
+        },
       },
     });
     const user = userEvent.setup();
@@ -234,6 +248,43 @@ describe('<ShiftsPage /> planilla', () => {
     );
     expect(within(grid).queryByText('Pedro Díaz')).not.toBeInTheDocument();
     expect(within(grid).getByRole('button', { name: 'Asignar' })).toBeInTheDocument();
+  });
+
+  it('cuenta las vueltas sin turno, salvo con el filtro de vigilador', async () => {
+    mockQueries({
+      board: {
+        ...boardWith(),
+        summary: {
+          total: 0,
+          sites: 0,
+          toAssign: 0,
+          toCover: 0,
+          noShows: 0,
+          windowsWithoutShift: 12,
+        },
+      },
+    });
+    const { unmount } = renderPage();
+    const tile = (await screen.findByText('Vueltas sin turno')).parentElement;
+    expect(tile).toHaveTextContent('12');
+    expect(tile).toHaveTextContent('Pendientes, sin turno con esa ronda');
+    unmount();
+    mockQueries({
+      board: {
+        ...boardWith(),
+        summary: {
+          total: 0,
+          sites: 0,
+          toAssign: 0,
+          toCover: 0,
+          noShows: 0,
+          windowsWithoutShift: null,
+        },
+      } as never,
+    });
+    renderPage();
+    await screen.findByText('Turnos de la semana');
+    expect(screen.queryByText('Vueltas sin turno')).not.toBeInTheDocument();
   });
 
   it('agrega un turno en una celda vacía con predio y día ya elegidos', async () => {
@@ -518,6 +569,70 @@ describe('<ShiftsPage /> formulario', () => {
       });
       expect(screen.queryByText(/no quedan cubiertas/)).not.toBeInTheDocument();
     }
+  });
+
+  it('no deja guardar un turno que corta una vuelta y lo corrige con la hora sugerida', async () => {
+    mockQueries();
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole('button', { name: 'Nuevo turno' }));
+    // Ronda de 22:00 a 06:00 cada 120: las 23:00 caen dentro de la vuelta 22:00–00:00.
+    await fillNewShift(user, '23:00', '08:00');
+    expect(
+      await screen.findByText('El turno corta la vuelta 22:00–00:00 de la ronda Perimetral.'),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/tendría solo 60 minutos para una vuelta de 120/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Guardar turno' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Empezar el turno a las 22:00' }));
+    expect(screen.getByLabelText('Hora de inicio (24 h)')).toHaveValue('22:00');
+    expect(screen.queryByText(/El turno corta la vuelta/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Guardar turno' })).toBeEnabled();
+    expect(screen.getByText(/Cada vuelta le toca al turno en el que termina/)).toBeInTheDocument();
+  });
+
+  it('muestra el 400 de desalineación si la ronda cambió antes de guardar', async () => {
+    mockQueries();
+    jest.mocked(apiPost).mockRejectedValueOnce(
+      new ApiError('desalineado', 400, {
+        code: 'SHIFT_MISALIGNED_WITH_ROUND',
+        message: 'El turno corta la vuelta 07:00–08:00 de la ronda Perimetral',
+        misaligned: [
+          {
+            roundId: 'round-1',
+            roundName: 'Perimetral',
+            border: 'end',
+            label: '07:00–08:00',
+            previousBorderUtc: '2030-10-15T10:00:00.000Z',
+            nextBorderUtc: '2030-10-15T11:00:00.000Z',
+          },
+        ],
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole('button', { name: 'Nuevo turno' }));
+    await fillNewShift(user, '20:00', '08:00');
+    await user.click(screen.getByRole('button', { name: 'Guardar turno' }));
+    expect(
+      await screen.findByText('El turno corta la vuelta 07:00–08:00 de la ronda Perimetral.'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Guardar turno' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Terminar el turno a las 07:00' }));
+    expect(screen.getByLabelText('Hora de fin (24 h)')).toHaveValue('07:00');
+    expect(screen.getByRole('button', { name: 'Guardar turno' })).toBeEnabled();
+  });
+
+  it('avisa que un turno superpuesto con la misma ronda hace sus propias vueltas', async () => {
+    mockQueries({ neighbours: [listRow({ id: 'other' })] });
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole('button', { name: 'Nuevo turno' }));
+    await fillNewShift(user, '20:00', '08:00');
+    expect(await screen.findByText(/Se superpone con el turno de Pedro Díaz/)).toHaveTextContent(
+      '20:00 a 08:00, Perimetral',
+    );
+    expect(screen.getByText(/los registros de un vigilador no cuentan/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Guardar turno' })).toBeEnabled();
   });
 
   it('muestra el turno que causa una superposición', async () => {
