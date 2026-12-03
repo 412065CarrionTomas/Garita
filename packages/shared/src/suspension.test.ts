@@ -38,7 +38,7 @@ describe('mensajes de suspensión por rol', () => {
     expect(SUSPENSION_MESSAGES.client).toContain('no está disponible temporalmente');
   });
 
-  it('valida la respuesta 403 de cuenta suspendida', () => {
+  it('valida la respuesta 402 de cuenta suspendida', () => {
     const body = { code: 'ACCOUNT_SUSPENDED', accountStatus: 'suspended', message: 'Suspendida' };
     expect(accountSuspendedResponseSchema.safeParse(body).success).toBe(true);
     expect(

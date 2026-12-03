@@ -73,7 +73,13 @@ describe('preferencias de notificación', () => {
   });
 
   it('rechaza una preferencia que no es mutable, un valor no booleano o una clave faltante', () => {
-    expect(notificationPreferencesSchema.safeParse({ round_missed: true }).success).toBe(false);
+    // La clave extra debe fallar por ser de más (strict), no por la falta de shift_not_started.
+    const extraKey = notificationPreferencesSchema.safeParse({
+      shift_not_started: true,
+      round_missed: true,
+    });
+    expect(extraKey.success).toBe(false);
+    expect(extraKey.error?.issues[0]?.code).toBe('unrecognized_keys');
     expect(notificationPreferencesSchema.safeParse({ shift_not_started: 'no' }).success).toBe(
       false,
     );

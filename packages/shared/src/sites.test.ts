@@ -122,7 +122,7 @@ it('lista clientes con sus predios y la página con el resumen por estado', () =
   ).toBe(false);
 });
 
-it('acepta el cliente con coordenadas como número o texto y rechaza un predio sin dirección', () => {
+it('acepta el predio con coordenadas como número o texto y rechaza un predio sin dirección', () => {
   const site = {
     id: 'p1',
     clientId: 'c1',

@@ -15,6 +15,7 @@ import {
   updateUserRequestSchema,
   usersPageSchema,
 } from './users';
+import { LEGAL_VERSION } from './legal';
 
 describe('listUsersQuerySchema', () => {
   it('acepta solo los tamaños de página ofrecidos y usa 10 por defecto', () => {
@@ -61,6 +62,13 @@ describe('alta de personal', () => {
     expect(
       createUserRequestSchema.safeParse({ ...person, phone: '+1 2345 6789 0123 4567' }).success,
     ).toBe(false);
+    // Los dos pasan la regex: 16 caracteres sin espacios se acepta y 17 los rechaza el tope.
+    expect(
+      createUserRequestSchema.safeParse({ ...person, phone: '+123456789012345' }).success,
+    ).toBe(true);
+    expect(
+      createUserRequestSchema.safeParse({ ...person, phone: '+1234567890123456' }).success,
+    ).toBe(false);
   });
 
   it('exige nombre y apellido de entre 2 y 60 caracteres y un rol de personal', () => {
@@ -86,7 +94,7 @@ describe('edición de personal', () => {
 describe('invitación y respuestas de personal', () => {
   it('canjea la invitación solo con la versión legal vigente', () => {
     expect(
-      invitationRedeemRequestSchema.safeParse({ token: 'tok', acceptedLegalVersion: '2026-12-01' })
+      invitationRedeemRequestSchema.safeParse({ token: 'tok', acceptedLegalVersion: LEGAL_VERSION })
         .success,
     ).toBe(true);
     expect(
@@ -99,8 +107,15 @@ describe('invitación y respuestas de personal', () => {
         role: 'client',
       }).success,
     ).toBe(true);
+    // Cada campo inválido por separado: si uno dejara de validarse, el otro lo seguiría marcando.
     expect(
-      invitationRedeemResponseSchema.safeParse({ passwordSetupUrl: 'no', role: 'admin' }).success,
+      invitationRedeemResponseSchema.safeParse({ passwordSetupUrl: 'no', role: 'client' }).success,
+    ).toBe(false);
+    expect(
+      invitationRedeemResponseSchema.safeParse({
+        passwordSetupUrl: 'https://garita.app/clave',
+        role: 'admin',
+      }).success,
     ).toBe(false);
   });
 

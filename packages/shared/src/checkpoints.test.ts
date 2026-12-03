@@ -112,6 +112,7 @@ describe('punto en la respuesta y consulta de puntos', () => {
     expect(parsed.latitude).toBe(-31.5);
     expect(parsed.longitude).toBe(-64.2);
     expect(parsed.tagType).toBe('nfc_secure');
+    expect(parsed).toMatchObject({ extra: true });
   });
 
   it('rechaza un tipo de marca desconocido, un estado inválido o una versión QR no entera', () => {

@@ -278,7 +278,7 @@ describe('SMS de pánico sin ubicación o con destino de respaldo', () => {
     expect(sms).toContain(' maps.google.com/?q=-31.42013,-64.18877');
   });
 
-  it('lee una alerta sin ubicación y rechaza hora o latitud fuera de rango', () => {
+  it('lee una alerta sin ubicación y rechaza hora, latitud o longitud fuera de rango', () => {
     expect(parsePanicSms('GARITA PANICO A7C2E91F T:483920 03:10 SIN-UBICACION')).toEqual({
       shortId: 'A7C2E91F',
       shiftCode: '483920',
@@ -288,5 +288,6 @@ describe('SMS de pánico sin ubicación o con destino de respaldo', () => {
     });
     expect(parsePanicSms('GARITA PANICO A7C2E91F T:483920 25:10 -31.42013,-64.18877')).toBeNull();
     expect(parsePanicSms('GARITA PANICO A7C2E91F T:483920 03:10 91.00000,-64.18877')).toBeNull();
+    expect(parsePanicSms('GARITA PANICO A7C2E91F T:483920 03:10 -31.42013,181.00000')).toBeNull();
   });
 });

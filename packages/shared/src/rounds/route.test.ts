@@ -226,13 +226,13 @@ describe('recorrido guardado', () => {
     legs: [{ from: a, to: b, waypoints: [], sections: [streetSection] }],
   };
 
-  it('acepta una versión con tramos y geometría válidos', () => {
+  it('acepta una versión con tramos y geometría válidos, o sin tramos (ronda de un punto)', () => {
     expect(roundRouteSchema.safeParse(validRoute).success).toBe(true);
+    expect(roundRouteSchema.safeParse({ ...validRoute, legs: [] }).success).toBe(true);
   });
 
-  it('rechaza una versión de otro formato, sin tramos o con geometría de un punto', () => {
+  it('rechaza una versión de otro formato, un tramo sin secciones o con geometría de un punto', () => {
     expect(roundRouteSchema.safeParse({ ...validRoute, v: 2 }).success).toBe(false);
-    expect(roundRouteSchema.safeParse({ ...validRoute, legs: [] }).success).toBe(true);
     expect(
       roundRouteSchema.safeParse({
         ...validRoute,

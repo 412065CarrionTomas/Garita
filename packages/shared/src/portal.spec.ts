@@ -213,9 +213,17 @@ it('valida las respuestas de rondas del día, incidentes, fotos, emergencias y p
       },
     ]).success,
   ).toBe(true);
-  expect(portalPhotosSchema.safeParse([{ thumbnailUrl: 'foto', fullUrl: 'foto' }]).success).toBe(
-    false,
-  );
+  // Cada URL inválida por separado: si una dejara de validarse, la otra seguiría marcando el error.
+  expect(
+    portalPhotosSchema.safeParse([
+      { thumbnailUrl: 'foto', fullUrl: 'https://res.cloudinary.com/g/f.jpg' },
+    ]).success,
+  ).toBe(false);
+  expect(
+    portalPhotosSchema.safeParse([
+      { thumbnailUrl: 'https://res.cloudinary.com/g/t.jpg', fullUrl: 'foto' },
+    ]).success,
+  ).toBe(false);
 
   const emergencies = {
     ...page,
@@ -236,4 +244,81 @@ it('valida las respuestas de rondas del día, incidentes, fotos, emergencias y p
 
   expect(portalSitesSchema.safeParse([site]).success).toBe(true);
   expect(portalSitesSchema.safeParse([{ id: 'p1' }]).success).toBe(false);
+});
+
+it('rechaza campos internos filtrados en las respuestas del portal', () => {
+  const period = { desde: '2026-10-01', hasta: '2026-11-01' };
+  const site = { id: 'p1', name: 'Depósito Ruta 9' };
+  const totals = portalTotalsFromCounts({});
+  const rounds = {
+    ...computePortalCompliance([], 'UTC', period),
+    previous: { ...period, totals },
+  };
+  expect(portalRoundsSchema.safeParse(rounds).success).toBe(true);
+  expect(portalRoundsSchema.safeParse({ ...rounds, guardId: 'g1' }).success).toBe(false);
+  expect(
+    portalRoundsSchema.safeParse({
+      ...rounds,
+      bySite: [{ site: { ...site, guard: 'Ana' }, totals }],
+    }).success,
+  ).toBe(false);
+
+  const item = {
+    startsAt: '2026-10-05T10:00:00.000Z',
+    endsAt: '2026-10-05T11:00:00.000Z',
+    site,
+    status: 'completa',
+  };
+  const day = { total: 1, page: 1, pageSize: 10, items: [item] };
+  expect(portalDaySchema.safeParse(day).success).toBe(true);
+  expect(portalDaySchema.safeParse({ ...day, items: [{ ...item, guardId: 'g1' }] }).success).toBe(
+    false,
+  );
+
+  const incident = {
+    id: 'i1',
+    type: 'intrusion',
+    occurredAt: '2026-10-05T10:00:00.000Z',
+    site,
+    clientNote: null,
+    photoCount: 0,
+  };
+  const incidents = {
+    total: 1,
+    page: 1,
+    pageSize: 10,
+    items: [incident],
+    summary: { withPhotos: 0, topType: null },
+  };
+  expect(portalIncidentsSchema.safeParse(incidents).success).toBe(true);
+  expect(
+    portalIncidentsSchema.safeParse({
+      ...incidents,
+      items: [{ ...incident, internalComment: 'revisar' }],
+    }).success,
+  ).toBe(false);
+
+  const photo = {
+    thumbnailUrl: 'https://res.cloudinary.com/g/t.jpg',
+    fullUrl: 'https://res.cloudinary.com/g/f.jpg',
+  };
+  expect(portalPhotosSchema.safeParse([{ ...photo, uploadedBy: 'u1' }]).success).toBe(false);
+
+  const emergency = { triggeredAt: '2026-10-05T10:00:00.000Z', site, responseTimeMs: 120000 };
+  const emergencies = {
+    total: 1,
+    page: 1,
+    pageSize: 10,
+    items: [emergency],
+    summary: { medianMs: 120000, maxMs: 120000 },
+  };
+  expect(portalEmergenciesSchema.safeParse(emergencies).success).toBe(true);
+  expect(
+    portalEmergenciesSchema.safeParse({
+      ...emergencies,
+      items: [{ ...emergency, guardName: 'Ana' }],
+    }).success,
+  ).toBe(false);
+
+  expect(portalSitesSchema.safeParse([{ ...site, clientId: 'c1' }]).success).toBe(false);
 });

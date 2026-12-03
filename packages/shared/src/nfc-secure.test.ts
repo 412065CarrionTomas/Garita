@@ -19,9 +19,10 @@ describe('inicio del enlace seguro de la etiqueta NFC', () => {
     ).toBe(false);
   });
 
-  it('rechaza un identificador que no es hexadecimal con longitud par', () => {
-    expect(secureTagStartSchema.safeParse({ uid: 'XYZ123', version }).success).toBe(false);
-    expect(secureTagStartSchema.safeParse({ uid: '04A1B2C', version }).success).toBe(false);
+  it('rechaza un identificador que no es hexadecimal o tiene longitud impar', () => {
+    // Longitud válida (8 y 9 caracteres) para que llegue a la regla de hexadecimal y de paridad.
+    expect(secureTagStartSchema.safeParse({ uid: 'G4A1B2C3', version }).success).toBe(false);
+    expect(secureTagStartSchema.safeParse({ uid: '04A1B2C3D', version }).success).toBe(false);
   });
 });
 
@@ -50,6 +51,10 @@ describe('respuesta y confirmación del enlace seguro', () => {
     ).toBe(true);
     expect(
       secureTagStepResponseSchema.safeParse({ sessionId: 's1', apdu: '90A', complete: false })
+        .success,
+    ).toBe(false);
+    expect(
+      secureTagStepResponseSchema.safeParse({ sessionId: 's1', apdu: '90af', complete: false })
         .success,
     ).toBe(false);
   });

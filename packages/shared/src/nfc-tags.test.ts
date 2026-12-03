@@ -53,7 +53,7 @@ describe('etiquetas NFC en la API', () => {
     expect(
       nfcTagSummarySchema.safeParse({
         status: 'removed',
-        associatedAt: new Date(),
+        associatedAt: new Date('2026-11-01T10:00:00.000Z'),
         uid: '04A1020B',
       }).success,
     ).toBe(true);
@@ -83,9 +83,7 @@ describe('etiquetas NFC en la API', () => {
       lastReadAt: '2026-11-02T10:00:00.000Z',
     };
     expect(identifiedNfcTagSchema.safeParse(identified).success).toBe(true);
-    expect(
-      identifiedNfcTagSchema.safeParse({ ...identified, kind: 'basic', endedAt: null }).success,
-    ).toBe(true);
+    expect(identifiedNfcTagSchema.safeParse({ ...identified, kind: 'basic' }).success).toBe(true);
     expect(identifiedNfcTagSchema.safeParse({ ...identified, kind: 'qr' }).success).toBe(false);
     expect(
       identifiedNfcTagSchema.safeParse({

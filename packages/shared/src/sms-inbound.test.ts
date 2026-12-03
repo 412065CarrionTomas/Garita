@@ -114,7 +114,7 @@ describe('resultado de autenticación y filtros del listado', () => {
     expect(
       smsInboundListSchema.safeParse({
         ...list,
-        items: [{ ...message, receivedAt: '2026-11-01 10:00' }],
+        items: [{ ...message, receivedAt: '2026-11-01T10:00:00' }],
       }).success,
     ).toBe(false);
     expect(
