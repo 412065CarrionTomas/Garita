@@ -419,3 +419,259 @@ it('si la página pedida ya no existe vuelve a la última con resultados', async
   const table = await screen.findByRole('table', { name: 'Programaciones' });
   expect(await within(table).findByText('Depósito')).toBeInTheDocument();
 });
+
+/** Lista de programaciones con el total que devuelve la API (puede ser mayor a los items). */
+function mockSchedules(items: Schedule[], total = items.length, expiring = 0) {
+  jest.mocked(apiGet).mockImplementation((path) => {
+    if (path.startsWith('/programaciones-turnos'))
+      return Promise.resolve({ items, total, pagina: 1, expiring } as never);
+    if (path.startsWith('/predios?')) return Promise.resolve([site] as never);
+    if (path.includes('/rondas'))
+      return Promise.resolve([{ id: 'round', name: 'Perimetral', status: 'active' }] as never);
+    if (path.startsWith('/usuarios'))
+      return Promise.resolve({
+        items: [{ id: 'guard', firstName: 'Pedro', lastName: 'Díaz', status: 'active' }],
+        paginas: 1,
+      } as never);
+    return Promise.resolve([] as never);
+  });
+}
+
+describe('<SchedulesPage /> vigencia y filas', () => {
+  it.each([
+    [{ status: 'cancelled', daysToEnd: -3 }, 'Cancelada'],
+    [{ status: 'finished', daysToEnd: -3 }, 'Finalizada'],
+    [{ status: 'active', daysToEnd: -2 }, 'Finalizó el 30 oct'],
+    [{ status: 'active', daysToEnd: 0 }, 'Vence hoy'],
+    [{ status: 'active', daysToEnd: 1 }, 'Vence en 1 día'],
+    [{ status: 'active', daysToEnd: 30 }, 'Vence en 30 días'],
+  ])('describe la vigencia según el estado y los días que quedan (%j)', async (overrides, text) => {
+    mockSchedules([{ ...schedule, ...overrides }]);
+    renderWithQueryClient(<SchedulesPage />);
+    const table = await screen.findByRole('table', { name: 'Programaciones' });
+    expect(within(table).getByText(text)).toBeInTheDocument();
+  });
+
+  it('solo marca en color de alerta las que vencen en menos de 14 días', async () => {
+    mockSchedules([{ ...schedule, daysToEnd: 30 }]);
+    renderWithQueryClient(<SchedulesPage />);
+    const table = await screen.findByRole('table', { name: 'Programaciones' });
+    expect(within(table).getByText('Vence en 30 días')).toHaveClass('text-muted-foreground');
+    expect(within(table).getByText('Vence en 30 días').closest('tr')).not.toHaveClass(
+      'bg-warning-soft',
+    );
+  });
+
+  it('singulariza turnos y ediciones de a uno', async () => {
+    mockSchedules([{ ...schedule, upcomingCount: 1, modifiedCount: 1 }]);
+    renderWithQueryClient(<SchedulesPage />);
+    const table = await screen.findByRole('table', { name: 'Programaciones' });
+    expect(within(table).getByText('1 próximo')).toBeInTheDocument();
+    expect(within(table).getByText('1 editado a mano')).toBeInTheDocument();
+  });
+
+  it('una programación cancelada o terminada no ofrece acciones', async () => {
+    mockSchedules([{ ...schedule, status: 'cancelled', daysToEnd: 30 }]);
+    renderWithQueryClient(<SchedulesPage />);
+    await screen.findByRole('table', { name: 'Programaciones' });
+    expect(
+      screen.queryByRole('button', { name: 'Acciones de la programación de Depósito' }),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe('<SchedulesPage /> filtros, paginación y estados', () => {
+  it('escribir en la búsqueda la guarda en la URL', async () => {
+    mockSchedules([schedule], 1, 0);
+    const user = userEvent.setup();
+    renderWithQueryClient(<SchedulesPage />);
+    await user.type(await screen.findByLabelText('Buscar programaciones'), 'depósito');
+    await waitFor(() => {
+      expect(window.location.search).toContain('q=dep%C3%B3sito');
+    });
+  });
+
+  it('cada filtro se guarda en la URL, y "Limpiar filtros" los quita todos', async () => {
+    mockSchedules([schedule]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<SchedulesPage />);
+    // Las opciones llegan con la consulta de predios y vigiladores: se espera a que estén.
+    const predio = await screen.findByLabelText('Predio');
+    await waitFor(() => {
+      expect(within(predio).getByRole('option', { name: 'Depósito' })).toBeInTheDocument();
+    });
+    await user.selectOptions(predio, 'site');
+    expect(window.location.search).toContain('predio=site');
+    const vigilador = screen.getByLabelText('Vigilador');
+    await waitFor(() => {
+      expect(within(vigilador).getByRole('option', { name: 'Pedro Díaz' })).toBeInTheDocument();
+    });
+    await user.selectOptions(vigilador, 'guard');
+    expect(window.location.search).toContain('vigilador=guard');
+    await user.selectOptions(screen.getByLabelText('Estado'), 'finalizada');
+    expect(window.location.search).toContain('estado=finalizada');
+    await user.click(screen.getByRole('button', { name: 'Limpiar filtros' }));
+    expect(window.location.search).toBe('');
+  });
+
+  it('quitar el filtro "por vencer" desde el resumen lo saca de la URL', async () => {
+    window.history.replaceState({}, '', '/programaciones-turnos?estado=por_vencer');
+    mockSchedules([schedule], 1, 1);
+    const user = userEvent.setup();
+    renderWithQueryClient(<SchedulesPage />);
+    await user.click(await screen.findByRole('button', { name: '1 por vencer en 14 días' }));
+    expect(window.location.search).not.toContain('estado=');
+  });
+
+  it('"Vigentes" se muestra como estado vacío en el selector', async () => {
+    window.history.replaceState({}, '', '/programaciones-turnos?estado=vigente');
+    mockSchedules([schedule]);
+    renderWithQueryClient(<SchedulesPage />);
+    expect(await screen.findByLabelText('Estado')).toHaveValue('');
+  });
+
+  it('paginar cambia de página y, en la primera, saca la página de la URL', async () => {
+    window.history.replaceState({}, '', '/programaciones-turnos?porPagina=20');
+    mockSchedules([schedule], 25);
+    const user = userEvent.setup();
+    renderWithQueryClient(<SchedulesPage />);
+    await user.click(await screen.findByRole('button', { name: 'Página 2' }));
+    expect(window.location.search).toContain('pagina=2');
+    await user.click(screen.getByRole('button', { name: 'Página 1' }));
+    expect(window.location.search).not.toContain('pagina=');
+  });
+
+  it('cambiar el tamaño de página guarda solo los que no son el de por defecto', async () => {
+    mockSchedules([schedule], 25);
+    const user = userEvent.setup();
+    renderWithQueryClient(<SchedulesPage />);
+    await user.selectOptions(await screen.findByLabelText('Por página'), '20');
+    expect(window.location.search).toContain('porPagina=20');
+    await user.selectOptions(screen.getByLabelText('Por página'), '10');
+    expect(window.location.search).not.toContain('porPagina=');
+  });
+
+  it('si la página pedida no existe, la lleva a la última que tiene resultados', async () => {
+    window.history.replaceState({}, '', '/programaciones-turnos?pagina=9');
+    mockSchedules([schedule], 25);
+    renderWithQueryClient(<SchedulesPage />);
+    await waitFor(() => {
+      expect(window.location.search).toContain('pagina=3');
+    });
+  });
+
+  it('sin resultados explica si hay filtros o si no hay vigentes', async () => {
+    mockSchedules([], 0);
+    window.history.replaceState({}, '', '/programaciones-turnos?q=zzz');
+    const { unmount } = renderWithQueryClient(<SchedulesPage />);
+    expect(await screen.findByText('Ninguna programación coincide')).toBeInTheDocument();
+    unmount();
+    window.history.replaceState({}, '', '/programaciones-turnos');
+    renderWithQueryClient(<SchedulesPage />);
+    expect(await screen.findByText('Sin programaciones vigentes')).toBeInTheDocument();
+  });
+
+  it('si la lista falla, "Reintentar" la vuelve a pedir', async () => {
+    mockSchedules([schedule]);
+    const base = jest.mocked(apiGet).getMockImplementation();
+    if (!base) throw new Error('Falta el mock de consultas');
+    let failing = true;
+    jest
+      .mocked(apiGet)
+      .mockImplementation((path, schema) =>
+        path.startsWith('/programaciones-turnos') && failing
+          ? Promise.reject(new Error('caído'))
+          : base(path, schema),
+      );
+    const user = userEvent.setup();
+    renderWithQueryClient(<SchedulesPage />);
+    const retry = await screen.findByRole('button', { name: 'Reintentar' });
+    failing = false;
+    await user.click(retry);
+    expect(await screen.findByRole('table', { name: 'Programaciones' })).toBeInTheDocument();
+  });
+});
+
+describe('<SchedulesPage /> acciones', () => {
+  it('"Nueva programación" abre el formulario vacío y Escape lo cierra', async () => {
+    mockSchedules([schedule]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<SchedulesPage />);
+    await user.click(await screen.findByRole('button', { name: 'Nueva programación' }));
+    expect(await screen.findByRole('dialog', { name: 'Nueva programación' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Nueva programación' })).not.toBeInTheDocument();
+    });
+  });
+
+  it('extender con conflictos avisa en rojo cuántos no se generaron', async () => {
+    mockSchedules([schedule]);
+    jest.mocked(apiPost).mockResolvedValueOnce({ ...result, conflicts: preview.shifts });
+    const user = userEvent.setup();
+    renderWithQueryClient(<SchedulesPage />);
+    await openMenu(user);
+    await user.click(screen.getByRole('menuitem', { name: 'Extender' }));
+    fireEvent.change(screen.getByLabelText('Nueva fecha final incluida'), {
+      target: { value: '2030-11-06' },
+    });
+    await user.click(screen.getByRole('button', { name: 'Confirmar' }));
+    expect(
+      await screen.findByText(
+        'Programación actualizada: 1 turnos generados, 1 afectados y 1 conservados; 1 no se generaron por conflicto.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('extender con un error que no es de alineación muestra el mensaje tal cual', async () => {
+    mockSchedules([schedule]);
+    jest.mocked(apiPost).mockRejectedValueOnce(new Error('La fecha ya pasó'));
+    const user = userEvent.setup();
+    renderWithQueryClient(<SchedulesPage />);
+    await openMenu(user);
+    await user.click(screen.getByRole('menuitem', { name: 'Extender' }));
+    fireEvent.change(screen.getByLabelText('Nueva fecha final incluida'), {
+      target: { value: '2030-11-06' },
+    });
+    await user.click(screen.getByRole('button', { name: 'Confirmar' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('La fecha ya pasó');
+    expect(
+      screen.queryByRole('button', { name: 'Modificar programación' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('mientras confirma, el botón dice que está en curso y no se puede repetir', async () => {
+    mockSchedules([schedule]);
+    jest.mocked(apiPost).mockReturnValueOnce(new Promise(() => undefined));
+    const user = userEvent.setup();
+    renderWithQueryClient(<SchedulesPage />);
+    await openMenu(user);
+    await user.click(screen.getByRole('menuitem', { name: 'Cancelar programación' }));
+    await user.click(screen.getByRole('button', { name: 'Confirmar' }));
+    expect(await screen.findByRole('button', { name: 'Confirmando…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Volver' })).toBeDisabled();
+  });
+
+  it('"Volver" y Escape cierran la acción sin llamar a la API', async () => {
+    mockSchedules([schedule]);
+    const user = userEvent.setup();
+    renderWithQueryClient(<SchedulesPage />);
+    await openMenu(user);
+    await user.click(screen.getByRole('menuitem', { name: 'Cancelar programación' }));
+    await user.click(screen.getByRole('button', { name: 'Volver' }));
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('dialog', { name: 'Cancelar programación' }),
+      ).not.toBeInTheDocument();
+    });
+    await openMenu(user);
+    await user.click(screen.getByRole('menuitem', { name: 'Cancelar programación' }));
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('dialog', { name: 'Cancelar programación' }),
+      ).not.toBeInTheDocument();
+    });
+    expect(apiPost).not.toHaveBeenCalled();
+  });
+});
