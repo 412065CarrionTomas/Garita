@@ -1058,8 +1058,11 @@ describe('scan-action: dependencias por defecto y ramas de respuesta', () => {
       throw new Error('cola no disponible');
     });
     setScanActionsForTesting({ online: async () => false, triggerSync });
-    await expect(processScan(validQr, shiftData)).rejects.toThrow('cola no disponible');
+    const first = await processScan(validQr, shiftData);
+    expect(first).toMatchObject({ status: 'counted', checkpointId: 'cp-porton' });
+    expect(mockRepo.checkpointRecords).toHaveLength(1);
     expect(mockRepo.pendingEvents).toHaveLength(1);
+    expect(triggerSync).toHaveBeenCalledTimes(1);
 
     setScanActionsForTesting({ online: async () => true });
     const second = await processScan(
@@ -1070,6 +1073,35 @@ describe('scan-action: dependencias por defecto y ramas de respuesta', () => {
     expect(send).not.toHaveBeenCalled();
     expect(mockRepo.pendingEvents).toHaveLength(2);
     expect(triggerSync).toHaveBeenCalledTimes(2);
+  });
+
+  it('si avisar a la cola falla después de entregar en línea, la lectura queda entregada y el resultado llega igual', async () => {
+    // Otra lectura queda pendiente mientras se envía la actual: el aviso a la cola se hace igual.
+    send.mockImplementationOnce(async (req) => {
+      mockRepo.pendingEvents.push({
+        id: '00000000-0000-4000-8000-000000000001',
+        type: 'checkpoint_record',
+        payload: {},
+        occurredAtDevice: '2026-10-14T22:40:00.000Z',
+        createdAt: '2026-10-14T22:40:00.000Z',
+      });
+      return {
+        result: 'recorded',
+        recordId: req.recordId,
+        checkpointId: 'cp-porton',
+        countedFor: [{ roundId: 'round-perimetral', windowIndex: 0, late: false }],
+        outOfWindow: false,
+      };
+    });
+    const triggerSync = jest.fn(() => {
+      throw new Error('cola no disponible');
+    });
+    setScanActionsForTesting({ triggerSync });
+    const result = await processScan('GQR1.cp-porton.1.sig', shiftData);
+    expect(result).toMatchObject({ status: 'counted', checkpointId: 'cp-porton' });
+    expect(mockRepo.checkpointRecords[0]?.serverResult).toBe('recorded');
+    expect(mockRepo.sentEvents.size).toBe(1);
+    expect(triggerSync).toHaveBeenCalled();
   });
 
   it('si el envío no responde en 15 segundos, la lectura queda pendiente y la cola la reintenta', async () => {
