@@ -252,13 +252,15 @@ describe('<IncidentFormScreen />', () => {
     });
 
     it('sigue aunque la cola de fotos falle después de la sincronización', async () => {
-      baseRepo();
+      const { addPendingEvent } = baseRepo();
       jest.mocked(processIncidentPhotos).mockRejectedValueOnce(new Error('cola caída'));
       const view = await render(<IncidentFormScreen shiftId="shift-1" shiftData={shiftData} />);
       await act(async () => {
         await fireEvent.press(view.getByLabelText('Guardar incidente'));
       });
       await waitFor(() => expect(processIncidentPhotos).toHaveBeenCalled());
+      expect(addPendingEvent).toHaveBeenCalled();
+      expect(view.queryByText('No pudimos guardar el incidente.')).toBeNull();
       expect(view.getByLabelText('Guardar incidente')).toBeOnTheScreen();
     });
 

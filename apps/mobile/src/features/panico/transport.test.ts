@@ -309,7 +309,9 @@ describe('priority panic transport', () => {
         },
       });
       await expect(dispatchPanicAlert(alert)).resolves.toBeUndefined();
-      expect(repoWith().patchPanicAlert).toBeDefined();
+      const repo = await createDefaultFieldRepository();
+      expect(repo.patchPanicAlert).toHaveBeenCalledWith(request.alertId, { attempts: 1 });
+      expect(jest.getTimerCount()).toBeGreaterThan(0);
     });
 
     it('aplica la ubicación más precisa que llega con la confirmación', async () => {
@@ -352,7 +354,6 @@ describe('priority panic transport', () => {
     });
 
     it('cancela el reintento pendiente cuando la confirmación llega por otro envío', async () => {
-      jest.useFakeTimers();
       const send = jest.fn(async () => okState);
       setPanicTransportForTesting({ online: async () => false, send, sms: async () => undefined });
       await dispatchPanicAlert(alert);
@@ -364,7 +365,7 @@ describe('priority panic transport', () => {
       expect(send).toHaveBeenCalledTimes(1);
     });
 
-    it('no pisa el contador de intentos cuando la alerta ya no está guardada', async () => {
+    it('suma un intento a partir de attempts de la alerta cuando ya no está guardada', async () => {
       const repo = repoWith({ listPanicAlerts: jest.fn(async () => []) });
       jest.mocked(createDefaultFieldRepository).mockResolvedValueOnce(repo as never);
       setPanicTransportForTesting({ online: async () => false, sms: async () => undefined });
@@ -375,14 +376,16 @@ describe('priority panic transport', () => {
     });
 
     it('reanuda la alerta por su cuenta si el reintento no puede abrir el almacenamiento', async () => {
-      jest.useFakeTimers();
+      jest.mocked(createDefaultFieldRepository).mockClear();
       setPanicTransportForTesting({ online: async () => false, sms: async () => undefined });
       await dispatchPanicAlert(alert);
+      expect(createDefaultFieldRepository).toHaveBeenCalledTimes(1);
       jest
         .mocked(createDefaultFieldRepository)
         .mockRejectedValueOnce(new Error('almacenamiento bloqueado'));
 
       await expect(jest.advanceTimersByTimeAsync(10 * 60_000)).resolves.toBeUndefined();
+      expect(createDefaultFieldRepository).toHaveBeenCalledTimes(2);
     });
 
     it('reanuda sin esperar la alerta que no pudo enviarse', async () => {

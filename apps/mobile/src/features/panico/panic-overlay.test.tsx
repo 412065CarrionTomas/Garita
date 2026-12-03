@@ -234,11 +234,16 @@ describe('panic button', () => {
     } as LocalPanicAlert;
 
     it('sigue sin preferencia de movimiento si el sistema no la informa', async () => {
-      jest
-        .spyOn(AccessibilityInfo, 'isReduceMotionEnabled')
-        .mockRejectedValueOnce(new Error('sin preferencia'));
-      const rendered = await render(<PanicOverlay />);
-      expect(rendered.getByLabelText('Pánico, mantener presionado')).toBeTruthy();
+      // Es un jest.fn del preset de RN: se restaura su implementación, no con mockRestore.
+      const reduceMotion = jest.mocked(AccessibilityInfo.isReduceMotionEnabled);
+      const original = reduceMotion.getMockImplementation();
+      reduceMotion.mockRejectedValueOnce(new Error('sin preferencia'));
+      try {
+        const rendered = await render(<PanicOverlay />);
+        expect(rendered.getByLabelText('Pánico, mantener presionado')).toBeTruthy();
+      } finally {
+        reduceMotion.mockImplementation(original);
+      }
     });
 
     it('mantiene la última confirmación si el servidor no responde al consultarla', async () => {
@@ -271,11 +276,20 @@ describe('panic button', () => {
 
     it('sigue revisando en segundo plano si una revisión periódica falla', async () => {
       await render(<PanicOverlay />);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(0);
+      });
       jest.mocked(createDefaultFieldRepository).mockRejectedValueOnce(new Error('base bloqueada'));
       await act(async () => {
         await jest.advanceTimersByTimeAsync(10_000);
       });
-      expect(createDefaultFieldRepository).toHaveBeenCalled();
+      const afterFailedTick = jest.mocked(createDefaultFieldRepository).mock.calls.length;
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(10_000);
+      });
+      expect(jest.mocked(createDefaultFieldRepository).mock.calls.length).toBeGreaterThan(
+        afterFailedTick,
+      );
     });
 
     it('no rompe la pantalla si el disparo del pánico falla', async () => {
@@ -289,6 +303,7 @@ describe('panic button', () => {
         },
       );
       expect(triggerPanic).toHaveBeenCalledTimes(1);
+      expect(rendered.getByLabelText('Pánico, mantener presionado')).toBeTruthy();
     });
   });
 });

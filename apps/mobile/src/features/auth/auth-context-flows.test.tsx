@@ -82,10 +82,14 @@ function expectAuthListener() {
 }
 
 describe('AuthProvider flujos de sesión', () => {
-  let ctx: ReturnType<typeof useAuth>;
+  let ctx: ReturnType<typeof useAuth> | undefined;
   function Consumer() {
     ctx = useAuth();
     return null;
+  }
+  function current() {
+    if (!ctx) throw new Error('AuthProvider no renderizado');
+    return ctx;
   }
   async function renderProvider() {
     return await render(
@@ -103,7 +107,7 @@ describe('AuthProvider flujos de sesión', () => {
   async function login(profile: AuthMeResponse = guardProfile) {
     jest.mocked(apiGet).mockResolvedValueOnce(profile as never);
     await act(async () => {
-      await ctx.login('guard@example.test', 'password');
+      await current().login('guard@example.test', 'password');
     });
   }
 
@@ -111,7 +115,7 @@ describe('AuthProvider flujos de sesión', () => {
     let failure: unknown;
     await act(async () => {
       try {
-        await ctx.login(email, password);
+        await current().login(email, password);
       } catch (reason) {
         failure = reason;
       }
@@ -120,6 +124,7 @@ describe('AuthProvider flujos de sesión', () => {
   }
 
   beforeEach(() => {
+    ctx = undefined;
     jest.resetAllMocks();
     Reflect.set(auth, 'currentUser', {
       uid: 'firebase-1',
@@ -166,10 +171,10 @@ describe('AuthProvider flujos de sesión', () => {
 
   it('marca la sesión como cargada sin usuario cuando Firebase no tiene sesión', async () => {
     await renderProvider();
-    expect(ctx.loading).toBe(true);
+    expect(current().loading).toBe(true);
     await emitAuthState(null);
-    expect(ctx.loading).toBe(false);
-    expect(ctx.user).toBeNull();
+    expect(current().loading).toBe(false);
+    expect(current().user).toBeNull();
     expect(dismissPanicNotification).toHaveBeenCalledTimes(1);
   });
 
@@ -179,14 +184,14 @@ describe('AuthProvider flujos de sesión', () => {
     await renderProvider();
     await emitAuthState(null);
     expect(recordLockedPanicFailure).toHaveBeenCalledWith(failure);
-    expect(ctx.loading).toBe(false);
+    expect(current().loading).toBe(false);
   });
 
   it('restaura el perfil cuando la API responde y registra el dispositivo del vigilador', async () => {
     await renderProvider();
     await emitAuthState(firebaseUser);
-    expect(ctx.user).toEqual(guardProfile);
-    expect(ctx.loading).toBe(false);
+    expect(current().user).toEqual(guardProfile);
+    expect(current().loading).toBe(false);
     expect(AsyncStorage.setItem).toHaveBeenCalledWith(profileKey, JSON.stringify(guardProfile));
     expect(registerGuardDevice).toHaveBeenCalledTimes(1);
   });
@@ -196,7 +201,7 @@ describe('AuthProvider flujos de sesión', () => {
     jest.mocked(apiGet).mockResolvedValueOnce(supervisor as never);
     await renderProvider();
     await emitAuthState(firebaseUser);
-    expect(ctx.user).toEqual(supervisor);
+    expect(current().user).toEqual(supervisor);
     expect(registerGuardDevice).not.toHaveBeenCalled();
   });
 
@@ -213,9 +218,9 @@ describe('AuthProvider flujos de sesión', () => {
       .mockResolvedValueOnce({ ...guardProfile, allowedChannels: ['web'] } as never);
     await renderProvider();
     await emitAuthState(firebaseUser);
-    expect(ctx.error).toBe(CLIENT_MESSAGE);
+    expect(current().error).toBe(CLIENT_MESSAGE);
     expect(signOut).toHaveBeenCalledWith(auth);
-    expect(ctx.user).toBeNull();
+    expect(current().user).toBeNull();
     expect(AsyncStorage.setItem).not.toHaveBeenCalled();
   });
 
@@ -223,9 +228,9 @@ describe('AuthProvider flujos de sesión', () => {
     jest.mocked(apiGet).mockResolvedValueOnce({ ...guardProfile, role: 'client' } as never);
     await renderProvider();
     await emitAuthState(firebaseUser);
-    expect(ctx.error).toBe(CLIENT_MESSAGE);
+    expect(current().error).toBe(CLIENT_MESSAGE);
     expect(signOut).toHaveBeenCalledTimes(1);
-    expect(ctx.user).toBeNull();
+    expect(current().user).toBeNull();
   });
 
   it('usa el último perfil guardado si la API no responde por falla de red', async () => {
@@ -234,9 +239,9 @@ describe('AuthProvider flujos de sesión', () => {
     await renderProvider();
     await emitAuthState(firebaseUser);
     expect(AsyncStorage.getItem).toHaveBeenCalledWith(profileKey);
-    expect(ctx.user).toEqual(guardProfile);
+    expect(current().user).toEqual(guardProfile);
     expect(signOut).not.toHaveBeenCalled();
-    expect(ctx.loading).toBe(false);
+    expect(current().loading).toBe(false);
   });
 
   it.each([
@@ -253,25 +258,25 @@ describe('AuthProvider flujos de sesión', () => {
     jest.mocked(apiGet).mockRejectedValueOnce(new TypeError('Network request failed'));
     await renderProvider();
     await emitAuthState(firebaseUser);
-    expect(ctx.user).toBeNull();
-    expect(ctx.loading).toBe(false);
+    expect(current().user).toBeNull();
+    expect(current().loading).toBe(false);
   });
 
   it('descarta el perfil guardado y cierra sesión cuando la API rechaza las credenciales', async () => {
     jest.mocked(apiGet).mockRejectedValueOnce(new ApiError('no autorizado', 401));
     await renderProvider();
     await emitAuthState(firebaseUser);
-    expect(ctx.error).toBe(firebaseErrorMessage(new ApiError('no autorizado', 401)));
+    expect(current().error).toBe(firebaseErrorMessage(new ApiError('no autorizado', 401)));
     expect(AsyncStorage.removeItem).toHaveBeenCalledWith(profileKey);
     expect(signOut).toHaveBeenCalledWith(auth);
-    expect(ctx.user).toBeNull();
+    expect(current().user).toBeNull();
   });
 
   it('informa la cuenta deshabilitada cuando la API responde 403 al restaurar', async () => {
     jest.mocked(apiGet).mockRejectedValueOnce(new ApiError('prohibido', 403));
     await renderProvider();
     await emitAuthState(firebaseUser);
-    expect(ctx.error).toBe(DISABLED_MESSAGE);
+    expect(current().error).toBe(DISABLED_MESSAGE);
     expect(signOut).toHaveBeenCalledTimes(1);
   });
 
@@ -281,7 +286,7 @@ describe('AuthProvider flujos de sesión', () => {
     const failure = await attemptLogin('cliente@example.test', 'password');
     expect(failure).toEqual(new AuthFlowError(CLIENT_MESSAGE));
     expect(signOut).toHaveBeenCalledTimes(1);
-    expect(ctx.user).toBeNull();
+    expect(current().user).toBeNull();
   });
 
   it('muestra error de credenciales sin cerrar sesión porque Firebase no llegó a autenticar', async () => {
@@ -291,7 +296,7 @@ describe('AuthProvider flujos de sesión', () => {
     await renderProvider();
     const failure = await attemptLogin('guard@example.test', 'mal');
     expect(failure).toEqual(new AuthFlowError('Correo o contraseña incorrectos'));
-    expect(ctx.error).toBe('Correo o contraseña incorrectos');
+    expect(current().error).toBe('Correo o contraseña incorrectos');
     expect(signOut).not.toHaveBeenCalled();
     expect(registerGuardDevice).not.toHaveBeenCalled();
   });
@@ -305,7 +310,7 @@ describe('AuthProvider flujos de sesión', () => {
     );
     expect(AsyncStorage.removeItem).toHaveBeenCalledWith(profileKey);
     expect(signOut).toHaveBeenCalledTimes(1);
-    expect(ctx.user).toBeNull();
+    expect(current().user).toBeNull();
   });
 
   it('conserva el perfil guardado si el login falla por red', async () => {
@@ -313,7 +318,9 @@ describe('AuthProvider flujos de sesión', () => {
     jest.mocked(apiGet).mockRejectedValueOnce(new TypeError('Network request failed'));
     const failure = await attemptLogin('guard@example.test', 'password');
     expect(failure).toBeInstanceOf(AuthFlowError);
-    expect(ctx.error).toBe('No pudimos iniciar sesión. Revisá tu conexión e intentá nuevamente.');
+    expect(current().error).toBe(
+      'No pudimos iniciar sesión. Revisá tu conexión e intentá nuevamente.',
+    );
     expect(AsyncStorage.removeItem).not.toHaveBeenCalled();
     expect(signOut).toHaveBeenCalledTimes(1);
   });
@@ -326,7 +333,7 @@ describe('AuthProvider flujos de sesión', () => {
       await ctx?.logout();
     });
     expect(AsyncStorage.removeItem).not.toHaveBeenCalled();
-    expect(ctx.user).toBeNull();
+    expect(current().user).toBeNull();
     expect(signOut).toHaveBeenCalledTimes(1);
   });
 
@@ -338,7 +345,7 @@ describe('AuthProvider flujos de sesión', () => {
     });
     expect(AsyncStorage.removeItem).toHaveBeenCalledWith(profileKey);
     expect(dismissPanicNotification).toHaveBeenCalledTimes(1);
-    expect(ctx.user).toBeNull();
+    expect(current().user).toBeNull();
   });
 
   it('cierra sesión aunque el descarte de la notificación de pánico falle', async () => {
@@ -350,16 +357,16 @@ describe('AuthProvider flujos de sesión', () => {
       await ctx?.logout();
     });
     expect(recordLockedPanicFailure).toHaveBeenCalledWith(failure);
-    expect(ctx.user).toBeNull();
+    expect(current().user).toBeNull();
   });
 
-  it('cierra sesión cuando la baja del dispositivo ya no existe en la API', async () => {
+  it('cierra sesión sin avisar si la API responde 401 al dar de baja el dispositivo', async () => {
     await renderProvider();
     await login();
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     jest.mocked(unregisterGuardDevice).mockRejectedValueOnce(new ApiError('no encontrado', 401));
     await act(async () => {
-      await ctx.logout();
+      await current().logout();
     });
     expect(signOut).toHaveBeenCalledTimes(1);
     expect(alert).not.toHaveBeenCalled();
@@ -368,7 +375,7 @@ describe('AuthProvider flujos de sesión', () => {
   it('envía el correo de recuperación a través de Firebase', async () => {
     await renderProvider();
     await act(async () => {
-      await ctx.recover('ana@example.test');
+      await current().recover('ana@example.test');
     });
     expect(sendPasswordResetEmail).toHaveBeenCalledWith(auth, 'ana@example.test');
   });
@@ -381,7 +388,7 @@ describe('AuthProvider flujos de sesión', () => {
     await emitAuthState(firebaseUser);
     jest.mocked(apiRequest).mockResolvedValueOnce({ ok: true } as never);
     await act(async () => {
-      await ctx.acceptLegal();
+      await current().acceptLegal();
     });
     expect(apiRequest).toHaveBeenCalledWith(
       'POST',
@@ -389,7 +396,7 @@ describe('AuthProvider flujos de sesión', () => {
       expect.anything(),
       expect.objectContaining({ version: expect.any(String) }),
     );
-    expect(ctx.user?.legalAcceptanceRequired).toBe(false);
+    expect(current().user?.legalAcceptanceRequired).toBe(false);
     expect(AsyncStorage.setItem).toHaveBeenLastCalledWith(
       profileKey,
       JSON.stringify({ ...guardProfile, legalAcceptanceRequired: false }),
@@ -402,9 +409,9 @@ describe('AuthProvider flujos de sesión', () => {
     jest.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error('disco lleno'));
     jest.mocked(apiRequest).mockResolvedValueOnce({ ok: true } as never);
     await act(async () => {
-      await ctx.acceptLegal();
+      await current().acceptLegal();
     });
-    expect(ctx.user?.legalAcceptanceRequired).toBe(false);
+    expect(current().user?.legalAcceptanceRequired).toBe(false);
   });
 
   it('acepta los términos sin guardar perfil cuando no hay usuario de Firebase', async () => {
@@ -414,20 +421,20 @@ describe('AuthProvider flujos de sesión', () => {
     jest.mocked(AsyncStorage.setItem).mockClear();
     jest.mocked(apiRequest).mockResolvedValueOnce({ ok: true } as never);
     await act(async () => {
-      await ctx.acceptLegal();
+      await current().acceptLegal();
     });
     expect(AsyncStorage.setItem).not.toHaveBeenCalled();
-    expect(ctx.user?.legalAcceptanceRequired).toBe(false);
+    expect(current().user?.legalAcceptanceRequired).toBe(false);
   });
 
   it('no cambia el usuario al aceptar términos si todavía no hay sesión', async () => {
     await renderProvider();
     jest.mocked(apiRequest).mockResolvedValueOnce({ ok: true } as never);
     await act(async () => {
-      await ctx.acceptLegal();
+      await current().acceptLegal();
     });
     expect(apiRequest).toHaveBeenCalledTimes(1);
-    expect(ctx.user).toBeNull();
+    expect(current().user).toBeNull();
     expect(AsyncStorage.setItem).not.toHaveBeenCalled();
   });
 });

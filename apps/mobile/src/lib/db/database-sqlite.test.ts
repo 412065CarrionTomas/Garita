@@ -679,7 +679,7 @@ describe('ExpoFieldDatabase: datos del turno, fotos y respaldos sin motor comple
     expect(all[0]?.outOfWindow).toBe(true);
   });
 
-  it('no sigue un cambio de datos de panico cuando la alerta no existe', async () => {
+  it('no sigue un cambio de datos de pánico cuando la alerta no existe', async () => {
     const { adapter } = createNodeSqliteExpoAdapter();
     await migrateDatabase(new ExpoFieldDatabase(adapter));
     const repository = createFieldRepository(new ExpoFieldDatabase(adapter));

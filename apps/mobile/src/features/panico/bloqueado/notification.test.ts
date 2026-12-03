@@ -254,7 +254,7 @@ it('si el almacenamiento falla al registrar la falla, no interrumpe nada', async
   await expect(recordLockedPanicFailure()).resolves.toBeUndefined();
 });
 
-it('con el arm vigente la notificación ya ofrece confirmar y no se vuelve a publicar si sigue igual', async () => {
+it('con el arm vigente la notificación ya ofrece confirmar y vuelve a publicarse aunque siga igual', async () => {
   await AsyncStorage.setItem(
     'garita:locked-panic',
     JSON.stringify({ shiftId: 'shift-1', armedUntil: 15000 }),

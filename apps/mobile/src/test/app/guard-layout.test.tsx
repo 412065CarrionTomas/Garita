@@ -1,5 +1,5 @@
 import type * as ReactModule from 'react';
-import { act, render } from '@testing-library/react-native';
+import { act, render, waitFor } from '@testing-library/react-native';
 import { AppState } from 'react-native';
 import GuardLayout from '@/app/(guard)/_layout';
 import { useAuth } from '@/features/auth/auth-context';
@@ -84,6 +84,7 @@ function elementsOf(view: Awaited<ReturnType<typeof render>>, type: string) {
 
 describe('GuardLayout', () => {
   let repository: { getShiftData: jest.Mock };
+  const originalAddEventListener = jest.mocked(AppState.addEventListener).getMockImplementation();
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -94,7 +95,11 @@ describe('GuardLayout', () => {
     repository = { getShiftData: jest.fn(async () => ({ shift: { id: 'shift-1' } })) };
     jest.mocked(createDefaultFieldRepository).mockResolvedValue(repository as never);
     jest.mocked(getRunningPanicShift).mockResolvedValue(null);
-    jest.spyOn(AppState, 'addEventListener').mockReturnValue({ remove: jest.fn() } as never);
+    jest.mocked(AppState.addEventListener).mockReturnValue({ remove: jest.fn() } as never);
+  });
+
+  afterEach(() => {
+    jest.mocked(AppState.addEventListener).mockImplementation(originalAddEventListener);
   });
 
   it('no muestra nada mientras carga la sesión', async () => {
@@ -134,18 +139,18 @@ describe('GuardLayout', () => {
   it('manda a permisos si el celular no tiene la ubicación habilitada', async () => {
     jest.mocked(checkFieldPermissions).mockResolvedValue('location_denied');
     const view = await render(<GuardLayout />);
-    expect(await screenRedirectsTo(view, '/permisos')).toBe(true);
+    await screenRedirectsTo(view, '/permisos');
   });
 
   it('si no se pueden leer los permisos, lo trata como ubicación denegada', async () => {
     jest.mocked(checkFieldPermissions).mockRejectedValue(new Error('sin módulo'));
     const view = await render(<GuardLayout />);
-    expect(await screenRedirectsTo(view, '/permisos')).toBe(true);
+    await screenRedirectsTo(view, '/permisos');
   });
 
   it('con un turno guardado, lleva a Hoy al turno en curso desde la pantalla de inicio', async () => {
     const view = await render(<GuardLayout />);
-    expect(await screenRedirectsTo(view, '/turno/shift-1')).toBe(true);
+    await screenRedirectsTo(view, '/turno/shift-1');
   });
 
   it('no redirige si ya está en el turno guardado o en otra pantalla', async () => {
@@ -216,7 +221,7 @@ describe('GuardLayout', () => {
     expect(jest.mocked(createDefaultFieldRepository).mock.calls.length).toBeGreaterThan(before);
   });
 
-  it('avisa del pánico bloqueado si la revisión del turno falla', async () => {
+  it('si la revisión del turno falla, muestra el encabezado y no reconcilia ni registra el pánico bloqueado', async () => {
     mockPathname = '/recorridos';
     jest.mocked(getRunningPanicShift).mockRejectedValueOnce(new Error('sin base'));
     const view = await render(<GuardLayout />);
@@ -235,8 +240,7 @@ describe('GuardLayout', () => {
   });
 });
 
-/** Espera a que aparezca una redirección al destino dado, o devuelve false si no aparece. */
+/** Espera a que aparezca una redirección al destino dado; falla si no aparece. */
 async function screenRedirectsTo(view: Awaited<ReturnType<typeof render>>, href: string) {
-  await act(async () => undefined);
-  return redirects(view).includes(href);
+  await waitFor(() => expect(redirects(view)).toContain(href));
 }

@@ -88,7 +88,7 @@ describe('RootLayout', () => {
     expect(SplashScreen.hideAsync).not.toHaveBeenCalled();
   });
 
-  it('oculta la pantalla de carga y muestra la navegación con la barra de estado clara', async () => {
+  it('oculta la pantalla de carga y muestra la navegación con la barra de estado oscura', async () => {
     jest.mocked(useAppFonts).mockReturnValue(true);
     const view = await render(<RootLayout />);
     expect(SplashScreen.hideAsync).toHaveBeenCalledTimes(1);

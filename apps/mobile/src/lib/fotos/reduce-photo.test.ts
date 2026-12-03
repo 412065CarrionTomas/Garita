@@ -49,6 +49,7 @@ describe('reduceIncidentPhoto', () => {
       format: 'jpeg',
     });
   });
+
   it('no reduce más la foto si la primera versión ya pesa menos de 3 MB', async () => {
     mockSizes.clear();
     jest.mocked(ImageManipulator.manipulateAsync).mockClear();

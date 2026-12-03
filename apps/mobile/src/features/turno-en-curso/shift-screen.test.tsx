@@ -482,21 +482,25 @@ describe('<ShiftScreen />', () => {
   });
 
   it('vuelve a leer el turno al volver la app a primer plano', async () => {
-    const addListener = jest
-      .spyOn(AppState, 'addEventListener')
-      .mockReturnValue({ remove: jest.fn() } as never);
-    await render(<ShiftScreen shiftId="shift-1" />);
-    const reads = repository.getShiftData.mock.calls.length;
-    const listener = addListener.mock.calls.at(-1)?.[1];
-    if (typeof listener !== 'function') throw new Error('Se esperaba el listener de AppState');
-    await act(async () => {
-      listener('background');
-    });
-    expect(repository.getShiftData).toHaveBeenCalledTimes(reads);
-    await act(async () => {
-      listener('active');
-    });
-    expect(repository.getShiftData.mock.calls.length).toBeGreaterThan(reads);
+    const addListener = jest.mocked(AppState.addEventListener);
+    const original = addListener.getMockImplementation();
+    addListener.mockReturnValue({ remove: jest.fn() } as never);
+    try {
+      await render(<ShiftScreen shiftId="shift-1" />);
+      const reads = repository.getShiftData.mock.calls.length;
+      const listener = addListener.mock.calls.at(-1)?.[1];
+      if (typeof listener !== 'function') throw new Error('Se esperaba el listener de AppState');
+      await act(async () => {
+        listener('background');
+      });
+      expect(repository.getShiftData).toHaveBeenCalledTimes(reads);
+      await act(async () => {
+        listener('active');
+      });
+      expect(repository.getShiftData.mock.calls.length).toBeGreaterThan(reads);
+    } finally {
+      addListener.mockImplementation(original);
+    }
   });
 
   it('vuelve a leer el turno cuando cambia el estado de sincronización', async () => {
@@ -773,15 +777,21 @@ describe('<ShiftScreen />', () => {
   });
 
   it('quita el resultado de la última lectura después de unos segundos', async () => {
-    await render(<ShiftScreen shiftId="shift-1" />);
-    const props = jest.mocked(NfcReader).mock.calls.at(-1)?.[0];
-    if (!props) throw new Error('NfcReader no se montó');
-    await act(async () => {
-      props.onResult?.({ status: 'counted', message: 'Acceso registrado' });
-    });
-    expect(screen.getByText('Acceso registrado')).toBeOnTheScreen();
-    await waitFor(() => expect(screen.queryByText('Acceso registrado')).toBeNull(), {
-      timeout: 10_000,
-    });
+    jest.useFakeTimers();
+    try {
+      await render(<ShiftScreen shiftId="shift-1" />);
+      const props = jest.mocked(NfcReader).mock.calls.at(-1)?.[0];
+      if (!props) throw new Error('NfcReader no se montó');
+      await act(async () => {
+        props.onResult?.({ status: 'counted', message: 'Acceso registrado' });
+      });
+      expect(screen.getByText('Acceso registrado')).toBeOnTheScreen();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(8_000);
+      });
+      expect(screen.queryByText('Acceso registrado')).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

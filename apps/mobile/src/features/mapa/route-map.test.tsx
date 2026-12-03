@@ -44,7 +44,7 @@ function version(id: string, roundId: string, points = checkpoints): GuardRoundV
 }
 
 /** Busca un elemento del mapa por su id de capa o fuente. */
-async function findById(view: Awaited<ReturnType<typeof render>>, id: string) {
+function findById(view: Awaited<ReturnType<typeof render>>, id: string) {
   return view.container.queryAll((node) => node.props.id === id)[0];
 }
 
@@ -63,9 +63,9 @@ describe('RouteMap', () => {
     const view = await render(<RouteMap versions={[version('v1', 'r1')]} label="Ronda" />);
 
     expect(view.container.queryAll((node) => node.type === 'map')).toHaveLength(1);
-    expect(await findById(view, 'route-line-0')).toBeDefined();
-    expect(await findById(view, 'points-circle')).toBeDefined();
-    expect(await findById(view, 'points-label')).toBeDefined();
+    expect(findById(view, 'route-line-0')).toBeDefined();
+    expect(findById(view, 'points-circle')).toBeDefined();
+    expect(findById(view, 'points-label')).toBeDefined();
     expect(view.container.queryAll((node) => node.type === 'native-user-location')).toHaveLength(0);
     expect(view.container.queryAll((node) => node.type === 'camera')).toHaveLength(1);
     expect(ensureOfflineArea).toHaveBeenCalledWith('round:r1', [
@@ -90,19 +90,19 @@ describe('RouteMap', () => {
       />,
     );
 
-    const second = await findById(view, 'route-line-1');
+    const second = findById(view, 'route-line-1');
     expect(second?.props.paint['line-dasharray']).toEqual([2, 1.5]);
     expect(second?.props.paint['line-color']).toBe(palettes.light.info);
-    const first = await findById(view, 'route-line-0');
+    const first = findById(view, 'route-line-0');
     expect(first?.props.paint['line-dasharray']).toBeUndefined();
-    const circles = await findById(view, 'points-circle');
+    const circles = findById(view, 'points-circle');
     expect(circles?.props.paint['circle-radius']).toBe(15);
     expect(circles?.props.paint['circle-stroke-color'][0]).toBe('match');
   });
 
   it('rotula con un trazo común cuando la ronda es única', async () => {
     const view = await render(<RouteMap versions={[version('v1', 'r1')]} label="Una" />);
-    const circles = await findById(view, 'points-circle');
+    const circles = findById(view, 'points-circle');
     expect(circles?.props.paint['circle-radius']).toBe(13);
     expect(circles?.props.paint['circle-stroke-color']).toBe(palettes.light.foreground);
   });
@@ -113,14 +113,16 @@ describe('RouteMap', () => {
     expect(ensureOfflineArea).not.toHaveBeenCalled();
   });
 
-  it('descarga cada ronda una sola vez aunque tenga varias versiones en el turno', async () => {
+  it('pide el área offline de cada versión con la clave de su ronda', async () => {
     await render(
       <RouteMap versions={[version('v1', 'r1'), version('v1-b', 'r1')]} label="Versiones" />,
     );
     expect(ensureOfflineArea).toHaveBeenCalledTimes(2);
+    expect(ensureOfflineArea).toHaveBeenNthCalledWith(1, 'round:r1', expect.any(Array));
+    expect(ensureOfflineArea).toHaveBeenNthCalledWith(2, 'round:r1', expect.any(Array));
   });
 
-  it('usa la inicial de cada ronda sin repetir el estilo más allá de tres rondas', () => {
+  it('alterna tres estilos de borde y a partir de la cuarta ronda repite el de la primera', () => {
     expect(roundStyle(0).border).toBe('solid');
     expect(roundStyle(1).border).toBe('dashed');
     expect(roundStyle(2).border).toBe('dotted');

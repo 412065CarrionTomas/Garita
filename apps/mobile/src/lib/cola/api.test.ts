@@ -46,7 +46,7 @@ describe('envíos de sincronización', () => {
   });
 
   it('envía el lote con el token del turno en el encabezado', async () => {
-    await sendSyncBatch(batch, 'token-turno').catch(() => undefined);
+    await sendSyncBatch(batch, 'token-turno');
     expect(apiRequest).toHaveBeenCalledWith(
       'POST',
       '/sincronizacion/eventos',
@@ -57,7 +57,7 @@ describe('envíos de sincronización', () => {
   });
 
   it('envía el lote sin encabezado de autorización si no hay token', async () => {
-    await sendSyncBatch(batch, null).catch(() => undefined);
+    await sendSyncBatch(batch, null);
     expect(apiRequest).toHaveBeenCalledWith(
       'POST',
       '/sincronizacion/eventos',
@@ -73,7 +73,7 @@ describe('envíos de sincronización', () => {
   });
 
   it('avisa la conexión con el token del turno', async () => {
-    await sendConnectionNotice(notice, 'token-turno').catch(() => undefined);
+    await sendConnectionNotice(notice, 'token-turno');
     expect(apiRequest).toHaveBeenCalledWith(
       'POST',
       '/avisos-conexion',
@@ -84,7 +84,7 @@ describe('envíos de sincronización', () => {
   });
 
   it('avisa la conexión sin encabezado si el token viene vacío', async () => {
-    await sendConnectionNotice(notice, '').catch(() => undefined);
+    await sendConnectionNotice(notice, '');
     expect(apiRequest).toHaveBeenCalledWith(
       'POST',
       '/avisos-conexion',

@@ -1490,6 +1490,12 @@ describe('SyncService (HU-13)', () => {
       await processSyncQueue();
 
       expect(await repo.countPendingEvents()).toBe(0);
+      const stored = await repo.getSyncMeta('time_reference');
+      expect(stored ? (JSON.parse(stored) as unknown) : null).toMatchObject({
+        bootId: 'test-boot',
+        serverTime: '2026-10-14T10:00:05.000Z',
+        offsetMs: expect.any(Number),
+      });
     });
 
     it('trata un error de API sin estado HTTP como fallo de conexión y reintenta', async () => {

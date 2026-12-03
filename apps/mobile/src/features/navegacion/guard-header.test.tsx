@@ -40,6 +40,7 @@ const renderHeader = (shiftId: string | null = null) =>
 beforeEach(() => {
   jest.clearAllMocks();
   mockCanGoBack = true;
+  mockPathname = '/turnos';
 });
 
 it('en los destinos de la barra abre el menú', async () => {
@@ -104,7 +105,6 @@ it('desde la pantalla de envíos el sello no vuelve a abrirla', async () => {
   await renderHeader();
   await userEvent.setup().press(await screen.findByRole('button', { name: /Ver envíos/ }));
   expect(mockPush).not.toHaveBeenCalled();
-  mockPathname = '/turnos';
 });
 
 it('el menú se abre desde el inicio y se cierra con su propio botón de cierre', async () => {
@@ -117,22 +117,27 @@ it('el menú se abre desde el inicio y se cierra con su propio botón de cierre'
   expect(jest.mocked(GuardMenu).mock.lastCall?.[0]).toMatchObject({ open: false });
 });
 
-it('si el estado de sincronización llega después de desmontar, no lo muestra', async () => {
+it('si el estado de sincronización llega después de desmontar, no tira error ni avisa de act', async () => {
   let finish: (value: SyncStateSnapshot) => void = () => undefined;
   jest
     .mocked(getSyncSnapshot)
     .mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
-  const view = await renderHeader();
-  await view.unmount();
-  await act(async () => {
-    finish({
-      isSyncing: false,
-      isOffline: false,
-      serverUnreachable: false,
-      pendingCount: 5,
-      lastSyncAt: null,
-      notice: null,
+  const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  try {
+    const view = await renderHeader();
+    await view.unmount();
+    await act(async () => {
+      finish({
+        isSyncing: false,
+        isOffline: false,
+        serverUnreachable: false,
+        pendingCount: 5,
+        lastSyncAt: null,
+        notice: null,
+      });
     });
-  });
-  expect(screen.queryByText('5 por enviar')).toBeNull();
+    expect(consoleError).not.toHaveBeenCalled();
+  } finally {
+    consoleError.mockRestore();
+  }
 });

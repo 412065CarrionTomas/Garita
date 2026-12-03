@@ -438,39 +438,55 @@ describe('<ScannerScreen />', () => {
     const loop = jest
       .spyOn(Animated, 'loop')
       .mockReturnValue({ start: loopStart, stop: loopStop } as never);
-    jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValueOnce(false);
-    const view = await render(<ScannerScreen shiftData={shiftData} />);
-    await act(async () => {
-      fireEvent(reticleOf(view), 'layout', { nativeEvent: { layout: { height: 300 } } });
-    });
-    expect(loopStart).toHaveBeenCalledTimes(1);
-    await view.unmount();
-    expect(loopStop).toHaveBeenCalledTimes(1);
-    loop.mockRestore();
+    const reduceMotion = jest.mocked(AccessibilityInfo.isReduceMotionEnabled);
+    const original = reduceMotion.getMockImplementation();
+    reduceMotion.mockResolvedValueOnce(false);
+    try {
+      const view = await render(<ScannerScreen shiftData={shiftData} />);
+      await act(async () => {
+        fireEvent(reticleOf(view), 'layout', { nativeEvent: { layout: { height: 300 } } });
+      });
+      expect(loopStart).toHaveBeenCalledTimes(1);
+      await view.unmount();
+      expect(loopStop).toHaveBeenCalledTimes(1);
+    } finally {
+      loop.mockRestore();
+      reduceMotion.mockImplementation(original);
+    }
   });
 
   it('no anima la línea del visor si el sistema pide reducir movimiento', async () => {
     const loop = jest.spyOn(Animated, 'loop');
-    jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValueOnce(true);
-    const view = await render(<ScannerScreen shiftData={shiftData} />);
-    await act(async () => {
-      fireEvent(reticleOf(view), 'layout', { nativeEvent: { layout: { height: 300 } } });
-    });
-    expect(loop).not.toHaveBeenCalled();
-    loop.mockRestore();
+    const reduceMotion = jest.mocked(AccessibilityInfo.isReduceMotionEnabled);
+    const original = reduceMotion.getMockImplementation();
+    reduceMotion.mockResolvedValueOnce(true);
+    try {
+      const view = await render(<ScannerScreen shiftData={shiftData} />);
+      await act(async () => {
+        fireEvent(reticleOf(view), 'layout', { nativeEvent: { layout: { height: 300 } } });
+      });
+      expect(loop).not.toHaveBeenCalled();
+    } finally {
+      loop.mockRestore();
+      reduceMotion.mockImplementation(original);
+    }
   });
 
   it('deja la línea quieta si no se puede consultar la preferencia de movimiento', async () => {
     const loop = jest.spyOn(Animated, 'loop');
-    jest
-      .spyOn(AccessibilityInfo, 'isReduceMotionEnabled')
-      .mockRejectedValueOnce(new Error('sin preferencia'));
-    const view = await render(<ScannerScreen shiftData={shiftData} />);
-    await act(async () => {
-      fireEvent(reticleOf(view), 'layout', { nativeEvent: { layout: { height: 300 } } });
-    });
-    expect(loop).not.toHaveBeenCalled();
-    loop.mockRestore();
+    const reduceMotion = jest.mocked(AccessibilityInfo.isReduceMotionEnabled);
+    const original = reduceMotion.getMockImplementation();
+    reduceMotion.mockRejectedValueOnce(new Error('sin preferencia'));
+    try {
+      const view = await render(<ScannerScreen shiftData={shiftData} />);
+      await act(async () => {
+        fireEvent(reticleOf(view), 'layout', { nativeEvent: { layout: { height: 300 } } });
+      });
+      expect(loop).not.toHaveBeenCalled();
+    } finally {
+      loop.mockRestore();
+      reduceMotion.mockImplementation(original);
+    }
   });
 
   it('vuelve a la ronda por el turno cuando no hay historial de navegación', async () => {
