@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
+import type { AccountStatus, AuthMeResponse } from '@garita/shared';
 import { apiGet } from '@/lib/api-client';
 import { useAuth } from '../../auth/auth-context';
 import { useAccountSuspension } from './use-account-suspension';
@@ -14,7 +15,7 @@ jest.mock('../../auth/auth-context', () => ({ useAuth: jest.fn() }));
 const apiGetMock = jest.mocked(apiGet);
 const useAuthMock = jest.mocked(useAuth);
 
-function company(accountStatus?: 'active' | 'suspended') {
+function company(accountStatus?: AccountStatus): AuthMeResponse {
   return {
     id: 'u1',
     firstName: 'Ana',
@@ -27,11 +28,23 @@ function company(accountStatus?: 'active' | 'suspended') {
   };
 }
 
+/** Solo `user` importa al hook; el resto del contexto de sesión va en su forma vacía. */
+function authWith(user: AuthMeResponse | null): ReturnType<typeof useAuth> {
+  return {
+    user,
+    loading: false,
+    error: '',
+    login: jest.fn(),
+    logout: jest.fn(),
+    recover: jest.fn(),
+    acceptLegal: jest.fn(),
+    clearError: jest.fn(),
+  };
+}
+
 function setup(signedIn: boolean) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  useAuthMock.mockReturnValue({
-    user: signedIn ? company('active') : null,
-  } as unknown as ReturnType<typeof useAuth>);
+  useAuthMock.mockReturnValue(authWith(signedIn ? company('active') : null));
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   );
@@ -60,16 +73,13 @@ describe('useAccountSuspension', () => {
   it('una cuenta sin estado informado cuenta como activa y limpia las consultas de otras pantallas', async () => {
     apiGetMock.mockResolvedValue(company());
     const { queryClient, result } = setup(true);
-    const invalidate = jest.spyOn(queryClient, 'invalidateQueries');
+    queryClient.setQueryData(['alertas-panico'], []);
     await waitFor(() => {
-      expect(invalidate).toHaveBeenCalledTimes(1);
+      expect(queryClient.getQueryState(['alertas-panico'])?.isInvalidated).toBe(true);
     });
     expect(result.current).toBe(false);
-    const { predicate } = invalidate.mock.calls[0][0] as {
-      predicate: (query: { queryKey: readonly unknown[] }) => boolean;
-    };
-    expect(predicate({ queryKey: ['account-suspension', 'u1'] })).toBe(false);
-    expect(predicate({ queryKey: ['alertas-panico'] })).toBe(true);
+    // La consulta de la propia suspensión no se invalida: se sigue mirando sola.
+    expect(queryClient.getQueryState(['account-suspension', 'u1'])?.isInvalidated).toBe(false);
   });
 
   it('el aviso de suspensión de la API la marca suspendida sin esperar la consulta', async () => {

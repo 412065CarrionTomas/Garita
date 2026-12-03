@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { LayerSpecification, StyleSpecification } from 'maplibre-gl';
 import { recolor, useDark, useSatellitePreference } from './map-style';
 
@@ -79,6 +79,10 @@ describe('recolor, por capa', () => {
 });
 
 describe('useDark', () => {
+  afterEach(() => {
+    document.documentElement.classList.remove('dark');
+  });
+
   function Theme() {
     return <p>{useDark() ? 'oscuro' : 'claro'}</p>;
   }
@@ -136,9 +140,7 @@ describe('useSatellitePreference', () => {
     });
     render(<Pref />);
     const button = screen.getByRole('button', { name: 'mapa' });
-    act(() => {
-      button.click();
-    });
+    fireEvent.click(button);
     expect(screen.getByRole('button', { name: 'satélite' })).toBeInTheDocument();
   });
 });

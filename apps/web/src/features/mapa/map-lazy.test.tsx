@@ -24,6 +24,8 @@ describe('carga diferida de los mapas', () => {
     renderWithQueryClient(<SiteLocation latitude={-31.4} longitude={-64.2} onChange={jest.fn()} />);
     expect(screen.getByRole('status')).toHaveTextContent('Cargando mapa…');
     expect(await screen.findByLabelText('Buscar dirección')).toBeInTheDocument();
+    // El buscador aparece antes que el mapa: se espera también el mapa ya cargado.
+    expect(await screen.findByRole('button', { name: 'Satélite' })).toBeInTheDocument();
   });
 
   it('si el estilo del mapa no carga, la ubicación pasa a carga manual', async () => {

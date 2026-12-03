@@ -26,6 +26,14 @@ function respond(ok: boolean, body: unknown) {
   mockFetch.mockResolvedValueOnce({ ok, json: () => Promise.resolve(body) } as Response);
 }
 
+/** URL del último pedido a Photon: falla si no hubo pedido o si no se armó como URL. */
+function requestedUrl(): string {
+  const [call] = mockFetch.mock.calls;
+  const [input] = call ?? [];
+  if (!(input instanceof URL)) throw new Error('Photon no recibió una URL');
+  return input.href;
+}
+
 beforeEach(() => {
   mockFetch.mockReset();
 });
@@ -119,7 +127,7 @@ describe('búsquedas a Photon', () => {
   it('fetchStreetAddress consulta la búsqueda inversa y lee la calle más cercana', async () => {
     respond(true, photonBody(feature(LAT, LNG, { street: 'Duarte Quirós', housenumber: '50' })));
     await expect(fetchStreetAddress(LAT, LNG)).resolves.toBe('Duarte Quirós 50');
-    const url = (mockFetch.mock.calls[0][0] as URL).href;
+    const url = requestedUrl();
     expect(url.startsWith('https://photon.komoot.io/reverse?')).toBe(true);
     expect(url).toContain(`lat=${String(LAT)}`);
     expect(url).toContain('radius=0.03');
@@ -145,8 +153,7 @@ describe('búsquedas a Photon', () => {
       hasNumber: true,
       label: 'Obispo Trejo 10',
     });
-    const url = (mockFetch.mock.calls[0][0] as URL).href;
-    expect(url).toContain('radius=0.15');
+    expect(requestedUrl()).toContain('radius=0.15');
   });
 
   it('fetchSiteAddress descarta la respuesta si el plazo venció mientras tanto', async () => {

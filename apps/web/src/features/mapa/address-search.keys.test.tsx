@@ -69,7 +69,8 @@ describe('AddressSearch con teclado y mouse', () => {
     jest.mocked(fetch).mockResolvedValue({ ok: false, status: 503 } as Response);
     renderWithQueryClient(<AddressSearch onSelect={jest.fn()} />);
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'Calle' } });
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    // El aviso aparece cuando la búsqueda ya falló: no hace falta esperar un plazo fijo.
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo buscar la dirección');
     expect(screen.queryByRole('option')).not.toBeInTheDocument();
   });
 });

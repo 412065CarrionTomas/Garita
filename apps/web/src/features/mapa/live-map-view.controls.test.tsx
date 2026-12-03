@@ -1,12 +1,14 @@
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { renderWithQueryClient } from '@/test/render';
 import { LiveMapView, RouteLayers, type LiveMapRoute, type LiveMapSite } from './live-map-view';
 
+type MissingImageHandler = (event: { id: string }) => void;
+
 interface MapInstance {
   hasImage: jest.Mock<boolean, [string]>;
   addImage: jest.Mock;
-  on: jest.Mock;
+  on: jest.Mock<void, [string, MissingImageHandler]>;
   off: jest.Mock;
 }
 interface MapRef {
@@ -59,9 +61,9 @@ const site = (id: string, lat: number, lng: number): LiveMapSite => ({
 
 function makeMap() {
   const instance: MapInstance = {
-    hasImage: jest.fn(() => false),
+    hasImage: jest.fn<boolean, [string]>(() => false),
     addImage: jest.fn(),
-    on: jest.fn(),
+    on: jest.fn<undefined, [string, MissingImageHandler]>(),
     off: jest.fn(),
   };
   return {
@@ -96,7 +98,14 @@ describe('controles del mapa', () => {
     const { ref } = makeMap();
     mockMapRef.current = ref;
     renderWithQueryClient(<LiveMapView sites={[site('s1', -31.4, -64.2)]} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Ver todo' }));
+    const verTodo = await screen.findByRole('button', { name: 'Ver todo' });
+    // Al montarse ya encuadra una vez: se descuenta para contar solo el clic.
+    await waitFor(() => {
+      expect(ref.flyTo).toHaveBeenCalledTimes(1);
+    });
+    ref.flyTo.mockClear();
+    fireEvent.click(verTodo);
+    expect(ref.flyTo).toHaveBeenCalledTimes(1);
     expect(ref.flyTo).toHaveBeenCalledWith({ center: [-64.2, -31.4], zoom: 17 });
   });
 
@@ -106,7 +115,13 @@ describe('controles del mapa', () => {
     renderWithQueryClient(
       <LiveMapView sites={[site('s1', -31.4, -64.2), site('s2', -31.5, -64.1)]} />,
     );
-    fireEvent.click(await screen.findByRole('button', { name: 'Ver todo' }));
+    const verTodo = await screen.findByRole('button', { name: 'Ver todo' });
+    await waitFor(() => {
+      expect(ref.fitBounds).toHaveBeenCalledTimes(1);
+    });
+    ref.fitBounds.mockClear();
+    fireEvent.click(verTodo);
+    expect(ref.fitBounds).toHaveBeenCalledTimes(1);
     expect(ref.fitBounds).toHaveBeenCalledWith(
       [
         [-64.2, -31.5],
@@ -120,6 +135,7 @@ describe('controles del mapa', () => {
   it('sin mapa cargado los controles no hacen nada', async () => {
     renderWithQueryClient(<LiveMapView sites={[site('s1', -31.4, -64.2)]} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Acercar' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Alejar' }));
     fireEvent.click(screen.getByRole('button', { name: 'Ver todo' }));
     expect(screen.getByRole('button', { name: 'Alejar' })).toBeInTheDocument();
   });
@@ -131,9 +147,8 @@ describe('ícono de arco de la ruta en el estilo', () => {
     mockMapRef.current = ref;
     const { unmount } = renderWithQueryClient(<RouteLayers points={[]} routes={[]} dark={false} />);
     expect(instance.addImage).toHaveBeenCalledWith('route-arrow', expect.anything(), { sdf: true });
-    const missing = (instance.on.mock.calls as unknown as [string, unknown][]).find(
-      ([event]) => event === 'styleimagemissing',
-    )?.[1] as (event: { id: string }) => void;
+    const missing = instance.on.mock.calls.find(([event]) => event === 'styleimagemissing')?.[1];
+    if (!missing) throw new Error('RouteLayers no registró styleimagemissing');
     instance.hasImage.mockReturnValue(true);
     missing({ id: 'otra' });
     expect(instance.addImage).toHaveBeenCalledTimes(1);
@@ -201,17 +216,15 @@ describe('marcadores y recorrido', () => {
 
   it('dibuja el cambio de modo sobre el recorrido, pero no en el editor', async () => {
     mockMapRef.current = makeMap().ref;
-    const { container, unmount } = renderWithQueryClient(
+    const { unmount } = renderWithQueryClient(
       <LiveMapView sites={[]} points={points} routes={routes} />,
     );
     await screen.findByRole('button', { name: 'Punto 1, Portón: Sin registro' });
-    expect(container.querySelectorAll('[data-testid="marker"]')).toHaveLength(3);
+    expect(screen.getAllByTestId('marker')).toHaveLength(3);
     unmount();
 
-    const editor = renderWithQueryClient(
-      <RouteLayers points={points} routes={routes} dark editor />,
-    );
-    expect(editor.container.querySelectorAll('[data-testid="marker"]')).toHaveLength(0);
+    renderWithQueryClient(<RouteLayers points={points} routes={routes} dark editor />);
+    expect(screen.queryAllByTestId('marker')).toHaveLength(0);
   });
 
   it('avisa qué predio se apunta al pasar el mouse y deja de avisarlo al salir', async () => {
@@ -229,9 +242,9 @@ describe('marcadores y recorrido', () => {
     const other = await screen.findByRole('button', {
       name: 'Predio s2: 1 de 2 ventanas completas',
     });
-    fireEvent.mouseEnter(other.parentElement ?? other);
+    fireEvent.mouseEnter(other);
     expect(onHover).toHaveBeenLastCalledWith('s2');
-    fireEvent.mouseLeave(other.parentElement ?? other);
+    fireEvent.mouseLeave(other);
     expect(onHover).toHaveBeenLastCalledWith(null);
     fireEvent.click(screen.getByRole('button', { name: 'Predio s2: 1 de 2 ventanas completas' }));
     expect(onSelect).toHaveBeenCalledWith('s2');

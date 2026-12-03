@@ -3,15 +3,27 @@ import { MemoryRouter } from 'react-router';
 import { SUSPENSION_MESSAGES } from '@garita/shared';
 import { AccountSuspendedGate } from './account-suspended-gate';
 
-function renderGate(path: string, role: 'admin' | 'supervisor' | 'client' = 'supervisor') {
-  window.history.replaceState({}, '', path);
-  return render(
-    <MemoryRouter initialEntries={[path]}>
+// El shim de react-router no expone `key` de la ubicación, y el gate la necesita para saber
+// cuándo se entró de nuevo a una pantalla. Acá la ubicación se simula con key explícita.
+let mockLocation = { pathname: '/', key: 'inicial' };
+jest.mock('react-router', () => ({
+  ...jest.requireActual<object>('react-router'),
+  useLocation: () => mockLocation,
+}));
+
+function gate(role: 'admin' | 'supervisor' | 'client') {
+  return (
+    <MemoryRouter>
       <AccountSuspendedGate suspended role={role}>
         <p>Contenido en vivo</p>
       </AccountSuspendedGate>
-    </MemoryRouter>,
+    </MemoryRouter>
   );
+}
+
+function renderGate(pathname: string, role: 'admin' | 'supervisor' | 'client' = 'supervisor') {
+  mockLocation = { pathname, key: 'inicial' };
+  return render(gate(role));
 }
 
 function announceSuspension(detail: unknown) {
@@ -19,10 +31,6 @@ function announceSuspension(detail: unknown) {
     window.dispatchEvent(new CustomEvent('garita:account-suspended', { detail }));
   });
 }
-
-afterEach(() => {
-  window.history.replaceState({}, '', '/');
-});
 
 describe('AccountSuspendedGate en pantallas en vivo', () => {
   it('deja ver la pantalla en vivo hasta que el servidor niega una consulta propia', () => {
@@ -37,7 +45,9 @@ describe('AccountSuspendedGate en pantallas en vivo', () => {
     renderGate('/supervision');
     announceSuspension('/predios');
     announceSuspension(42);
-    window.dispatchEvent(new Event('garita:account-suspended'));
+    act(() => {
+      window.dispatchEvent(new Event('garita:account-suspended'));
+    });
     expect(screen.getByText('Contenido en vivo')).toBeInTheDocument();
   });
 
@@ -55,6 +65,15 @@ describe('AccountSuspendedGate en pantallas en vivo', () => {
     expect(screen.queryByText('Contenido en vivo')).not.toBeInTheDocument();
   });
 
+  it('una negativa vale solo para la entrada donde llegó: al entrar de nuevo se ve en vivo otra vez', () => {
+    const { rerender } = renderGate('/supervision');
+    announceSuspension('/supervision/turnos/t1');
+    expect(screen.queryByText('Contenido en vivo')).not.toBeInTheDocument();
+    mockLocation = { pathname: '/supervision', key: 'segunda-entrada' };
+    rerender(gate('supervisor'));
+    expect(screen.getByText('Contenido en vivo')).toBeInTheDocument();
+  });
+
   it('las preferencias de avisos no son pantalla en vivo y se bloquean', () => {
     renderGate('/avisos/preferencias');
     expect(screen.queryByText('Contenido en vivo')).not.toBeInTheDocument();
@@ -67,11 +86,14 @@ describe('AccountSuspendedGate en pantallas en vivo', () => {
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
   });
 
-  it('en la pantalla de supervisión el enlace a suscripción solo aparece para el admin', () => {
-    renderGate('/resumen', 'admin');
+  it('el enlace a suscripción aparece solo para el admin', () => {
+    const { unmount } = renderGate('/resumen', 'admin');
     expect(screen.getByRole('link', { name: 'Suscripción y pago' })).toHaveAttribute(
       'href',
       '/suscripcion',
     );
+    unmount();
+    renderGate('/resumen', 'supervisor');
+    expect(screen.queryByRole('link', { name: 'Suscripción y pago' })).not.toBeInTheDocument();
   });
 });

@@ -1,12 +1,14 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import type * as ReactModule from 'react';
 import type { ComponentProps } from 'react';
 import type { Map as MapInstance } from 'maplibre-gl';
 import { renderWithQueryClient } from '@/test/render';
 import { ClientSitesMap, SiteMapLocation } from './site-location-map';
 
+// Solo lo que el componente usa del mapa.
+type MapControls = Pick<MapInstance, 'easeTo' | 'getZoom'>;
 const mockMapInstance = { easeTo: jest.fn(), getZoom: jest.fn(() => 9) };
-const mockMapRef: { current: MapInstance | undefined } = { current: undefined };
+const mockMapRef: { current: MapControls | undefined } = { current: undefined };
 
 // El mapa real no dibuja en jsdom: se reemplaza por una versión que deja ver props y eventos.
 jest.mock('react-map-gl/maplibre', () => {
@@ -100,9 +102,11 @@ const baseProps: ComponentProps<typeof SiteMapLocation> = {
 };
 
 beforeEach(() => {
+  // Limpia también las implementaciones y los onChange de un test al siguiente.
+  jest.resetAllMocks();
   jest.mocked(fetch).mockResolvedValue(styleResponse);
-  mockMapRef.current = mockMapInstance as unknown as MapInstance;
-  mockMapInstance.easeTo.mockClear();
+  mockMapInstance.getZoom.mockReturnValue(9);
+  mockMapRef.current = mockMapInstance;
 });
 
 describe('SiteMapLocation', () => {
@@ -249,74 +253,87 @@ describe('ClientSitesMap', () => {
     expect(screen.getByTestId('map')).toBeInTheDocument();
   });
 
-  it('mantener apretado un pin 300 ms avisa onHold con su id', async () => {
-    const onHold = jest.fn();
-    renderWithQueryClient(
-      <ClientSitesMap
-        onHold={onHold}
-        sites={[{ id: 's1', name: 'A', latitude: -31.4, longitude: -64.2 }]}
-      />,
-    );
-    const pin = (await screen.findAllByTestId('marker'))[0];
-    fireEvent.pointerDown(pin, { button: 0, clientX: 10, clientY: 10 });
-    await waitFor(
-      () => {
-        expect(onHold).toHaveBeenCalledWith('s1');
-      },
-      { timeout: 1000 },
-    );
-  });
+  describe('pulsación larga sobre un pin', () => {
+    const HOLD_MS = 300;
 
-  it('no cuenta como pulsación larga el clic derecho, ni un dedo que se corre o se levanta', async () => {
-    const onHold = jest.fn();
-    renderWithQueryClient(
-      <ClientSitesMap
-        onHold={onHold}
-        sites={[{ id: 's1', name: 'A', latitude: -31.4, longitude: -64.2 }]}
-      />,
-    );
-    const pin = (await screen.findAllByTestId('marker'))[0];
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
 
-    fireEvent.pointerDown(pin, { button: 2, clientX: 0, clientY: 0 });
-    fireEvent.pointerDown(pin, { button: 0, clientX: 0, clientY: 0 });
-    fireEvent.pointerMove(pin, { clientX: 30, clientY: 0 });
-    fireEvent.pointerDown(pin, { button: 0, clientX: 0, clientY: 0 });
-    fireEvent.pointerUp(pin);
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    expect(onHold).not.toHaveBeenCalled();
-  });
+    afterEach(() => {
+      jest.useRealTimers();
+    });
 
-  it('un movimiento chico del dedo no cancela la pulsación larga', async () => {
-    const onHold = jest.fn();
-    renderWithQueryClient(
-      <ClientSitesMap
-        onHold={onHold}
-        sites={[{ id: 's1', name: 'A', latitude: -31.4, longitude: -64.2 }]}
-      />,
-    );
-    const pin = (await screen.findAllByTestId('marker'))[0];
-    fireEvent.pointerDown(pin, { button: 0, clientX: 0, clientY: 0 });
-    fireEvent.pointerMove(pin, { clientX: 2, clientY: 2 });
-    await waitFor(
-      () => {
-        expect(onHold).toHaveBeenCalledWith('s1');
-      },
-      { timeout: 1000 },
-    );
-  });
+    function renderOnePin(onHold: (id: string) => void) {
+      return renderWithQueryClient(
+        <ClientSitesMap
+          onHold={onHold}
+          sites={[{ id: 's1', name: 'A', latitude: -31.4, longitude: -64.2 }]}
+        />,
+      );
+    }
 
-  it('quita los escuchadores del pin al desmontarlo', async () => {
-    const onHold = jest.fn();
-    const { unmount } = renderWithQueryClient(
-      <ClientSitesMap
-        onHold={onHold}
-        sites={[{ id: 's1', name: 'A', latitude: -31.4, longitude: -64.2 }]}
-      />,
-    );
-    const pin = (await screen.findAllByTestId('marker'))[0];
-    unmount();
-    fireEvent.pointerDown(pin, { button: 0, clientX: 0, clientY: 0 });
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    expect(onHold).not.toHaveBeenCalled();
+    it('mantener apretado un pin 300 ms avisa onHold con su id, y antes no', async () => {
+      const onHold = jest.fn();
+      renderOnePin(onHold);
+      const pin = await screen.findByTestId('marker');
+      fireEvent.pointerDown(pin, { button: 0, clientX: 10, clientY: 10 });
+      jest.advanceTimersByTime(HOLD_MS - 1);
+      expect(onHold).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(1);
+      expect(onHold).toHaveBeenCalledWith('s1');
+    });
+
+    it('el clic derecho no cuenta como pulsación larga', async () => {
+      const onHold = jest.fn();
+      renderOnePin(onHold);
+      const pin = await screen.findByTestId('marker');
+      fireEvent.pointerDown(pin, { button: 2, clientX: 0, clientY: 0 });
+      jest.advanceTimersByTime(HOLD_MS * 2);
+      expect(onHold).not.toHaveBeenCalled();
+    });
+
+    it('un dedo que se corre más de 6 px cancela la pulsación larga', async () => {
+      const onHold = jest.fn();
+      renderOnePin(onHold);
+      const pin = await screen.findByTestId('marker');
+      fireEvent.pointerDown(pin, { button: 0, clientX: 0, clientY: 0 });
+      fireEvent.pointerMove(pin, { clientX: 30, clientY: 0 });
+      jest.advanceTimersByTime(HOLD_MS * 2);
+      expect(onHold).not.toHaveBeenCalled();
+    });
+
+    it('un dedo que se levanta antes de 300 ms cancela la pulsación larga', async () => {
+      const onHold = jest.fn();
+      renderOnePin(onHold);
+      const pin = await screen.findByTestId('marker');
+      fireEvent.pointerDown(pin, { button: 0, clientX: 0, clientY: 0 });
+      jest.advanceTimersByTime(HOLD_MS - 100);
+      fireEvent.pointerUp(pin);
+      jest.advanceTimersByTime(HOLD_MS * 2);
+      expect(onHold).not.toHaveBeenCalled();
+    });
+
+    it('un movimiento chico del dedo no cancela la pulsación larga', async () => {
+      const onHold = jest.fn();
+      renderOnePin(onHold);
+      const pin = await screen.findByTestId('marker');
+      fireEvent.pointerDown(pin, { button: 0, clientX: 0, clientY: 0 });
+      fireEvent.pointerMove(pin, { clientX: 2, clientY: 2 });
+      jest.advanceTimersByTime(HOLD_MS);
+      expect(onHold).toHaveBeenCalledWith('s1');
+    });
+
+    it('quita los escuchadores del pin al desmontarlo', async () => {
+      const onHold = jest.fn();
+      const { unmount } = renderOnePin(onHold);
+      const pin = await screen.findByTestId('marker');
+      fireEvent.pointerDown(pin, { button: 0, clientX: 0, clientY: 0 });
+      unmount();
+      // El temporizador pendiente se cancela y el pin ya no escucha.
+      fireEvent.pointerDown(pin, { button: 0, clientX: 0, clientY: 0 });
+      jest.advanceTimersByTime(HOLD_MS * 2);
+      expect(onHold).not.toHaveBeenCalled();
+    });
   });
 });

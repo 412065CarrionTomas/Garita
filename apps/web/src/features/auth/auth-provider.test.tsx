@@ -50,7 +50,15 @@ const profile: AuthMeResponse = {
 };
 
 type AuthValue = ReturnType<typeof useAuth>;
-let emitAuthState: (user: FirebaseUser | null) => void;
+type AuthStateListener = (user: Pick<FirebaseUser, 'getIdToken'> | null) => void;
+
+// Lo que Firebase emite al cambiar la sesión; se captura al suscribirse AuthProvider.
+let listener: AuthStateListener | undefined;
+
+function emit(user: Pick<FirebaseUser, 'getIdToken'> | null) {
+  if (!listener) throw new Error('AuthProvider no se suscribió a Firebase');
+  listener(user);
+}
 
 // Cada render deja su valor; latest() devuelve el último visto.
 const renders: AuthValue[] = [];
@@ -67,8 +75,8 @@ function Probe() {
   return <p>{auth.loading ? 'cargando' : (auth.user?.firstName ?? 'sin sesión')}</p>;
 }
 
-function firebaseUser(): FirebaseUser {
-  return { getIdToken: jest.fn().mockResolvedValue('token') } as unknown as FirebaseUser;
+function firebaseUser(): Pick<FirebaseUser, 'getIdToken'> {
+  return { getIdToken: jest.fn().mockResolvedValue('token') };
 }
 
 async function renderProvider() {
@@ -78,7 +86,7 @@ async function renderProvider() {
     </AuthProvider>,
   );
   act(() => {
-    emitAuthState(null);
+    emit(null);
   });
   await waitFor(() => {
     expect(screen.getByText('sin sesión')).toBeInTheDocument();
@@ -87,13 +95,19 @@ async function renderProvider() {
 
 beforeEach(() => {
   renders.length = 0;
-  jest.clearAllMocks();
+  listener = undefined;
+  // resetAllMocks quita también colas *Once e implementaciones de un test al siguiente.
+  jest.resetAllMocks();
   onAuthStateChangedMock.mockImplementation((_auth, next) => {
-    emitAuthState = next as (user: FirebaseUser | null) => void;
+    listener = next as AuthStateListener;
     return jest.fn();
   });
   signOutMock.mockResolvedValue(undefined);
   unregisterMock.mockResolvedValue(undefined);
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
 });
 
 describe('AuthProvider al cambiar la sesión de Firebase', () => {
@@ -106,11 +120,10 @@ describe('AuthProvider al cambiar la sesión de Firebase', () => {
     );
     expect(screen.getByText('cargando')).toBeInTheDocument();
     act(() => {
-      emitAuthState(null);
+      emit(null);
     });
     expect(screen.getByText('sin sesión')).toBeInTheDocument();
     expect(clear).toHaveBeenCalled();
-    clear.mockRestore();
   });
 
   it('carga el perfil de un usuario web y lo expone', async () => {
@@ -121,13 +134,13 @@ describe('AuthProvider al cambiar la sesión de Firebase', () => {
       </AuthProvider>,
     );
     act(() => {
-      emitAuthState(firebaseUser());
+      emit(firebaseUser());
     });
     expect(await screen.findByText('Ana')).toBeInTheDocument();
     expect(apiGetMock).toHaveBeenCalledWith('/auth/me', expect.anything());
   });
 
-  it('cierra la sesión de un vigilador o de un canal sin web con un aviso', async () => {
+  it('cierra la sesión de un vigilador con un aviso', async () => {
     apiGetMock.mockResolvedValueOnce({ ...profile, role: 'guard' });
     render(
       <AuthProvider>
@@ -135,21 +148,28 @@ describe('AuthProvider al cambiar la sesión de Firebase', () => {
       </AuthProvider>,
     );
     act(() => {
-      emitAuthState(firebaseUser());
+      emit(firebaseUser());
     });
-    await waitFor(() => {
-      expect(signOutMock).toHaveBeenCalledTimes(1);
+    // "sin sesión" solo aparece con loading ya en false: el cierre de sesión ya terminó.
+    expect(await screen.findByText('sin sesión')).toBeInTheDocument();
+    expect(signOutMock).toHaveBeenCalledTimes(1);
+    expect(latest().error).toBe(WEB_GUARD_MESSAGE);
+  });
+
+  it('cierra la sesión de un usuario de un canal que no es web con el mismo aviso', async () => {
+    apiGetMock.mockResolvedValueOnce({ ...profile, allowedChannels: ['mobile'] });
+    render(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>,
+    );
+    act(() => {
+      emit(firebaseUser());
     });
     expect(await screen.findByText('sin sesión')).toBeInTheDocument();
+    expect(signOutMock).toHaveBeenCalledTimes(1);
     expect(latest().error).toBe(WEB_GUARD_MESSAGE);
-
-    apiGetMock.mockResolvedValueOnce({ ...profile, allowedChannels: ['mobile'] });
-    act(() => {
-      emitAuthState(firebaseUser());
-    });
-    await waitFor(() => {
-      expect(signOutMock).toHaveBeenCalledTimes(2);
-    });
+    expect(latest().user).toBeNull();
   });
 
   it('ante un 401 al cargar el perfil informa el error y cierra la sesión', async () => {
@@ -160,7 +180,7 @@ describe('AuthProvider al cambiar la sesión de Firebase', () => {
       </AuthProvider>,
     );
     act(() => {
-      emitAuthState(firebaseUser());
+      emit(firebaseUser());
     });
     await waitFor(() => {
       expect(latest().loading).toBe(false);
@@ -180,11 +200,12 @@ describe('AuthProvider al cambiar la sesión de Firebase', () => {
       </AuthProvider>,
     );
     act(() => {
-      emitAuthState(firebaseUser());
+      emit(firebaseUser());
     });
     await waitFor(() => {
-      expect(latest().error).toBe(DISABLED_MESSAGE);
+      expect(latest().loading).toBe(false);
     });
+    expect(latest().error).toBe(DISABLED_MESSAGE);
     expect(signOutMock).toHaveBeenCalledTimes(1);
   });
 
@@ -196,7 +217,7 @@ describe('AuthProvider al cambiar la sesión de Firebase', () => {
       </AuthProvider>,
     );
     act(() => {
-      emitAuthState(firebaseUser());
+      emit(firebaseUser());
     });
     await waitFor(() => {
       expect(latest().loading).toBe(false);
@@ -214,7 +235,7 @@ describe('AuthProvider al cambiar la sesión de Firebase', () => {
       </AuthProvider>,
     );
     act(() => {
-      emitAuthState(firebaseUser());
+      emit(firebaseUser());
     });
     await screen.findByText('Ana');
     act(() => {
@@ -312,7 +333,7 @@ describe('acciones de AuthProvider', () => {
       </AuthProvider>,
     );
     act(() => {
-      emitAuthState(firebaseUser());
+      emit(firebaseUser());
     });
     await screen.findByText('Ana');
     apiPostMock.mockResolvedValueOnce({ ok: true });
@@ -340,8 +361,7 @@ describe('acciones de AuthProvider', () => {
 
 describe('useAuth', () => {
   it('falla si se usa fuera de AuthProvider', () => {
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
     expect(() => render(<Probe />)).toThrow('useAuth debe usarse dentro de AuthProvider');
-    consoleError.mockRestore();
   });
 });

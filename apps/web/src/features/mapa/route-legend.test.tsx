@@ -49,7 +49,12 @@ describe('RouteLegend', () => {
 describe('marcas del mapa', () => {
   it('el cambio de modo muestra el modo anterior y el siguiente', () => {
     const { container } = render(<ModeChangeMark from="streets" to="manual" />);
-    expect(container.querySelectorAll('span.grid')).toHaveLength(2);
+    // Cada mitad se distingue por su ícono: primero el modo anterior, después el siguiente.
+    const icons = container.querySelectorAll('svg');
+    expect(icons).toHaveLength(2);
+    const [before, after] = icons;
+    expect(before).toHaveClass('lucide-route');
+    expect(after).toHaveClass('lucide-pen-line');
   });
 
   it('los íconos de modo y el punto fuera de la ronda se dibujan', () => {
