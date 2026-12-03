@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { signOut } from 'firebase/auth';
+import { authMeResponseSchema, type AuthMeResponse } from '@garita/shared';
 import { auth } from '@/lib/firebase';
 import {
   ApiError,
@@ -21,6 +22,16 @@ const mockAuth = auth as unknown as { currentUser: { getIdToken: jest.Mock } | n
 const fetchMock = jest.mocked(globalThis.fetch);
 const signOutMock = jest.mocked(signOut);
 const okSchema = z.object({ ok: z.boolean() });
+const authMeProfile: AuthMeResponse = {
+  id: 'usr-1',
+  firstName: 'Ana',
+  lastName: 'Pérez',
+  email: 'ana@example.com',
+  role: 'supervisor',
+  status: 'active',
+  company: { id: 'emp-1', name: 'Garita SA' },
+  allowedChannels: ['web'],
+};
 
 function jsonResponse(status: number, body: unknown): Response {
   return {
@@ -30,9 +41,24 @@ function jsonResponse(status: number, body: unknown): Response {
   } as Response;
 }
 
-/** Init de la última llamada a fetch; el tipo de jest.mocked(fetch) no lo expone bien. */
+/** Init de la llamada `index` a fetch (por defecto, la primera). */
 function sentInit(index = 0): RequestInit | undefined {
-  return fetchMock.mock.calls[index][1];
+  return fetchMock.mock.calls[index]?.[1];
+}
+
+/** URL de la llamada `index` a fetch (por defecto, la primera). */
+function sentUrl(index = 0): unknown {
+  return fetchMock.mock.calls[index]?.[0];
+}
+
+/** Error con el que falló la llamada; la prueba falla si la llamada no falla. */
+async function failureOf(promise: Promise<unknown>): Promise<unknown> {
+  return promise.then(
+    () => {
+      throw new Error('la llamada debía fallar');
+    },
+    (error: unknown) => error,
+  );
 }
 
 function brokenJsonResponse(status: number): Response {
@@ -73,7 +99,7 @@ describe('apiRequest', () => {
   it('adjunta el ID token y envía JSON con POST', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(200, { ok: true }));
     await apiRequest('POST', '/usuarios', okSchema, { name: 'Ana' });
-    const url = fetchMock.mock.calls[0][0];
+    const url = sentUrl();
     const init = sentInit();
     const headers = new Headers(init?.headers);
     expect(url).toBe('http://api.test/api/v1/usuarios');
@@ -97,7 +123,7 @@ describe('apiRequest', () => {
   it('conserva los headers de init junto con Accept', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(200, { ok: true }));
     await apiGet('/salud', okSchema, { headers: { 'X-Extra': '1' } });
-    const headers = new Headers(fetchMock.mock.calls[0][1]?.headers);
+    const headers = new Headers(sentInit()?.headers);
     expect(headers.get('X-Extra')).toBe('1');
     expect(headers.get('Accept')).toBe('application/json');
   });
@@ -124,7 +150,9 @@ describe('apiRequest', () => {
     const authError = listen('garita:auth-error');
     fetchMock.mockResolvedValueOnce(jsonResponse(401, {}));
     try {
-      await expect(apiGet('/alertas', okSchema)).rejects.toMatchObject({ status: 401 });
+      const error = await failureOf(apiGet('/alertas', okSchema));
+      expect(error).toBeInstanceOf(ApiError);
+      expect(error).toMatchObject({ status: 401 });
       expect(eventDetail(authError.events)).toBe('Tu sesión venció. Ingresá nuevamente.');
       expect(signOutMock).toHaveBeenCalledTimes(1);
     } finally {
@@ -146,15 +174,33 @@ describe('apiRequest', () => {
   });
 
   it('en un 403 de permisos confirma con /auth/me y mantiene el error original si la sesión sigue viva', async () => {
+    // Si el perfil no cumpliera el esquema, apiRequest tragaría el error de Zod y la prueba pasaría igual.
+    expect(authMeResponseSchema.safeParse(authMeProfile).success).toBe(true);
     fetchMock
       .mockResolvedValueOnce(jsonResponse(403, { message: 'Sin permiso' }))
-      .mockResolvedValueOnce(jsonResponse(200, { ok: true }));
+      .mockResolvedValueOnce(jsonResponse(200, authMeProfile));
     await expect(apiGet('/sitios', okSchema)).rejects.toMatchObject({
       status: 403,
       body: { message: 'Sin permiso' },
     });
-    expect(fetchMock.mock.calls[1][0]).toBe('http://api.test/api/v1/auth/me');
+    expect(sentUrl(1)).toBe('http://api.test/api/v1/auth/me');
     expect(signOutMock).not.toHaveBeenCalled();
+  });
+
+  it('en un 403 de permisos, si /auth/me también responde 403, informa usuario no habilitado', async () => {
+    const authError = listen('garita:auth-error');
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(403, { message: 'Sin permiso' }))
+      .mockResolvedValueOnce(jsonResponse(403, {}));
+    try {
+      await expect(apiGet('/sitios', okSchema)).rejects.toMatchObject({ status: 403 });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(sentUrl(1)).toBe('http://api.test/api/v1/auth/me');
+      expect(String(eventDetail(authError.events))).toContain('no está habilitado');
+      expect(signOutMock).toHaveBeenCalledTimes(1);
+    } finally {
+      authError.stop();
+    }
   });
 
   it('propaga el 401 de /auth/me al confirmar un 403 de permisos', async () => {
@@ -184,17 +230,18 @@ describe('apiRequest', () => {
 
   it('lanza ApiError sin cuerpo cuando la respuesta de error no es JSON', async () => {
     fetchMock.mockResolvedValueOnce(brokenJsonResponse(500));
-    await expect(apiGet('/sitios', okSchema)).rejects.toMatchObject({
-      status: 500,
-      body: undefined,
-    });
+    const error = await failureOf(apiGet('/sitios', okSchema));
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 500, body: undefined });
   });
 
   it('avisa la suspensión de cuenta con un 402 que trae el código de suspensión', async () => {
     const suspended = listen('garita:account-suspended');
     fetchMock.mockResolvedValueOnce(jsonResponse(402, suspendedBody));
     try {
-      await expect(apiGet('/sitios', okSchema)).rejects.toMatchObject({ status: 402 });
+      const error = await failureOf(apiGet('/sitios', okSchema));
+      expect(error).toBeInstanceOf(ApiError);
+      expect(error).toMatchObject({ status: 402 });
       expect(eventDetail(suspended.events)).toBe('/sitios');
     } finally {
       suspended.stop();
@@ -216,25 +263,35 @@ describe('apiRequest', () => {
 describe('apiDownload', () => {
   it('devuelve el archivo con Accept de PDF y el token', async () => {
     const blob = new Blob(['%PDF'], { type: 'application/pdf' });
-    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, blob: () => blob } as Response);
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      blob: () => Promise.resolve(blob),
+    } as Response);
     await expect(apiDownload('/reportes/1.pdf')).resolves.toBe(blob);
-    const headers = new Headers(fetchMock.mock.calls[0][1]?.headers);
+    const headers = new Headers(sentInit()?.headers);
     expect(headers.get('Accept')).toBe('application/pdf');
     expect(headers.get('Authorization')).toBe('Bearer token-prueba');
   });
 
   it('descarga sin token cuando no hay sesión', async () => {
     mockAuth.currentUser = null;
-    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, blob: () => new Blob() } as Response);
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      blob: () => Promise.resolve(new Blob()),
+    } as Response);
     await apiDownload('/reportes/1.pdf');
-    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).has('Authorization')).toBe(false);
+    expect(new Headers(sentInit()?.headers).has('Authorization')).toBe(false);
   });
 
   it('en un 401 vence la sesión y lanza ApiError', async () => {
     const authError = listen('garita:auth-error');
     fetchMock.mockResolvedValueOnce(jsonResponse(401, {}));
     try {
-      await expect(apiDownload('/reportes/1.pdf')).rejects.toMatchObject({ status: 401 });
+      const error = await failureOf(apiDownload('/reportes/1.pdf'));
+      expect(error).toBeInstanceOf(ApiError);
+      expect(error).toMatchObject({ status: 401 });
       expect(authError.events).toHaveLength(1);
       expect(signOutMock).toHaveBeenCalledTimes(1);
     } finally {
@@ -247,9 +304,13 @@ describe('apiDownload', () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(402, suspendedBody));
     fetchMock.mockResolvedValueOnce(brokenJsonResponse(404));
     try {
-      await expect(apiDownload('/reportes/1.pdf')).rejects.toMatchObject({ status: 402 });
+      const first = await failureOf(apiDownload('/reportes/1.pdf'));
+      expect(first).toBeInstanceOf(ApiError);
+      expect(first).toMatchObject({ status: 402 });
       expect(eventDetail(suspended.events)).toBe('/reportes/1.pdf');
-      await expect(apiDownload('/reportes/2.pdf')).rejects.toMatchObject({ status: 404 });
+      const second = await failureOf(apiDownload('/reportes/2.pdf'));
+      expect(second).toBeInstanceOf(ApiError);
+      expect(second).toMatchObject({ status: 404 });
       expect(suspended.events).toHaveLength(1);
     } finally {
       suspended.stop();
@@ -266,13 +327,14 @@ describe('métodos de escritura', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('envía cada verbo con su método y el cuerpo validado', async () => {
-    const requestSchema = z.object({ name: z.string() });
+  it('envía cada verbo con su método y el cuerpo ya validado por el esquema', async () => {
+    // trim() cambia el valor: si el cuerpo enviado trae los espacios, se usó el crudo y no el validado.
+    const requestSchema = z.object({ name: z.string().trim() });
     fetchMock.mockResolvedValue(jsonResponse(200, { ok: true }));
 
-    await apiPost('/a', { name: 'x' }, requestSchema, okSchema);
-    await apiPatch('/b', { name: 'y' }, requestSchema, okSchema);
-    await apiPut('/c', { name: 'z' }, requestSchema, okSchema);
+    await apiPost('/a', { name: ' x ' }, requestSchema, okSchema);
+    await apiPatch('/b', { name: ' y ' }, requestSchema, okSchema);
+    await apiPut('/c', { name: ' z ' }, requestSchema, okSchema);
     await apiDelete('/d', okSchema);
 
     expect(fetchMock.mock.calls.map(([, init]) => init?.method)).toEqual([
@@ -281,7 +343,8 @@ describe('métodos de escritura', () => {
       'PUT',
       'DELETE',
     ]);
-    expect(fetchMock.mock.calls[1][1]?.body).toBe('{"name":"y"}');
-    expect(fetchMock.mock.calls[3][1]).not.toHaveProperty('body');
+    expect(sentInit(0)?.body).toBe('{"name":"x"}');
+    expect(sentInit(1)?.body).toBe('{"name":"y"}');
+    expect(sentInit(3)).not.toHaveProperty('body');
   });
 });

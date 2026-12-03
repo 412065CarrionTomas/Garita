@@ -118,7 +118,7 @@ describe('BlocksPanel', () => {
     openPanel(adminSummaryCatalog.defaultLayout.items.filter((item) => item.id !== 'sites'));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).queryByRole('group', { name: 'Predios' })).not.toBeInTheDocument();
-    expect(dialog.querySelectorAll('fieldset')).toHaveLength(
+    expect(within(dialog).getAllByRole('switch')).toHaveLength(
       adminSummaryCatalog.defaultLayout.items.length - 1,
     );
   });

@@ -50,7 +50,7 @@ describe('EditToolbar fuera de edición', () => {
 });
 
 describe('EditToolbar en edición', () => {
-  it('sin cambios, deshacer, guardar y descartar están apagados y restablecer manda al borrador', () => {
+  it('sin cambios, deshacer y guardar están apagados, y restablecer y cancelar siguen activos', () => {
     const editor = editorStub({ editing: true });
     render(
       <EditToolbar editor={editor} editable>
@@ -92,13 +92,23 @@ describe('EditToolbar en edición', () => {
     expect(editor.cancel).toHaveBeenCalledTimes(1);
   });
 
-  it('mientras guarda o trae cambios de otra pestaña, todo queda bloqueado y dice que guarda', () => {
+  it('mientras guarda, todo queda bloqueado y el botón dice que guarda', () => {
     render(
       <EditToolbar editor={editorStub({ editing: true, dirty: true, saving: true })} editable />,
     );
     expect(screen.getByRole('button', { name: 'Guardando…' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Deshacer' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Restablecer diseño' })).toBeDisabled();
+  });
+
+  it('mientras trae cambios de otra pestaña, todo queda bloqueado sin decir que guarda', () => {
+    render(
+      <EditToolbar editor={editorStub({ editing: true, dirty: true, resolving: true })} editable />,
+    );
+    expect(screen.getByRole('button', { name: 'Guardar diseño' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Deshacer' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Restablecer diseño' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeDisabled();
   });
 
   it('Ctrl+Z deshace, salvo con Shift o Alt, dentro de un campo de texto o mientras guarda', () => {

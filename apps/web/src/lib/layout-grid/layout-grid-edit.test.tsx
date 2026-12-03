@@ -11,7 +11,7 @@ const firstId = items[0]?.id ?? '';
 const secondId = items[1]?.id ?? '';
 const order = items.map((item) => item.id);
 
-function renderEditing(dispatch = jest.fn<(action: EditorAction) => void>()) {
+function renderEditing(dispatch = jest.fn<undefined, [action: EditorAction]>()) {
   const view = render(
     <LayoutGrid
       catalog={adminSummaryCatalog}
@@ -31,15 +31,16 @@ function resizeHandle(id: string) {
   return screen.getByRole('button', { name: `Cambiar el tamaño de Bloque ${id}` });
 }
 
-/** Grilla en tamaño de escritorio: sin matchMedia, la prueba asume pantalla ancha. */
+// Sin matchMedia la grilla es de escritorio; la prueba de pantalla angosta lo define y se limpia
+// aquí, aunque la prueba falle.
 afterEach(() => {
   jest.restoreAllMocks();
+  Reflect.deleteProperty(window, 'matchMedia');
 });
 
 describe('LayoutGrid en edición', () => {
   it('muestra un asa de mover y otra de tamaño en cada bloque, con las instrucciones', () => {
     const { container } = renderEditing();
-    expect(container.querySelector('[data-editing]')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: /^Mover / })).toHaveLength(items.length);
     expect(screen.getAllByRole('button', { name: /^Cambiar el tamaño de / })).toHaveLength(
       items.length,
@@ -99,9 +100,9 @@ describe('LayoutGrid en edición', () => {
     const { dispatch } = renderEditing();
     fireEvent.keyDown(moveHandle(firstId), { key: 'Enter' });
     fireEvent.keyDown(moveHandle(secondId), { key: 'Enter' });
-    expect(
-      dispatch.mock.calls.filter(([action]) => (action as EditorAction).type === 'gestureStart'),
-    ).toHaveLength(1);
+    expect(dispatch.mock.calls.filter(([action]) => action.type === 'gestureStart')).toHaveLength(
+      1,
+    );
   });
 
   it('con el puntero, arrastrar mueve el bloque y soltar cierra el gesto', () => {
@@ -153,7 +154,8 @@ describe('LayoutGrid sin edición', () => {
     );
     expect(screen.queryByRole('button', { name: /^Mover / })).not.toBeInTheDocument();
     expect(screen.queryAllByRole('button')).toHaveLength(0);
-    expect(screen.getAllByText(/^Contenido|^[a-zA-Z]+$/).length).toBeGreaterThan(0);
-    Reflect.deleteProperty(window, 'matchMedia');
+    for (const item of items) {
+      expect(screen.getByText(item.id)).toBeInTheDocument();
+    }
   });
 });

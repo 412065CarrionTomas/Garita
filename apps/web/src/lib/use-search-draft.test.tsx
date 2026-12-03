@@ -49,11 +49,12 @@ describe('useSearchDraft', () => {
     const onApply = jest.fn();
     const { result, rerender } = renderHook(
       ({ applied }: { applied: string }) => useSearchDraft(applied, onApply),
-      { initialProps: { applied: 'robo' } },
+      { initialProps: { applied: '' } },
     );
     act(() => {
       result.current[1]('robo ');
     });
+    // Lo aplicado llega igual a lo escrito sin el espacio final: no debe pisar lo que se tipea.
     rerender({ applied: 'robo' });
     expect(result.current[0]).toBe('robo ');
 

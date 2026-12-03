@@ -11,16 +11,27 @@ const socket = {
   }),
   connect: jest.fn(),
   disconnect: jest.fn(),
-  removeAllListeners: jest.fn(),
+  // Como en socket.io real: al cortar, ya no quedan escuchadores registrados.
+  removeAllListeners: jest.fn(() => {
+    listeners.clear();
+  }),
 };
 jest.mock('socket.io-client', () => ({ io: jest.fn(() => socket) }));
 jest.mock('@/lib/firebase', () => ({
   auth: { currentUser: { getIdToken: jest.fn().mockResolvedValue('token-real') } },
 }));
-jest.mock('@/config/env', () => ({ env: { VITE_API_URL: 'http://localhost:3000/api/v1' } }));
 
 const mockIo = jest.mocked(io);
 const mockAuth = auth as unknown as { currentUser: { getIdToken: jest.Mock } | null };
+const signedInUser = mockAuth.currentUser;
+
+/** Opciones con las que se llamó a io(); falla la prueba si la pantalla no se conectó. */
+function socketOptions() {
+  const options = mockIo.mock.calls[0]?.[1] as
+    { auth: (cb: (value: unknown) => void) => void } | undefined;
+  if (!options) throw new Error('io() no se llamó');
+  return options;
+}
 
 function Probe({ enabled = true }: { enabled?: boolean }) {
   const realtime = useRealtime(enabled);
@@ -50,6 +61,7 @@ function emit(name: string, payload?: unknown) {
 beforeEach(() => {
   listeners.clear();
   jest.clearAllMocks();
+  mockAuth.currentUser = signedInUser;
 });
 
 describe('useRealtime, conexión', () => {
@@ -60,18 +72,16 @@ describe('useRealtime, conexión', () => {
 
   it('envía el token de Firebase al conectar, o un token vacío sin sesión', async () => {
     renderProbe(new QueryClient());
-    const options = mockIo.mock.calls[0][1] as { auth: (cb: (value: unknown) => void) => void };
+    const options = socketOptions();
     const token = await new Promise<unknown>((resolve) => {
       options.auth(resolve);
     });
     expect(token).toEqual({ token: 'token-real' });
 
-    const previous = mockAuth.currentUser;
     mockAuth.currentUser = null;
     const anonymous = await new Promise<unknown>((resolve) => {
       options.auth(resolve);
     });
-    mockAuth.currentUser = previous;
     expect(anonymous).toEqual({ token: '' });
   });
 
@@ -154,7 +164,9 @@ describe('useRealtime, avisos', () => {
     });
     const second = renderProbe(fromDetail);
     emit('aviso.nuevo', { kind: 'shift_closed_early', siteId: 'p2' });
-    expect(second.container).toHaveTextContent('en Taller');
+    expect(second.container).toHaveTextContent(
+      'Aviso nuevo: turno cerrado antes de hora en Taller',
+    );
     second.unmount();
 
     const fromNotices = new QueryClient();

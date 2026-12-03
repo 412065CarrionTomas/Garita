@@ -48,7 +48,8 @@ const hideAccount = (dispatch: ReturnType<typeof setup>['result']['current']['di
 };
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  // reset (no clear) borra las colas mockResolvedValueOnce que una prueba dejó sin consumir.
+  jest.resetAllMocks();
   apiGetMock.mockResolvedValue(saved(null));
   apiPutMock.mockResolvedValue(saved(UPDATED));
   apiDeleteMock.mockResolvedValue(undefined);
@@ -124,16 +125,30 @@ describe('useViewLayoutEditor, guardado', () => {
       result.current.start();
     });
     hideAccount(result.current.dispatch);
+    // El guardado queda pendiente hasta que la prueba lo resuelve: así "guardando" se ve de verdad.
+    let finishSave: (value: ReturnType<typeof saved>) => void = () => undefined;
+    apiPutMock.mockImplementationOnce(
+      () =>
+        new Promise<ReturnType<typeof saved>>((resolve) => {
+          finishSave = resolve;
+        }),
+    );
     act(() => {
       result.current.save();
     });
     expect(result.current.saving).toBe(true);
+    // mutationFn corre un tick después de save(): se espera a que la llamada exista antes de resolverla.
+    await waitFor(() => {
+      expect(apiPutMock).toHaveBeenCalledTimes(1);
+    });
+    act(() => {
+      finishSave(saved(UPDATED));
+    });
     await waitFor(() => {
       expect(result.current.editing).toBe(false);
     });
-    const [path, body] = apiPutMock.mock.calls[0];
-    expect(path).toBe('/mis-preferencias/vistas/admin-summary');
-    expect(body).toMatchObject({
+    expect(apiPutMock.mock.lastCall?.[0]).toBe('/mis-preferencias/vistas/admin-summary');
+    expect(apiPutMock.mock.lastCall?.[1]).toMatchObject({
       baseUpdatedAt: '2026-11-01T00:00:00.000Z',
       layout: { version: catalog.version },
     });
@@ -222,15 +237,34 @@ describe('useViewLayoutEditor, conflicto con otra pestaña', () => {
     expect(result.current.conflict).toBe(false);
     expect(result.current.resolving).toBe(false);
     expect(result.current.dirty).toBe(true);
+    // El cambio local (ocultar Cuenta) sigue en el borrador...
+    expect(result.current.items?.find((item) => item.id === 'account')?.hidden).toBe(true);
+    // ...y el siguiente guardado va con la fecha de lo que trajo, no con la vieja.
+    act(() => {
+      result.current.save();
+    });
+    await waitFor(() => {
+      expect(apiPutMock).toHaveBeenLastCalledWith(
+        '/mis-preferencias/vistas/admin-summary',
+        expect.objectContaining({ baseUpdatedAt: UPDATED }),
+        expect.anything(),
+        expect.anything(),
+      );
+    });
   });
 
-  it('quedarse con lo del otro descarta el borrador', async () => {
+  it('quedarse con lo del otro descarta el borrador y muestra lo que guardó el otro', async () => {
     const { result } = await conflicted();
+    const theirs = defaults.map((item) => (item.id === 'sites' ? { ...item, hidden: true } : item));
+    apiGetMock.mockResolvedValueOnce(saved(UPDATED, { version: catalog.version, items: theirs }));
     await act(async () => {
       await result.current.takeTheirs();
     });
     expect(result.current.editing).toBe(false);
     expect(result.current.conflict).toBe(false);
+    expect(result.current.items?.find((item) => item.id === 'sites')?.hidden).toBe(true);
+    // El ocultado en el borrador (Cuenta) se descartó.
+    expect(result.current.items?.find((item) => item.id === 'account')?.hidden).toBeFalsy();
   });
 
   it('si no se puede traer lo guardado, el conflicto sigue a la vista con su aviso', async () => {
