@@ -143,3 +143,128 @@ it('no reinicia el lector cuando la pantalla relee el turno y usa los últimos d
   expect(onResult).toHaveBeenCalledWith(expect.objectContaining({ status: 'invalid_attempt' }));
   expect(screen.queryByRole('alert')).toBeNull();
 });
+
+it('no procesa una etiqueta que llega cuando el lector ya se cerró', async () => {
+  const view = await render(<NfcReader shiftData={data} />);
+  await waitFor(() => expect(readNfcTag).toHaveBeenCalledTimes(1));
+  const [callback] = jest.mocked(readNfcTag).mock.calls[0] as unknown as [
+    (tag: { uid: string }) => void,
+  ];
+  await view.unmount();
+  await act(async () => callback({ uid: '04AABBCC' }));
+  expect(processScan).not.toHaveBeenCalled();
+});
+
+it('descarta una lectura repetida mientras la anterior todavía se guarda', async () => {
+  let finish: (value: Awaited<ReturnType<typeof processScan>>) => void = () => undefined;
+  jest.mocked(processScan).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await render(<NfcReader shiftData={data} />);
+  await waitFor(() => expect(readNfcTag).toHaveBeenCalledTimes(1));
+  const [callback] = jest.mocked(readNfcTag).mock.calls[0] as unknown as [
+    (tag: { uid: string }) => void,
+  ];
+  await act(async () => {
+    callback({ uid: '04AABBCC' });
+    callback({ uid: '04AABBCC' });
+  });
+  expect(processScan).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    finish({
+      status: 'invalid_attempt',
+      reason: 'tag_not_associated',
+      recordId: 'id',
+      message: 'Guardado',
+    });
+  });
+  expect(screen.getByRole('alert')).toHaveTextContent('Guardado');
+});
+
+it('avisa si la lectura falla al guardarse', async () => {
+  jest.mocked(processScan).mockRejectedValueOnce(new Error('disco lleno'));
+  await render(<NfcReader shiftData={data} />);
+  await waitFor(() => expect(readNfcTag).toHaveBeenCalledTimes(1));
+  const [callback] = jest.mocked(readNfcTag).mock.calls[0] as unknown as [
+    (tag: { uid: string }) => void,
+  ];
+  await act(async () => callback({ uid: '04AABBCC' }));
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'No pudimos guardar la lectura. Volvé a acercar la etiqueta.',
+  );
+});
+
+it('no inicia la lectura NFC si la app no está en primer plano', async () => {
+  AppState.currentState = 'background';
+  await render(<NfcReader shiftData={data} />);
+  await waitFor(() => expect(cancelNfcRead).toHaveBeenCalled());
+  expect(nfcAvailability).not.toHaveBeenCalled();
+  expect(readNfcTag).not.toHaveBeenCalled();
+  AppState.currentState = 'active';
+});
+
+it('en iOS, leer dos veces seguidas espera la primera lectura', async () => {
+  Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' });
+  let finishRead: (tag: { uid: string }) => void = () => undefined;
+  jest.mocked(readNfcTag).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishRead = resolve;
+      }),
+  );
+  await render(<NfcReader shiftData={data} />);
+  const button = await screen.findByRole('button', { name: 'Leer etiqueta' });
+  await act(async () => {
+    fireEvent.press(button);
+    fireEvent.press(button);
+  });
+  expect(readNfcTag).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    finishRead({ uid: '04AABBCC' });
+  });
+  expect(processScan).toHaveBeenCalledTimes(1);
+});
+
+it('en iOS, informa si la lectura se cancela o la etiqueta no se puede leer', async () => {
+  Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' });
+  jest.mocked(readNfcTag).mockRejectedValueOnce(new Error('cancelada'));
+  await render(<NfcReader shiftData={data} />);
+  await act(async () => {
+    fireEvent.press(await screen.findByRole('button', { name: 'Leer etiqueta' }));
+  });
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Lectura cancelada o etiqueta no legible. Volvé a intentar.',
+  );
+});
+
+it('muestra el botón de código QR y lo usa cuando la pantalla lo pide', async () => {
+  const onQr = jest.fn();
+  jest.mocked(nfcAvailability).mockResolvedValue('unsupported');
+  await render(<NfcReader shiftData={data} onQr={onQr} />);
+  fireEvent.press(await screen.findByRole('button', { name: 'Escanear código QR' }));
+  expect(onQr).toHaveBeenCalledTimes(1);
+});
+
+it('destaca el código QR como acción principal si el punto no tiene etiqueta', async () => {
+  const onQr = jest.fn();
+  const withoutTags = { checkpoints: [{ nfcUid: null }] } as unknown as ShiftOfflineData;
+  await render(<NfcReader shiftData={withoutTags} onQr={onQr} />);
+  const qr = await screen.findByRole('button', { name: 'Escanear código QR' });
+  expect(qr).toBeOnTheScreen();
+  expect(
+    await screen.findByText('Podés registrar con una etiqueta o con el código QR.'),
+  ).toBeOnTheScreen();
+});
+
+it('avisa si no se pueden abrir los ajustes del NFC', async () => {
+  jest.mocked(nfcAvailability).mockResolvedValue('disabled');
+  jest.mocked(openNfcSettings).mockRejectedValueOnce(new Error('sin ajustes'));
+  await render(<NfcReader shiftData={data} />);
+  await act(async () => {
+    fireEvent.press(await screen.findByRole('button', { name: 'Abrir ajustes' }));
+  });
+  expect(screen.getByText('No pudimos abrir los ajustes.')).toBeOnTheScreen();
+});

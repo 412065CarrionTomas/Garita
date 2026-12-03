@@ -1,6 +1,7 @@
+import { AccessibilityInfo } from 'react-native';
 import { act, fireEvent, render, userEvent, waitFor } from '@testing-library/react-native';
 import { triggerPanic } from './actions';
-import { fetchPanicState } from './transport';
+import { fetchPanicState, resumePanicAlerts } from './transport';
 import {
   createDefaultFieldRepository,
   subscribePanicChanges,
@@ -219,5 +220,75 @@ describe('panic button', () => {
       await jest.advanceTimersByTimeAsync(10_000);
     });
     await waitFor(() => expect(rendered.getByText('Confirmada por el supervisor')).toBeTruthy());
+  });
+
+  describe('respaldos cuando algo falla', () => {
+    const confirmedAlert = {
+      request: { shiftId: 'shift', alertId: 'a1' },
+      state: {
+        alertId: 'a1',
+        status: 'active',
+        receivedAt: '2035-01-01T12:00:00Z',
+        confirmedAt: null,
+      },
+    } as LocalPanicAlert;
+
+    it('sigue sin preferencia de movimiento si el sistema no la informa', async () => {
+      jest
+        .spyOn(AccessibilityInfo, 'isReduceMotionEnabled')
+        .mockRejectedValueOnce(new Error('sin preferencia'));
+      const rendered = await render(<PanicOverlay />);
+      expect(rendered.getByLabelText('Pánico, mantener presionado')).toBeTruthy();
+    });
+
+    it('mantiene la última confirmación si el servidor no responde al consultarla', async () => {
+      alerts = [confirmedAlert];
+      jest.mocked(fetchPanicState).mockRejectedValue(new Error('sin red'));
+      const rendered = await render(<PanicOverlay />);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(10_000);
+      });
+      expect(rendered.getByText('Alerta recibida por la central')).toBeTruthy();
+    });
+
+    it('no rompe la pantalla si una actualización local no puede leer el turno', async () => {
+      const rendered = await render(<PanicOverlay />);
+      jest.mocked(createDefaultFieldRepository).mockRejectedValueOnce(new Error('base bloqueada'));
+      await act(async () => {
+        notify();
+      });
+      expect(rendered.getByLabelText('Pánico, mantener presionado')).toBeTruthy();
+    });
+
+    it('sigue aunque falle la revisión de alertas pendientes al entrar', async () => {
+      jest.mocked(resumePanicAlerts).mockRejectedValueOnce(new Error('sin cola'));
+      const rendered = await render(<PanicOverlay />);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(rendered.getByLabelText('Pánico, mantener presionado')).toBeTruthy();
+    });
+
+    it('sigue revisando en segundo plano si una revisión periódica falla', async () => {
+      await render(<PanicOverlay />);
+      jest.mocked(createDefaultFieldRepository).mockRejectedValueOnce(new Error('base bloqueada'));
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(10_000);
+      });
+      expect(createDefaultFieldRepository).toHaveBeenCalled();
+    });
+
+    it('no rompe la pantalla si el disparo del pánico falla', async () => {
+      jest.mocked(triggerPanic).mockRejectedValueOnce(new Error('sin permiso'));
+      const rendered = await render(<PanicOverlay />);
+      await fireEvent(
+        rendered.getByLabelText('Pánico, mantener presionado'),
+        'accessibilityAction',
+        {
+          nativeEvent: { actionName: 'activate' },
+        },
+      );
+      expect(triggerPanic).toHaveBeenCalledTimes(1);
+    });
   });
 });

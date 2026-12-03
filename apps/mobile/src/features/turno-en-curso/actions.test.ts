@@ -5,17 +5,17 @@ import {
   dismissPanicNotification,
   reconcilePanicNotification,
 } from '@/features/panico/bloqueado/notification';
-jest.mock('@/features/panico/bloqueado/notification', () => ({
-  dismissPanicNotification: jest.fn(async () => undefined),
-  reconcilePanicNotification: jest.fn(async () => undefined),
-  recordLockedPanicFailure: jest.fn(),
-}));
 import {
   beginShift,
   finishShift,
   resetShiftActionsForTesting,
   setShiftActionsForTesting,
 } from './actions';
+jest.mock('@/features/panico/bloqueado/notification', () => ({
+  dismissPanicNotification: jest.fn(async () => undefined),
+  reconcilePanicNotification: jest.fn(async () => undefined),
+  recordLockedPanicFailure: jest.fn(),
+}));
 
 const shiftData: ShiftOfflineData = {
   shift: {
@@ -477,5 +477,135 @@ describe('shift execution actions', () => {
     ]);
     expect(credentialDeleted).toBe(true);
     expect(shiftDataCleared).toBe(true);
+  });
+});
+
+describe('shift execution actions: caminos de error y respaldo', () => {
+  afterEach(resetShiftActionsForTesting);
+
+  it('no inicia otro turno si el anterior todavía tiene fotos de incidente sin enviar', async () => {
+    setup({
+      repository: async () =>
+        ({
+          ...repo,
+          getShiftData: async () => ({
+            ...shiftData,
+            shift: { ...shiftData.shift, id: 'shift-anterior' },
+          }),
+          countPendingEvents: async () => 0,
+          listIncidentPhotos: async () => [{ id: 'foto-1' }],
+        }) as never,
+    });
+    await expect(
+      beginShift('shift-1', shiftData.shift.startsAt, shiftData.shift.endsAt),
+    ).resolves.toMatchObject({
+      status: 'error',
+      message: expect.stringContaining('Todavía hay registros del turno anterior'),
+    });
+    expect(triggerSync).toHaveBeenCalledTimes(1);
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it('si no se pueden leer los datos locales antes de iniciar, lo informa y no llama a la API', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    setup({
+      repository: async () =>
+        ({
+          ...repo,
+          getShiftData: async () => {
+            throw new Error('base bloqueada');
+          },
+        }) as never,
+    });
+    await expect(
+      beginShift('shift-1', shiftData.shift.startsAt, shiftData.shift.endsAt),
+    ).resolves.toEqual({
+      status: 'error',
+      message: 'No pudimos leer los datos guardados en este celular. Volvé a intentar.',
+    });
+    expect(start).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(
+      'shift.start_failed',
+      expect.objectContaining({ stage: 'datos_locales', error: 'Error' }),
+    );
+    warn.mockRestore();
+  });
+
+  it('reporta un error que no es Error por su tipo, sin volcar mensaje', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    setup({
+      start: jest.fn(async () => {
+        throw 'corte inesperado';
+      }),
+    });
+    await expect(
+      beginShift('shift-1', shiftData.shift.startsAt, shiftData.shift.endsAt),
+    ).resolves.toMatchObject({
+      status: 'error',
+      message:
+        'Hay señal, pero no se pudo conectar con el servidor de Garita. Volvé a intentar; si sigue, avisale a tu supervisor',
+    });
+    expect(warn).toHaveBeenCalledWith('shift.start_failed', { stage: 'servidor', error: 'string' });
+    warn.mockRestore();
+  });
+
+  it('si el servidor no responde y ya no hay señal, lo informa como falta de conexión', async () => {
+    setup({
+      online: jest.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false),
+      start: jest.fn(async () => {
+        throw new TypeError('Network request failed');
+      }),
+    });
+    await expect(
+      beginShift('shift-1', shiftData.shift.startsAt, shiftData.shift.endsAt),
+    ).resolves.toMatchObject({
+      status: 'error',
+      message: 'Necesitás conexión para iniciar el turno',
+    });
+  });
+
+  it('muestra el mensaje de la API cuando el código de error no está mapeado', async () => {
+    setup({
+      start: jest.fn(async () => {
+        throw new ShiftExecutionApiError('CODIGO_NUEVO' as never);
+      }),
+    });
+    await expect(
+      beginShift('shift-1', shiftData.shift.startsAt, shiftData.shift.endsAt),
+    ).resolves.toEqual({
+      status: 'error',
+      message: 'No se pudo completar la operación del turno.',
+    });
+  });
+
+  it('guarda la hora de referencia que devuelve el servidor al iniciar', async () => {
+    setup({
+      start: jest.fn(async () => ({
+        status: 'in_progress' as const,
+        startedAt: '2030-01-01T22:00:00.000Z',
+        lateStartMinutes: 3,
+        data: shiftData,
+        serverTime: '2030-01-01T22:00:00.000Z',
+      })),
+    });
+    await expect(
+      beginShift('shift-1', shiftData.shift.startsAt, shiftData.shift.endsAt),
+    ).resolves.toMatchObject({ status: 'started', late: true });
+    expect(repo.setSyncMeta).toHaveBeenCalledWith(
+      'time_reference',
+      expect.stringContaining('2030-01-01T22:00:00.000Z'),
+    );
+  });
+
+  it('si la cola falla al cerrar con señal, el cierre queda pendiente de envío', async () => {
+    setup({
+      triggerSync: jest.fn(async () => {
+        throw new Error('cola caída');
+      }),
+    });
+    await expect(finishShift(shiftData, 'Cierre anticipado por corte de luz')).resolves.toEqual({
+      status: 'closed_pending',
+    });
+    expect(repo.addPendingEvent).toHaveBeenCalledTimes(1);
   });
 });

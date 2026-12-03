@@ -6,6 +6,7 @@ import {
   ExpoFieldDatabase,
   migrateDatabase,
   subscribePanicChanges,
+  type FieldDatabase,
 } from './database';
 
 interface SqliteStatement {
@@ -541,5 +542,270 @@ describe('ExpoFieldDatabase with real SQLite engine (H-5)', () => {
     await repo.clearShiftData();
     expect(await repo.listCheckpointRecords('shift-1')).toEqual([]);
     expect(await repo.getShiftData()).toBeNull();
+  });
+});
+
+describe('ExpoFieldDatabase: datos del turno, fotos y respaldos sin motor completo', () => {
+  const round = {
+    roundId: '00000000-0000-4000-8000-0000000000a1',
+    roundVersionId: '00000000-0000-4000-8000-0000000000a2',
+    name: 'Ronda nocturna',
+    frequencyMinutes: 60,
+    windowStartLocal: '22:00',
+    windowEndLocal: '06:00',
+    graceMinutes: 10,
+    checkpointIds: ['cp-1'],
+  };
+  const shiftWithRecords = {
+    shift: {
+      id: 'shift-rec',
+      siteId: 'site',
+      siteName: 'Predio',
+      startsAt: '2035-01-01T00:00:00Z',
+      endsAt: '2035-01-02T00:00:00Z',
+      timezone: 'UTC',
+      assignmentId: 'assignment',
+    },
+    rounds: [round],
+    windows: [
+      {
+        roundId: round.roundId,
+        index: 0,
+        startUtc: '2035-01-01T00:00:00Z',
+        endUtc: '2035-01-01T01:00:00Z',
+        label: 'Primera',
+      },
+    ],
+    checkpoints: [{ id: 'cp-1', name: 'Portón', qrVersion: 1, nfcUid: null, isIndoor: false }],
+    serverTime: { serverNowUtc: '2035-01-01T00:00:00Z' },
+  };
+
+  it('guarda y vuelve a leer rondas, ventanas y puntos del turno', async () => {
+    const { adapter } = createNodeSqliteExpoAdapter();
+    await migrateDatabase(new ExpoFieldDatabase(adapter));
+    const repository = createFieldRepository(new ExpoFieldDatabase(adapter));
+
+    await repository.saveShiftData(shiftWithRecords);
+
+    expect(await repository.getShiftData()).toEqual(shiftWithRecords);
+  });
+
+  it('no devuelve turno si falta la hora del servidor guardada', async () => {
+    const { adapter, rawDb } = createNodeSqliteExpoAdapter();
+    await migrateDatabase(new ExpoFieldDatabase(adapter));
+    const repository = createFieldRepository(new ExpoFieldDatabase(adapter));
+    await repository.saveShiftData(shiftWithRecords);
+
+    rawDb.exec('DELETE FROM server_time');
+
+    expect(await repository.getShiftData()).toBeNull();
+  });
+
+  it('reintenta una foto de incidente con su nuevo número de intentos y la quita al terminar', async () => {
+    const { adapter } = createNodeSqliteExpoAdapter();
+    await migrateDatabase(new ExpoFieldDatabase(adapter));
+    const repository = createFieldRepository(new ExpoFieldDatabase(adapter));
+    const photo = {
+      photoId: '00000000-0000-4000-8000-0000000000f1',
+      incidentId: '00000000-0000-4000-8000-0000000000e1',
+      uri: 'file:///foto.jpg',
+      attempts: 0,
+      nextAttemptAt: null,
+    };
+    await repository.addPendingEvent({
+      id: photo.incidentId,
+      type: 'incident',
+      payload: { eventId: photo.incidentId },
+      occurredAtDevice: '2035-01-01T00:00:00Z',
+      createdAt: '2035-01-01T00:00:00Z',
+    } as never);
+    await repository.addIncidentPhoto(photo);
+    // Las fotos se suben cuando su incidente ya fue enviado.
+    await repository.markPendingEventSent(photo.incidentId);
+
+    await repository.retryIncidentPhoto(photo.photoId, 2, '2035-01-01T00:05:00.000Z');
+    expect(await repository.listIncidentPhotos()).toEqual([
+      { ...photo, attempts: 2, nextAttemptAt: '2035-01-01T00:05:00.000Z' },
+    ]);
+
+    await repository.removeIncidentPhoto(photo.photoId);
+    expect(await repository.listIncidentPhotos()).toEqual([]);
+  });
+
+  it('informa el motivo de rechazo y si la entrega se confirmó solo para eventos conocidos', async () => {
+    const { adapter } = createNodeSqliteExpoAdapter();
+    await migrateDatabase(new ExpoFieldDatabase(adapter));
+    const repository = createFieldRepository(new ExpoFieldDatabase(adapter));
+    await repository.addPendingEvent({
+      id: '00000000-0000-4000-8000-000000000e02',
+      type: 'incident',
+      payload: { eventId: '00000000-0000-4000-8000-000000000e02' },
+      occurredAtDevice: '2035-01-01T00:00:00Z',
+      createdAt: '2035-01-01T00:00:00Z',
+    } as never);
+
+    expect(await repository.getPendingEventRejectReason('no-existe')).toBeNull();
+    expect(await repository.isPendingEventConfirmed('no-existe')).toBe(false);
+    expect(await repository.isPendingEventConfirmed('00000000-0000-4000-8000-000000000e02')).toBe(
+      false,
+    );
+
+    await repository.markPendingEventSent('00000000-0000-4000-8000-000000000e02');
+    expect(await repository.isPendingEventConfirmed('00000000-0000-4000-8000-000000000e02')).toBe(
+      true,
+    );
+  });
+
+  it('guarda el registro fuera de ventana y lista todos los registros sin filtrar por turno', async () => {
+    const { adapter } = createNodeSqliteExpoAdapter();
+    await migrateDatabase(new ExpoFieldDatabase(adapter));
+    const repository = createFieldRepository(new ExpoFieldDatabase(adapter));
+    await repository.saveCheckpointRecord({
+      recordId: '00000000-0000-4000-8000-000000000021',
+      shiftId: 'shift-a',
+      checkpointId: 'cp-1',
+      checkpointName: 'Portón',
+      occurredAtUtc: '2035-01-01T00:00:00.000Z',
+      countedFor: [],
+      outOfWindow: true,
+      serverResult: null,
+      serverReason: null,
+      createdAt: '2035-01-01T00:00:01.000Z',
+    });
+
+    const all = await repository.listCheckpointRecords();
+
+    expect(all).toHaveLength(1);
+    expect(all[0]?.outOfWindow).toBe(true);
+  });
+
+  it('no sigue un cambio de datos de panico cuando la alerta no existe', async () => {
+    const { adapter } = createNodeSqliteExpoAdapter();
+    await migrateDatabase(new ExpoFieldDatabase(adapter));
+    const repository = createFieldRepository(new ExpoFieldDatabase(adapter));
+
+    await expect(
+      repository.patchPanicAlert('00000000-0000-4000-8000-0000000000b1', { state: null }),
+    ).rejects.toThrow('Alerta local no encontrada');
+  });
+});
+
+describe('createFieldRepository con una base que no implementa los métodos opcionales', () => {
+  // Base mínima: solo los métodos obligatorios de FieldDatabase, para ver el respaldo de cada opcional.
+  function minimalDatabase() {
+    const database = {
+      transaction: async <T>(work: () => Promise<T>) => work(),
+      replaceShift: jest.fn(async () => undefined),
+      readShift: jest.fn(async () => null),
+      insertEvent: jest.fn(async () => undefined),
+      markEventSent: jest.fn(async () => undefined),
+      markEventRejected: jest.fn(async () => undefined),
+      countPendingEvents: jest.fn(async () => 0),
+      readEvents: jest.fn(async () => []),
+      insertCheckpointRecord: jest.fn(async () => undefined),
+      readCheckpointRecords: jest.fn(async () => []),
+      updateCheckpointRecordServerResult: jest.fn(async () => undefined),
+    };
+    return database as unknown as FieldDatabase;
+  }
+
+  it('rechaza cambios de reloj que la base no soporta', async () => {
+    const repository = createFieldRepository(minimalDatabase());
+    await expect(repository.updatePendingEventPayload('e1', {})).rejects.toThrow(
+      'La base local no permite actualizar el reloj',
+    );
+  });
+
+  it('responde con valores vacíos cuando la base no guarda metadatos ni fotos ni alertas', async () => {
+    const repository = createFieldRepository(minimalDatabase());
+
+    expect(await repository.getSyncMeta('synced_until')).toBeNull();
+    await expect(repository.setSyncMeta('synced_until', 'x')).resolves.toBeUndefined();
+    expect(await repository.getPendingEventRejectReason('e1')).toBeNull();
+    expect(await repository.isPendingEventConfirmed('e1')).toBe(false);
+    expect(await repository.listIncidentPhotos()).toEqual([]);
+    expect(await repository.listPanicAlerts()).toEqual([]);
+    await expect(
+      repository.retryIncidentPhoto('f1', 1, '2035-01-01T00:00:00Z'),
+    ).resolves.toBeUndefined();
+    await expect(repository.removeIncidentPhoto('f1')).resolves.toBeUndefined();
+  });
+
+  it('cuenta y lista eventos pendientes sin leer alertas de pánico si la base no las expone', async () => {
+    const repository = createFieldRepository(minimalDatabase());
+
+    expect(await repository.countPendingEvents()).toBe(0);
+    expect(await repository.listPendingEvents()).toEqual([]);
+  });
+
+  it('no guarda fotos ni alertas de pánico si la base no tiene esas tablas', async () => {
+    const repository = createFieldRepository(minimalDatabase());
+    await expect(
+      repository.addIncidentPhoto({
+        photoId: '00000000-0000-4000-8000-0000000000f1',
+        incidentId: '00000000-0000-4000-8000-0000000000e1',
+        uri: 'file:///foto.jpg',
+        attempts: 0,
+        nextAttemptAt: null,
+      }),
+    ).rejects.toThrow('La base local no admite la cola de fotos');
+    await expect(
+      repository.savePanicAlert({
+        request: {
+          alertId: '00000000-0000-4000-8000-000000000999',
+          shiftId: 'shift-1',
+          occurredAtDevice: '2035-01-01T00:00:00Z',
+          location: {
+            status: 'disabled',
+            latitude: null,
+            longitude: null,
+            accuracyMeters: null,
+            simulation: 'unavailable',
+            takenAt: null,
+          },
+        },
+        state: null,
+        smsState: 'pending',
+        attempts: 0,
+      }),
+    ).rejects.toThrow('La base local no admite alertas de pánico');
+  });
+
+  it('no actualiza alertas de pánico si la base no puede escribirlas', async () => {
+    const repository = createFieldRepository(minimalDatabase());
+    await expect(
+      repository.updatePanicAlert({
+        request: {
+          alertId: '00000000-0000-4000-8000-000000000999',
+          shiftId: 'shift-1',
+          occurredAtDevice: '2035-01-01T00:00:00Z',
+          location: {
+            status: 'disabled',
+            latitude: null,
+            longitude: null,
+            accuracyMeters: null,
+            simulation: 'unavailable',
+            takenAt: null,
+          },
+        },
+        state: null,
+        smsState: 'pending',
+        attempts: 0,
+      }),
+    ).rejects.toThrow('La base local no admite alertas de pánico');
+  });
+
+  it('sigue con la siguiente escritura de pánico aunque la anterior no encontró su alerta', async () => {
+    const repository = createFieldRepository(minimalDatabase());
+
+    const first = repository.patchPanicAlert('00000000-0000-4000-8000-000000000999', {
+      state: null,
+    });
+    const second = repository.patchPanicAlert('00000000-0000-4000-8000-000000000998', {
+      state: null,
+    });
+
+    await expect(first).rejects.toThrow('Alerta local no encontrada');
+    await expect(second).rejects.toThrow('Alerta local no encontrada');
   });
 });

@@ -1,17 +1,27 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { colors } from '@garita/tokens';
 import { ThemeProvider, ThemeSwitch } from '@/ui';
+import type * as ColaModule from '@/lib/cola';
 import type { PendingFieldEvent, ShiftOfflineData } from '@garita/shared';
 import { createDefaultFieldRepository } from '@/lib/db/database';
 import { apiGet } from '@/lib/api-client';
+import { AppState } from 'react-native';
+import { NfcReader } from '@/features/escaneo/nfc-reader';
+import { getSyncSnapshot, notifySyncState } from '@/lib/cola';
 import { ShiftScreen } from './shift-screen';
 import { beginShift, finishShift } from './actions';
 
 jest.mock('@/lib/db/database', () => ({ createDefaultFieldRepository: jest.fn() }));
 jest.mock('@/lib/api-client', () => ({ apiGet: jest.fn() }));
 jest.mock('./actions', () => ({ beginShift: jest.fn(), finishShift: jest.fn() }));
+jest.mock('@/features/escaneo/nfc-reader', () => ({ NfcReader: jest.fn(() => null) }));
+jest.mock('@/lib/cola', () => {
+  const actual = jest.requireActual<typeof ColaModule>('@/lib/cola');
+  return { ...actual, getSyncSnapshot: jest.fn(actual.getSyncSnapshot) };
+});
 const mockPush = jest.fn();
 const mockReplace = jest.fn();
+const actualSyncSnapshot = jest.requireActual<typeof ColaModule>('@/lib/cola').getSyncSnapshot;
 jest.mock('expo-router', () => ({
   useRouter: () => ({ replace: mockReplace, push: mockPush }),
   useFocusEffect: (callback: () => void) => {
@@ -70,6 +80,7 @@ const repository = {
 describe('<ShiftScreen />', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.mocked(getSyncSnapshot).mockImplementation(actualSyncSnapshot);
     repository.getShiftData.mockResolvedValue(data);
     repository.listPendingEvents.mockResolvedValue([]);
     jest.mocked(createDefaultFieldRepository).mockResolvedValue(repository as never);
@@ -431,5 +442,346 @@ describe('<ShiftScreen />', () => {
     expect(
       await screen.findByText('Ronda completa. Se enviará a supervisión apenas recuperes señal.'),
     ).toBeOnTheScreen();
+  });
+
+  it('muestra el error si no se pueden leer los datos guardados del turno', async () => {
+    jest.mocked(createDefaultFieldRepository).mockRejectedValueOnce(new Error('base bloqueada'));
+    await render(<ShiftScreen shiftId="shift-1" />);
+    expect(
+      await screen.findByText('No pudimos leer los datos guardados del turno.'),
+    ).toBeOnTheScreen();
+  });
+
+  it('avisa si no se puede cargar el turno desde el servidor', async () => {
+    repository.getShiftData.mockResolvedValue(null as never);
+    jest.mocked(apiGet).mockRejectedValueOnce(new Error('sin red'));
+    await render(<ShiftScreen shiftId="shift-1" />);
+    expect(
+      await screen.findByText('No pudimos cargar este turno. Revisá tu conexión.'),
+    ).toBeOnTheScreen();
+  });
+
+  it('usa el inicio programado del turno cuando no tiene asignación', async () => {
+    repository.getShiftData.mockResolvedValue(null as never);
+    const scheduledStart = new Date(Date.now() + 4 * 60 * 60_000).toISOString();
+    jest.mocked(apiGet).mockResolvedValueOnce([
+      {
+        id: 'shift-1',
+        startsAt: scheduledStart,
+        endsAt: new Date(Date.now() + 6 * 60 * 60_000).toISOString(),
+        site: { name: 'Campo' },
+        assignments: [],
+      },
+    ]);
+    jest.mocked(beginShift).mockResolvedValue({ status: 'error', message: 'Todavía no es hora' });
+    await render(<ShiftScreen shiftId="shift-1" />);
+    await act(async () => {
+      fireEvent.press(await screen.findByRole('button', { name: 'Iniciar turno' }));
+    });
+    expect(beginShift).toHaveBeenCalledWith('shift-1', scheduledStart, expect.any(String));
+  });
+
+  it('vuelve a leer el turno al volver la app a primer plano', async () => {
+    const addListener = jest
+      .spyOn(AppState, 'addEventListener')
+      .mockReturnValue({ remove: jest.fn() } as never);
+    await render(<ShiftScreen shiftId="shift-1" />);
+    const reads = repository.getShiftData.mock.calls.length;
+    const listener = addListener.mock.calls.at(-1)?.[1];
+    if (typeof listener !== 'function') throw new Error('Se esperaba el listener de AppState');
+    await act(async () => {
+      listener('background');
+    });
+    expect(repository.getShiftData).toHaveBeenCalledTimes(reads);
+    await act(async () => {
+      listener('active');
+    });
+    expect(repository.getShiftData.mock.calls.length).toBeGreaterThan(reads);
+  });
+
+  it('vuelve a leer el turno cuando cambia el estado de sincronización', async () => {
+    await render(<ShiftScreen shiftId="shift-1" />);
+    await screen.findByText('Predio A');
+    const reads = repository.getShiftData.mock.calls.length;
+    await act(async () => {
+      notifySyncState();
+    });
+    expect(repository.getShiftData.mock.calls.length).toBeGreaterThan(reads);
+  });
+
+  it('muestra el aviso de sin conexión y de envío en curso desde el estado de sincronización', async () => {
+    jest.mocked(getSyncSnapshot).mockResolvedValue({
+      isSyncing: true,
+      isOffline: true,
+      serverUnreachable: false,
+      pendingCount: 0,
+      lastSyncAt: null,
+      notice: null,
+    });
+    await render(<ShiftScreen shiftId="shift-1" />);
+    expect(await screen.findByText('Sin conexión')).toBeOnTheScreen();
+    expect(screen.getByText('Enviando…')).toBeOnTheScreen();
+  });
+
+  it('informa el inicio tardío con los minutos de demora', async () => {
+    repository.getShiftData.mockResolvedValue({
+      ...data,
+      serverTime: { serverNowUtc: new Date(Date.parse(nowUtc) + 10 * 60_000).toISOString() },
+    });
+    await render(<ShiftScreen shiftId="shift-1" />);
+    expect(await screen.findByText(/Inicio tardío: \d+ minutos\./)).toBeOnTheScreen();
+  });
+
+  it('abre el recorrido con los puntos hechos y el siguiente', async () => {
+    jest.mocked(createDefaultFieldRepository).mockResolvedValue({
+      ...repository,
+      listCheckpointRecords: async () => [
+        {
+          recordId: 'id-done',
+          shiftId: 'shift-1',
+          checkpointId: 'point-2',
+          checkpointName: 'Acceso',
+          countedFor: [{ roundId: 'round-1', windowIndex: 0, late: false }],
+          occurredAtUtc: nowUtc,
+          outOfWindow: false,
+          serverResult: null,
+          serverReason: null,
+          createdAt: nowUtc,
+        },
+      ],
+    } as never);
+    await render(<ShiftScreen shiftId="shift-1" />);
+    fireEvent.press(await screen.findByRole('button', { name: 'Ver recorrido en el mapa' }));
+    expect(mockPush).toHaveBeenCalledWith({
+      pathname: '/recorridos',
+      params: { enCurso: '1', ids: 'version-1', hechos: 'point-2', siguiente: 'point-1' },
+    });
+  });
+
+  it('muestra el punto de la ronda con su nombre o con su id si no está en el turno', async () => {
+    repository.getShiftData.mockResolvedValue({
+      ...data,
+      rounds: [{ ...data.rounds[0]!, checkpointIds: ['point-x', 'point-1'] }],
+    });
+    await render(<ShiftScreen shiftId="shift-1" />);
+    expect(await screen.findByRole('button', { name: 'Escanear point-x' })).toBeOnTheScreen();
+  });
+
+  it('marca los puntos tardíos y la ventana vencida o no realizada en el cierre', async () => {
+    const hour = 60 * 60_000;
+    const now = Date.now();
+    const at = (offsetMs: number) => new Date(now + offsetMs).toISOString();
+    const window = (index: number, startOffset: number, endOffset: number) => ({
+      roundId: 'round-1',
+      index,
+      startUtc: at(startOffset),
+      endUtc: at(endOffset),
+      label: `Ventana ${index + 1}`,
+    });
+    const record = (checkpointId: string, windowIndex: number, late: boolean) => ({
+      recordId: `${checkpointId}-${windowIndex}`,
+      shiftId: 'shift-1',
+      checkpointId,
+      checkpointName: checkpointId,
+      countedFor: [{ roundId: 'round-1', windowIndex, late }],
+      occurredAtUtc: at(-1000),
+      outOfWindow: false,
+      serverResult: null,
+      serverReason: null,
+      createdAt: nowUtc,
+    });
+    repository.getShiftData.mockResolvedValue({
+      ...data,
+      windows: [
+        window(0, -3 * hour, -2 * hour),
+        window(1, -2 * hour, -hour),
+        window(2, -hour - 60_000, -60_000),
+        window(3, -150 * 60_000, -90 * 60_000),
+        window(4, hour, 2 * hour),
+        window(5, -60_000, hour),
+      ],
+    });
+    jest.mocked(createDefaultFieldRepository).mockResolvedValue({
+      ...repository,
+      listCheckpointRecords: async () => [
+        record('point-1', 1, true),
+        record('point-2', 1, true),
+        record('point-1', 2, false),
+        record('point-1', 3, false),
+        record('point-2', 3, false),
+        record('point-2', 5, true),
+      ],
+    } as never);
+    await render(<ShiftScreen shiftId="shift-1" />);
+    await act(async () => {
+      fireEvent.press(await screen.findByRole('button', { name: 'Cerrar turno' }));
+    });
+    expect(screen.getByLabelText(/, Ventana 1, No realizada$/)).toBeOnTheScreen();
+    expect(screen.getByLabelText(/, Ventana 2, Tarde$/)).toBeOnTheScreen();
+    expect(screen.getByLabelText(/, Ventana 3, Atrasada$/)).toBeOnTheScreen();
+    expect(screen.getByLabelText(/, Ventana 4, A tiempo$/)).toBeOnTheScreen();
+    expect(screen.getByLabelText(/, Ventana 5, Pendiente$/)).toBeOnTheScreen();
+    expect(screen.getByLabelText(/, Ventana 6, En curso$/)).toBeOnTheScreen();
+  });
+
+  it('muestra cada motivo de rechazo del servidor con su texto', async () => {
+    const reasons = [
+      'outdated_version',
+      'other_site',
+      'malformed',
+      'signature',
+      'tag_not_associated',
+      'tag_replaced',
+      'motivo_nuevo',
+      null,
+    ] as const;
+    const texts = [
+      'Código QR desactualizado',
+      'Este punto no pertenece a tu turno',
+      'Código QR no válido',
+      'Firma inválida',
+      'Etiqueta no asociada',
+      'Etiqueta reemplazada',
+      'motivo_nuevo',
+      'Rechazado',
+    ];
+    jest.mocked(createDefaultFieldRepository).mockResolvedValue({
+      ...repository,
+      listCheckpointRecords: async () =>
+        reasons.map((reason, index) => ({
+          recordId: `rechazo-${index}`,
+          shiftId: 'shift-1',
+          checkpointId: 'point-1',
+          checkpointName: `Punto ${index + 1}`,
+          countedFor: [],
+          occurredAtUtc: nowUtc,
+          outOfWindow: false,
+          serverResult: 'rejected',
+          serverReason: reason,
+          createdAt: nowUtc,
+        })),
+    } as never);
+    await render(<ShiftScreen shiftId="shift-1" />);
+    expect(await screen.findByText('Registros observados por el servidor')).toBeOnTheScreen();
+    texts.forEach((text, index) => {
+      expect(screen.getByText(`• Punto ${index + 1}: ${text}`)).toBeOnTheScreen();
+    });
+  });
+
+  it('muestra el error si el servidor no deja iniciar el turno', async () => {
+    repository.getShiftData.mockResolvedValue(null as never);
+    jest.mocked(apiGet).mockResolvedValueOnce([
+      {
+        id: 'shift-1',
+        startsAt: new Date(Date.now() + 60 * 60_000).toISOString(),
+        endsAt: new Date(Date.now() + 3 * 60 * 60_000).toISOString(),
+        site: { name: 'Campo' },
+        assignments: [{ startsAt: new Date(Date.now() + 60 * 60_000).toISOString() }],
+      },
+    ]);
+    jest.mocked(beginShift).mockRejectedValueOnce(new Error('colgado'));
+    await render(<ShiftScreen shiftId="shift-1" />);
+    await act(async () => {
+      fireEvent.press(await screen.findByRole('button', { name: 'Iniciar turno' }));
+    });
+    expect(
+      await screen.findByText('No pudimos iniciar el turno. Volvé a intentar.'),
+    ).toBeOnTheScreen();
+  });
+
+  it('lleva al permiso que falta cuando el inicio no tiene permisos', async () => {
+    repository.getShiftData.mockResolvedValue(null as never);
+    jest.mocked(apiGet).mockResolvedValueOnce([
+      {
+        id: 'shift-1',
+        startsAt: new Date(Date.now() + 60 * 60_000).toISOString(),
+        endsAt: new Date(Date.now() + 3 * 60 * 60_000).toISOString(),
+        site: { name: 'Campo' },
+        assignments: [{ startsAt: new Date(Date.now() + 60 * 60_000).toISOString() }],
+      },
+    ]);
+    jest
+      .mocked(beginShift)
+      .mockResolvedValueOnce({ status: 'permissions', permission: 'location_denied' });
+    await render(<ShiftScreen shiftId="shift-1" />);
+    await act(async () => {
+      fireEvent.press(await screen.findByRole('button', { name: 'Iniciar turno' }));
+    });
+    expect(mockReplace).toHaveBeenCalledWith('/permisos');
+  });
+
+  it('informa turno iniciado con demora cuando el servidor lo confirma tarde', async () => {
+    repository.getShiftData.mockResolvedValue(null as never);
+    jest.mocked(apiGet).mockResolvedValueOnce([
+      {
+        id: 'shift-1',
+        startsAt: new Date(Date.now() - 60 * 60_000).toISOString(),
+        endsAt: new Date(Date.now() + 3 * 60 * 60_000).toISOString(),
+        site: { name: 'Campo' },
+        assignments: [{ startsAt: new Date(Date.now() - 60 * 60_000).toISOString() }],
+      },
+    ]);
+    jest.mocked(beginShift).mockResolvedValueOnce({ status: 'started', data, late: true });
+    await render(<ShiftScreen shiftId="shift-1" />);
+    await act(async () => {
+      fireEvent.press(await screen.findByRole('button', { name: 'Iniciar turno' }));
+    });
+    expect(await screen.findByText('Turno iniciado con demora.')).toBeOnTheScreen();
+  });
+
+  it('recarga los datos locales si el turno ya estaba en curso en el servidor', async () => {
+    repository.getShiftData.mockResolvedValue(null as never);
+    jest.mocked(apiGet).mockResolvedValue([
+      {
+        id: 'shift-1',
+        status: 'in_progress',
+        startsAt: new Date(Date.now() - 60 * 60_000).toISOString(),
+        endsAt: new Date(Date.now() + 3 * 60 * 60_000).toISOString(),
+        site: { name: 'Campo' },
+        assignments: [{ startsAt: new Date(Date.now() - 60 * 60_000).toISOString() }],
+      },
+    ]);
+    jest
+      .mocked(beginShift)
+      .mockResolvedValueOnce({ status: 'error', started: true, message: 'Recuperá el turno' });
+    await render(<ShiftScreen shiftId="shift-1" />);
+    const reads = jest.mocked(createDefaultFieldRepository).mock.calls.length;
+    await act(async () => {
+      fireEvent.press(await screen.findByRole('button', { name: 'Recuperar turno' }));
+    });
+    expect(await screen.findByText('Recuperá el turno')).toBeOnTheScreen();
+    expect(jest.mocked(createDefaultFieldRepository).mock.calls.length).toBeGreaterThan(reads);
+  });
+
+  it('vuelve al inicio cuando el cierre se completa', async () => {
+    jest.mocked(finishShift).mockResolvedValueOnce({ status: 'closed' });
+    await render(<ShiftScreen shiftId="shift-1" />);
+    await act(async () => {
+      fireEvent.press(await screen.findByRole('button', { name: 'Cerrar turno' }));
+    });
+    await act(async () => {
+      fireEvent.changeText(
+        screen.getByLabelText('Motivo del cierre anticipado'),
+        'Relevo solicitado',
+      );
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByRole('button', { name: 'Confirmar cierre' }));
+    });
+    expect(mockReplace).toHaveBeenCalledWith('/(guard)');
+    expect(screen.getByText('Turno cerrado.')).toBeOnTheScreen();
+  });
+
+  it('quita el resultado de la última lectura después de unos segundos', async () => {
+    await render(<ShiftScreen shiftId="shift-1" />);
+    const props = jest.mocked(NfcReader).mock.calls.at(-1)?.[0];
+    if (!props) throw new Error('NfcReader no se montó');
+    await act(async () => {
+      props.onResult?.({ status: 'counted', message: 'Acceso registrado' });
+    });
+    expect(screen.getByText('Acceso registrado')).toBeOnTheScreen();
+    await waitFor(() => expect(screen.queryByText('Acceso registrado')).toBeNull(), {
+      timeout: 10_000,
+    });
   });
 });

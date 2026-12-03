@@ -7,9 +7,11 @@ import { createDefaultFieldRepository } from '@/lib/db/database';
 import { triggerPanic } from '../actions';
 import {
   dismissPanicNotification,
+  expireLockedPanicArm,
   handleLockedPanicResponse,
   NOTIFICATION_ID,
   reconcilePanicNotification,
+  recordLockedPanicFailure,
   subscribeLockedPanicResponses,
 } from './notification';
 
@@ -228,4 +230,132 @@ it('registers the task outside components', () => {
     );
     expect(notifications.registerTaskAsync).toHaveBeenCalledWith('garita-locked-panic');
   });
+});
+
+it('una operación que falla no frena las siguientes', async () => {
+  jest.mocked(Notifications.getPermissionsAsync).mockRejectedValueOnce(new Error('sin permiso'));
+  await expect(reconcilePanicNotification()).rejects.toThrow('sin permiso');
+  await expect(reconcilePanicNotification()).resolves.toBeUndefined();
+  expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledTimes(1);
+});
+
+it('guarda el aviso de falla en el almacenamiento local', async () => {
+  const setSyncMeta = jest.fn(async () => undefined);
+  jest.mocked(createDefaultFieldRepository).mockResolvedValueOnce({ setSyncMeta } as never);
+  await recordLockedPanicFailure();
+  expect(setSyncMeta).toHaveBeenCalledWith(
+    'locked_panic_error',
+    'No se pudo actualizar el acceso al pánico bloqueado',
+  );
+});
+
+it('si el almacenamiento falla al registrar la falla, no interrumpe nada', async () => {
+  jest.mocked(createDefaultFieldRepository).mockRejectedValueOnce(new Error('bloqueada'));
+  await expect(recordLockedPanicFailure()).resolves.toBeUndefined();
+});
+
+it('con el arm vigente la notificación ya ofrece confirmar y no se vuelve a publicar si sigue igual', async () => {
+  await AsyncStorage.setItem(
+    'garita:locked-panic',
+    JSON.stringify({ shiftId: 'shift-1', armedUntil: 15000 }),
+  );
+  jest.mocked(Notifications.getPresentedNotificationsAsync).mockResolvedValueOnce([
+    {
+      request: {
+        identifier: NOTIFICATION_ID,
+        content: { categoryIdentifier: 'panic-confirm' },
+      },
+    },
+  ] as never);
+  await reconcilePanicNotification();
+  expect(Notifications.setNotificationChannelAsync).toHaveBeenCalled();
+  expect(Notifications.setNotificationCategoryAsync).toHaveBeenLastCalledWith(
+    'panic-confirm',
+    expect.anything(),
+  );
+});
+
+it('no vuelve a publicar la notificación visible si ya está en la misma categoría', async () => {
+  jest.mocked(Notifications.getPresentedNotificationsAsync).mockResolvedValueOnce([
+    {
+      request: {
+        identifier: NOTIFICATION_ID,
+        content: { categoryIdentifier: 'panic-ready' },
+      },
+    },
+  ] as never);
+  await reconcilePanicNotification();
+  expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+  expect(Notifications.setNotificationChannelAsync).not.toHaveBeenCalled();
+});
+
+it('al vencer el arm vuelve a Pánico aunque nadie toque la notificación', async () => {
+  await reconcilePanicNotification();
+  await handleLockedPanicResponse(response('panic'));
+  jest.setSystemTime(20000);
+  await expireLockedPanicArm();
+  expect(Notifications.setNotificationCategoryAsync).toHaveBeenLastCalledWith(
+    'panic-ready',
+    expect.anything(),
+  );
+  expect(triggerPanic).not.toHaveBeenCalled();
+});
+
+it('no vence nada si el arm sigue vigente o no hay estado guardado', async () => {
+  await expireLockedPanicArm();
+  expect(Notifications.setNotificationChannelAsync).not.toHaveBeenCalled();
+  await AsyncStorage.setItem(
+    'garita:locked-panic',
+    JSON.stringify({ shiftId: 'shift-1', armedUntil: 99999 }),
+  );
+  await expireLockedPanicArm();
+  expect(Notifications.setNotificationChannelAsync).not.toHaveBeenCalled();
+});
+
+it('en iOS no vence ni pide nada sobre la notificación', async () => {
+  Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
+  try {
+    await expect(expireLockedPanicArm()).resolves.toBeUndefined();
+    await expect(dismissPanicNotification()).resolves.toBeUndefined();
+    expect(Notifications.setNotificationChannelAsync).not.toHaveBeenCalled();
+  } finally {
+    Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+  }
+});
+
+it('recuerda solo las últimas respuestas ya atendidas', async () => {
+  await reconcilePanicNotification();
+  for (let index = 0; index < 33; index++)
+    await handleLockedPanicResponse({
+      ...response('panic'),
+      notification: { request: { identifier: NOTIFICATION_ID }, date: 1000 + index },
+    });
+  // La primera respuesta ya salió de la memoria: vuelve a contar como nueva.
+  await expect(
+    handleLockedPanicResponse({
+      ...response('panic'),
+      notification: { request: { identifier: NOTIFICATION_ID }, date: 1000 },
+    }),
+  ).resolves.toBeGreaterThan(0);
+});
+
+it('si la alerta no se puede disparar, anota la falla y termina el aviso si el turno ya no corre', async () => {
+  await reconcilePanicNotification();
+  await handleLockedPanicResponse(response('panic'));
+  jest.mocked(triggerPanic).mockRejectedValueOnce(new Error('sin transporte'));
+  getShiftData
+    .mockResolvedValueOnce({ shift: { id: 'shift-1' } } as never)
+    .mockResolvedValueOnce(null as never);
+  const setSyncMeta = jest.fn(async () => undefined);
+  jest
+    .mocked(createDefaultFieldRepository)
+    .mockResolvedValue({ getShiftData, getSyncMeta, listPendingEvents, setSyncMeta } as never);
+
+  await expect(handleLockedPanicResponse(response('confirm'))).resolves.toBe(0);
+
+  expect(setSyncMeta).toHaveBeenCalledWith(
+    'locked_panic_error',
+    'No se pudo actualizar el acceso al pánico bloqueado',
+  );
+  expect(Notifications.dismissNotificationAsync).toHaveBeenCalledWith(NOTIFICATION_ID);
 });
