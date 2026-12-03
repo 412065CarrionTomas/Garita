@@ -37,9 +37,11 @@ jest.mock('@/lib/api-client', () => ({
 jest.mock('@/features/cuenta/suspendida/use-account-suspension', () => ({
   useAccountSuspension: jest.fn(() => false),
 }));
+const mockNavigate = jest.fn();
 jest.mock('react-router', () => ({
   ...jest.requireActual<Record<string, unknown>>('@/test/react-router'),
   useParams: () => ({ id: 's1' }),
+  useNavigate: () => mockNavigate,
 }));
 
 const row = {
@@ -144,6 +146,8 @@ const shiftRow = (rounds: unknown[] = []) => ({
 });
 
 beforeEach(() => {
+  // Sin esto, las expectativas de "no se llamó" arrastran llamadas de tests anteriores.
+  jest.clearAllMocks();
   jest
     .mocked(apiGet)
     .mockImplementation((path) =>
@@ -722,4 +726,618 @@ it('arma la foja: camino, tabla de puntos con hora registrada y faltante tras el
     'aria-pressed',
     'true',
   );
+});
+
+/** Respuesta por defecto de las consultas, para envolverla cuando un test cambia solo una parte. */
+function baseApi() {
+  const base = jest.mocked(apiGet).getMockImplementation();
+  if (!base) throw new Error('Falta el mock de consultas');
+  return base;
+}
+
+function withShifts(rows: unknown[]) {
+  const base = baseApi();
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path, schema) =>
+      path === '/supervision/turnos' ? Promise.resolve(rows as never) : base(path, schema),
+    );
+}
+
+function withPredios(sites: { id: string; latitude: string; longitude: string }[]) {
+  const base = baseApi();
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path, schema) =>
+      path === '/predios' ? Promise.resolve(sites as never) : base(path, schema),
+    );
+}
+
+function withDetail(value: unknown) {
+  const base = baseApi();
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path, schema) =>
+      path.endsWith('/detalle') ? Promise.resolve(value as never) : base(path, schema),
+    );
+}
+
+function withNotices(items: unknown[]) {
+  const base = baseApi();
+  jest.mocked(apiGet).mockImplementation((path, schema) =>
+    path.startsWith('/avisos')
+      ? Promise.resolve({
+          items,
+          total: items.length,
+          openCount: items.length,
+          unseenOpenCount: 0,
+        } as never)
+      : base(path, schema),
+  );
+}
+
+const site = (id: string, name: string) => ({ id, name });
+
+/** El mapa pinta sus marcadores cuando llega el estilo; jsdom no trae Response, alcanza con lo que lee useMapStyle. */
+function mapStyleLoads() {
+  jest.mocked(fetch).mockResolvedValue({
+    ok: true,
+    status: 200,
+    json: () => Promise.resolve({ version: 8, sources: {}, layers: [] }),
+  } as Response);
+}
+
+/** La casilla y el diálogo de Radix miden su tamaño; jsdom no trae ResizeObserver. */
+function resizeObserverStub() {
+  globalThis.ResizeObserver = jest.fn().mockImplementation(() => ({
+    observe: jest.fn(),
+    unobserve: jest.fn(),
+    disconnect: jest.fn(),
+  }));
+}
+
+function renderPage() {
+  return renderWithQueryClient(
+    <MemoryRouter>
+      <SupervisionPage />
+    </MemoryRouter>,
+  );
+}
+
+function renderDetail() {
+  return renderWithQueryClient(
+    <MemoryRouter initialEntries={['/supervision/turnos/s1']}>
+      <Routes>
+        <Route path="/supervision/turnos/:id" element={<ShiftDetailPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+function renderReassign(onOpenChange = jest.fn()) {
+  return renderWithQueryClient(
+    <ReassignDialog
+      shiftId="s1"
+      endsAt={row.endsAt}
+      minutesToSignal={null}
+      covering={false}
+      open
+      onOpenChange={onOpenChange}
+    />,
+  );
+}
+
+describe('mapa de la lista', () => {
+  beforeEach(() => {
+    mapStyleLoads();
+  });
+
+  it('pinta cada predio con coordenadas, con su estado y sus ventanas; el que no tiene coordenadas no aparece', async () => {
+    withPredios([
+      { id: 'p1', latitude: '-34.60', longitude: '-58.40' },
+      { id: 'p2', latitude: '-34.61', longitude: '-58.41' },
+      { id: 'p3', latitude: '-34.62', longitude: '-58.42' },
+      { id: 'p4', latitude: '-34.63', longitude: '-58.43' },
+      // La latitud sirve pero la longitud no: el predio no se puede ubicar.
+      { id: 'p5', latitude: '-34.64', longitude: 'no es un número' },
+    ]);
+    withShifts([
+      {
+        ...liveRow,
+        id: 's1',
+        site: site('p1', 'Depósito Ruta 9'),
+        windows: { complete: 1, pending: 2 },
+      },
+      {
+        ...liveRow,
+        id: 's2',
+        site: site('p2', 'Torre Alvear'),
+        syncStatus: null,
+        windows: { complete: 2, late: 1 },
+      },
+      { ...liveRow, id: 's3', site: site('p3', 'Puerto Norte'), syncStatus: null, windows: {} },
+      {
+        ...liveRow,
+        id: 's4',
+        site: site('p4', 'Ribera Sur'),
+        status: 'scheduled',
+        syncStatus: null,
+        windows: {},
+      },
+      { ...liveRow, id: 's5', site: site('p5', 'Sin Mapa'), syncStatus: null, windows: {} },
+    ]);
+    renderPage();
+    const deposito = await screen.findByRole('button', {
+      name: 'Depósito Ruta 9: 1 de 3 ventanas completas',
+    });
+    const torre = screen.getByRole('button', { name: 'Torre Alvear: 2 de 3 ventanas completas' });
+    const puerto = screen.getByRole('button', { name: 'Puerto Norte: 0 de 0 ventanas completas' });
+    const ribera = screen.getByRole('button', { name: 'Ribera Sur: 0 de 0 ventanas completas' });
+    expect(screen.queryByRole('button', { name: /Sin Mapa/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Sin Mapa' })).toBeInTheDocument();
+    // Sin contacto se ve punteado; tardía, en amarillo; el resto, sólido.
+    expect(within(deposito).getByText('1/3')).toHaveClass('border-dashed');
+    expect(within(torre).getByText('2/3')).toHaveClass('border-warning');
+    expect(within(puerto).getByText('–')).toHaveClass('border-foreground');
+    expect(within(ribera).getByText('–')).toHaveClass('border-foreground');
+  });
+
+  it('en un predio con varios turnos, el mapa muestra el más urgente o el que está en curso', async () => {
+    withPredios([
+      { id: 'p1', latitude: '-34.60', longitude: '-58.40' },
+      { id: 'p2', latitude: '-34.61', longitude: '-58.41' },
+    ]);
+    withShifts([
+      // Dos turnos en curso: gana el de tardía, que es el más urgente.
+      { ...liveRow, id: 'a', syncStatus: null, windows: { complete: 2, late: 1 } },
+      { ...liveRow, id: 'b', syncStatus: null, windows: { pending: 4 } },
+      // Uno programado (urgente) y otro en curso en el mismo predio: gana el que está en curso.
+      {
+        ...liveRow,
+        id: 'c',
+        site: site('p2', 'Torre Alvear'),
+        status: 'scheduled',
+        syncStatus: null,
+        windows: { complete: 0, pending: 3 },
+      },
+      {
+        ...liveRow,
+        id: 'd',
+        site: site('p2', 'Torre Alvear'),
+        syncStatus: null,
+        windows: { complete: 1, pending: 1 },
+      },
+    ]);
+    renderPage();
+    expect(
+      await screen.findByRole('button', { name: 'Depósito Ruta 9: 2 de 3 ventanas completas' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Torre Alvear: 1 de 2 ventanas completas' }),
+    ).toBeInTheDocument();
+  });
+
+  it('al pasar sobre un predio resalta su turno; al tocarlo abre el turno', async () => {
+    withPredios([{ id: 'p1', latitude: '-34.60', longitude: '-58.40' }]);
+    withShifts([{ ...liveRow, syncStatus: null }]);
+    renderPage();
+    const marker = await screen.findByRole('button', { name: /Depósito Ruta 9:/ });
+    const rowElement = screen.getByRole('link', { name: 'Depósito Ruta 9' }).closest('tr');
+    if (!rowElement) throw new Error('falta la fila del turno');
+
+    await userEvent.hover(marker);
+    expect(rowElement).toHaveAttribute('data-state', 'selected');
+    await userEvent.unhover(marker);
+    expect(rowElement).not.toHaveAttribute('data-state');
+
+    fireEvent.mouseEnter(rowElement);
+    expect(rowElement).toHaveAttribute('data-state', 'selected');
+    fireEvent.mouseLeave(rowElement);
+    expect(rowElement).not.toHaveAttribute('data-state');
+
+    await userEvent.click(marker);
+    expect(mockNavigate).toHaveBeenCalledWith('/supervision/turnos/s1');
+  });
+
+  it('cada 30 segundos recalcula qué turnos están vigentes', async () => {
+    jest.useFakeTimers();
+    try {
+      withShifts([
+        liveRow,
+        {
+          ...liveRow,
+          id: 's2',
+          site: site('p2', 'Torre Alvear'),
+          status: 'scheduled',
+          endsAt: new Date(Date.now() + 60_000).toISOString(),
+        },
+      ]);
+      renderPage();
+      expect(await screen.findByRole('option', { name: 'Vigentes (2)' })).toBeInTheDocument();
+      act(() => {
+        jest.advanceTimersByTime(120_000);
+      });
+      expect(screen.getByRole('option', { name: 'Vigentes (1)' })).toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
+describe('lista de turnos', () => {
+  it('si no carga los turnos lo avisa y deja reintentar', async () => {
+    const base = baseApi();
+    let failing = true;
+    jest
+      .mocked(apiGet)
+      .mockImplementation((path, schema) =>
+        path === '/supervision/turnos' && failing
+          ? Promise.reject(new ApiError('caído', 500))
+          : base(path, schema),
+      );
+    renderPage();
+    expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos cargar los turnos.');
+    failing = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    expect(await screen.findByRole('link', { name: 'Depósito Ruta 9' })).toBeInTheDocument();
+  });
+
+  it('sin turnos de hoy lo dice', async () => {
+    withShifts([]);
+    renderPage();
+    expect(await screen.findByText('Sin turnos en curso')).toBeInTheDocument();
+  });
+
+  it('un turno sin vigilador se ve como tal, y el filtro "Sin vigilador" lo deja solo', async () => {
+    withShifts([
+      liveRow,
+      { ...liveRow, id: 's2', site: site('p2', 'Torre Alvear'), assignment: null },
+    ]);
+    renderPage();
+    expect(await screen.findByText('Sin vigilador asignado')).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText('Vigilador'), 'sin-vigilador');
+    expect(screen.getByRole('link', { name: 'Torre Alvear' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Depósito Ruta 9' })).not.toBeInTheDocument();
+  });
+
+  it('se puede ordenar por predio o por hora del turno', async () => {
+    withShifts([
+      liveRow,
+      {
+        ...liveRow,
+        id: 's2',
+        site: site('p2', 'Torre Alvear'),
+        startsAt: new Date(Date.now() - 7_200_000).toISOString(),
+      },
+    ]);
+    renderPage();
+    await screen.findByRole('link', { name: 'Torre Alvear' });
+    await userEvent.click(screen.getByRole('button', { name: 'Turno' }));
+    expect(screen.getAllByRole('row')[1]).toHaveTextContent('Torre Alvear');
+    await userEvent.click(screen.getByRole('button', { name: 'Predio y vigilador' }));
+    expect(screen.getAllByRole('row')[1]).toHaveTextContent('Depósito Ruta 9');
+  });
+});
+
+describe('detalle del turno', () => {
+  const inProgress = { ...detail, status: 'in_progress', canCover: true };
+
+  beforeEach(() => {
+    mapStyleLoads();
+    resizeObserverStub();
+  });
+
+  it('con el turno en curso y la cuenta activa ofrece reasignar y cerrar el turno', async () => {
+    withDetail(inProgress);
+    renderDetail();
+    expect(await screen.findByRole('button', { name: 'Reasignar' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Cerrar turno' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('heading', { name: 'Cerrar turno' })).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+  });
+
+  it('con la cuenta suspendida no ofrece reasignar ni cerrar el turno', async () => {
+    jest.mocked(useAccountSuspension).mockReturnValue(true);
+    try {
+      withDetail(inProgress);
+      renderDetail();
+      expect(await screen.findByRole('heading', { name: 'Depósito Ruta 9' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Reasignar' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Cerrar turno' })).not.toBeInTheDocument();
+    } finally {
+      jest.mocked(useAccountSuspension).mockReturnValue(false);
+    }
+  });
+
+  it.each([
+    [
+      'un aviso abierto de este turno sin sincronizar',
+      { shiftId: 's1', kind: 'shift_unsynced', status: 'open' },
+      true,
+    ],
+    ['un aviso de otro turno', { shiftId: 'otro', kind: 'shift_unsynced', status: 'open' }, false],
+    ['un aviso de otro tipo', { shiftId: 's1', kind: 'shift_lost', status: 'open' }, false],
+    ['un aviso ya resuelto', { shiftId: 's1', kind: 'shift_unsynced', status: 'closed' }, false],
+  ])('ofrece cerrar sin datos solo con %s', async (_label, notice, offered) => {
+    withNotices([{ id: 'n1', ...notice }]);
+    renderDetail();
+    await screen.findByRole('heading', { name: 'Depósito Ruta 9' });
+    // Deja que la consulta de avisos termine antes de mirar el botón.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    if (offered) {
+      expect(screen.getByRole('button', { name: 'Cerrar sin datos' })).toBeInTheDocument();
+    } else {
+      expect(screen.queryByRole('button', { name: 'Cerrar sin datos' })).not.toBeInTheDocument();
+    }
+  });
+
+  it('cerrar sin datos abre la confirmación y se puede cancelar con Escape', async () => {
+    withNotices([{ id: 'n1', shiftId: 's1', kind: 'shift_unsynced', status: 'open' }]);
+    renderDetail();
+    await userEvent.click(await screen.findByRole('button', { name: 'Cerrar sin datos' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('heading', { name: 'Cerrar sin datos' })).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+  });
+
+  it.each([
+    ['con sincronización al día', { syncStatus: { status: 'al_dia' } }, 'Al día'],
+    ['sin sincronizar', { syncStatus: { status: 'sin_sincronizar' } }, 'Sin sincronizar'],
+    [
+      'sin dato en un predio con señal',
+      { syncStatus: null, site: { ...detail.site, connectivityType: 'with_signal' } },
+      'Predio con señal',
+    ],
+    ['sin dato en un predio sin señal', { syncStatus: null }, 'Predio sin señal'],
+  ])('la señal %s', async (_label, overrides, text) => {
+    withDetail({ ...detail, ...overrides });
+    renderDetail();
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
+  it('si el turno empezó tarde lo dice con la demora', async () => {
+    withDetail({
+      ...detail,
+      status: 'in_progress',
+      scheduled: { startsAt: '2030-01-01T20:00:00Z', endsAt: row.endsAt },
+      actual: { ...detail.actual, startedAt: '2030-01-01T20:12:00Z' },
+    });
+    renderDetail();
+    expect(
+      await screen.findByText(new RegExp(`inició ${time('2030-01-01T20:12:00Z')}, 12 min tarde`)),
+    ).toBeInTheDocument();
+  });
+
+  it('si ya pasó la hora de inicio y no empezó, lo cuenta', async () => {
+    withDetail({
+      ...detail,
+      status: 'scheduled',
+      scheduled: { startsAt: new Date(Date.now() - 45 * 60_000).toISOString(), endsAt: row.endsAt },
+      actual: { ...detail.actual, startedAt: null },
+    });
+    renderDetail();
+    expect(await screen.findByText(/sin iniciar, 45 min tarde/)).toBeInTheDocument();
+  });
+
+  it('antes de la hora de inicio no muestra demora', async () => {
+    withDetail({
+      ...detail,
+      status: 'scheduled',
+      scheduled: {
+        startsAt: new Date(Date.now() + 2 * 3_600_000).toISOString(),
+        endsAt: row.endsAt,
+      },
+      actual: { ...detail.actual, startedAt: null },
+    });
+    renderDetail();
+    expect(await screen.findByRole('heading', { name: 'Depósito Ruta 9' })).toBeInTheDocument();
+    expect(screen.queryByText(/sin iniciar/)).not.toBeInTheDocument();
+    expect(
+      screen.getByText('No iniciado', { selector: '[data-slot="badge"]' }),
+    ).toBeInTheDocument();
+  });
+
+  it('un turno en curso sin inicio registrado no muestra demora', async () => {
+    withDetail({ ...detail, status: 'in_progress', actual: { ...detail.actual, startedAt: null } });
+    renderDetail();
+    expect(await screen.findByRole('heading', { name: 'Depósito Ruta 9' })).toBeInTheDocument();
+    expect(screen.queryByText(/sin iniciar|inició/)).not.toBeInTheDocument();
+  });
+
+  it('la ventana actual es la que está en curso, aunque la lista venga en otro orden', async () => {
+    withDetail({
+      ...detail,
+      windows: [
+        {
+          id: 'w2',
+          roundId: 'r1',
+          windowIndex: 1,
+          startsAt: '2030-01-01T21:00:00Z',
+          endsAt: '2030-01-01T22:00:00Z',
+          status: 'in_progress',
+          severityLevel: null,
+          recordedCount: 0,
+          expectedCount: 2,
+        },
+        {
+          id: 'w1',
+          roundId: 'r1',
+          windowIndex: 0,
+          startsAt: '2030-01-01T20:00:00Z',
+          endsAt: '2030-01-01T21:00:00Z',
+          status: 'complete',
+          severityLevel: null,
+          recordedCount: 2,
+          expectedCount: 2,
+        },
+      ],
+    });
+    renderDetail();
+    const current = await screen.findByText('Ventana actual');
+    expect(current.parentElement).toHaveTextContent(
+      `${time('2030-01-01T21:00:00Z')}–${time('2030-01-01T22:00:00Z')}`,
+    );
+    expect(current.parentElement).toHaveTextContent('1/2');
+  });
+
+  it('sin ventana en curso lo dice', async () => {
+    withDetail({
+      ...detail,
+      windows: [
+        {
+          id: 'w1',
+          roundId: 'r1',
+          windowIndex: 0,
+          startsAt: '2030-01-01T20:00:00Z',
+          endsAt: '2030-01-01T21:00:00Z',
+          status: 'complete',
+          severityLevel: null,
+          recordedCount: 2,
+          expectedCount: 2,
+        },
+      ],
+    });
+    renderDetail();
+    expect(await screen.findByText('Sin ventana en curso')).toBeInTheDocument();
+  });
+
+  it('sin vigilador en el turno lo dice donde va el nombre', async () => {
+    withDetail({ ...detail, assignments: [] });
+    renderDetail();
+    const guardField = await screen.findByText('Vigilador');
+    expect(guardField.parentElement).toHaveTextContent('Sin vigilador');
+  });
+
+  it('en la foja, el mapa muestra el predio con sus puntos registrados', async () => {
+    withPredios([{ id: 'p1', latitude: '-34.60', longitude: '-58.40' }]);
+    withDetail(detail);
+    renderDetail();
+    expect(
+      await screen.findByRole('button', { name: 'Depósito Ruta 9: 1 de 2 puntos registrados' }),
+    ).toBeInTheDocument();
+  });
+
+  it('si no carga el turno, lo intenta de nuevo al tocar Reintentar', async () => {
+    const base = baseApi();
+    let failing = true;
+    jest
+      .mocked(apiGet)
+      .mockImplementation((path, schema) =>
+        path.endsWith('/detalle') && failing
+          ? Promise.reject(new ApiError('caído', 500))
+          : base(path, schema),
+      );
+    renderDetail();
+    expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos cargar el turno.');
+    failing = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    expect(await screen.findByRole('heading', { name: 'Depósito Ruta 9' })).toBeInTheDocument();
+  });
+
+  it('con un predio que tiene señal, reasignar no advierte por demora', async () => {
+    withDetail({
+      ...inProgress,
+      site: { ...detail.site, connectivityType: 'with_signal', minutesToSignal: null },
+    });
+    renderDetail();
+    await userEvent.click(await screen.findByRole('button', { name: 'Reasignar' }));
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByRole('option', { name: 'Juan Pérez' });
+    await userEvent.selectOptions(within(dialog).getByLabelText('Vigilador'), 'u2');
+    expect(within(dialog).queryByText(/podría no llegar/)).not.toBeInTheDocument();
+  });
+});
+
+describe('reasignar turno', () => {
+  it('si el servidor no dice por qué falló, muestra un aviso genérico', async () => {
+    jest.mocked(apiPost).mockRejectedValueOnce(new Error('se cortó'));
+    renderReassign();
+    await screen.findByRole('option', { name: 'Juan Pérez' });
+    await userEvent.selectOptions(await screen.findByLabelText('Vigilador'), 'u2');
+    await userEvent.click(screen.getByRole('button', { name: 'Reasignar' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No pudimos reasignar el turno. Volvé a intentar.',
+    );
+  });
+
+  it('no envía un horario que ya pasó, aunque se fuerce el envío', async () => {
+    renderReassign();
+    await screen.findByRole('option', { name: 'Juan Pérez' });
+    const start = screen.getByLabelText('Inicio del reemplazo (opcional: ahora)');
+    fireEvent.change(start, { target: { value: '2000-01-01T10:00' } });
+    expect(start).toHaveAttribute('aria-invalid', 'true');
+    const form = screen.getByRole('button', { name: 'Reasignar' }).closest('form');
+    if (!form) throw new Error('Falta el formulario');
+    fireEvent.submit(form);
+    expect(apiPost).not.toHaveBeenCalled();
+    expect(screen.getAllByText('Elegí una hora entre ahora y el fin del turno.')).toHaveLength(2);
+  });
+
+  it('sin vigiladores disponibles para el horario lo dice y no deja confirmar', async () => {
+    const base = baseApi();
+    jest
+      .mocked(apiGet)
+      .mockImplementation((path, schema) =>
+        path.includes('/reemplazos') ? Promise.resolve([] as never) : base(path, schema),
+      );
+    renderReassign();
+    expect(
+      await screen.findByText('No hay vigiladores disponibles para ese horario.'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reasignar' })).toBeDisabled();
+  });
+
+  it('una ronda sin versión vigente no calcula si el reemplazo entra a mitad de vuelta', async () => {
+    const base = baseApi();
+    jest
+      .mocked(apiGet)
+      .mockImplementation((path, schema) =>
+        path === '/turnos/s1'
+          ? Promise.resolve(
+              shiftRow([
+                { roundId: 'r1', round: { name: 'Perímetro', currentVersion: null } },
+              ]) as never,
+            )
+          : base(path, schema),
+      );
+    renderReassign();
+    await screen.findByRole('option', { name: 'Juan Pérez' });
+    fireEvent.change(screen.getByLabelText('Inicio del reemplazo (opcional: ahora)'), {
+      target: { value: '2030-01-01T12:20' },
+    });
+    await screen.findByRole('option', { name: 'Juan Pérez' });
+    expect(screen.queryByText(/entra a mitad de la vuelta/)).not.toBeInTheDocument();
+  });
+
+  it('si no carga los vigiladores disponibles, deja reintentar', async () => {
+    const base = baseApi();
+    let failing = true;
+    jest
+      .mocked(apiGet)
+      .mockImplementation((path, schema) =>
+        path.includes('/reemplazos') && failing
+          ? Promise.reject(new ApiError('caído', 500))
+          : base(path, schema),
+      );
+    renderReassign();
+    expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos cargar los reemplazos.');
+    failing = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    expect(await screen.findByRole('option', { name: 'Juan Pérez' })).toBeInTheDocument();
+  });
+
+  it('Cancelar cierra el diálogo sin reasignar', async () => {
+    const onOpenChange = jest.fn();
+    renderReassign(onOpenChange);
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancelar' }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(apiPost).not.toHaveBeenCalled();
+  });
 });

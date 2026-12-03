@@ -1,5 +1,5 @@
 import type * as ApiClient from '@/lib/api-client';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithQueryClient } from '@/test/render';
 import { apiGet, apiPost } from '@/lib/api-client';
@@ -72,4 +72,39 @@ it('no muestra acciones al supervisor', () => {
   renderWithQueryClient(<GraceActions />);
   expect(screen.queryByRole('button')).not.toBeInTheDocument();
   expect(apiGet).not.toHaveBeenCalled();
+});
+
+it('si no puede consultar el medio de pago avisa, cierra la pestaña y no redirige', async () => {
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path: string) =>
+      path === '/cuenta/estado'
+        ? Promise.resolve({ status: 'grace' })
+        : Promise.reject(new Error('Mercado Pago no responde')),
+    );
+  renderWithQueryClient(<GraceActions />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Cambiar medio de pago' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Mercado Pago no responde');
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(sendToCheckout).not.toHaveBeenCalled();
+});
+
+it('mientras consulta el cobro lo dice y no deja volver a pedirlo', async () => {
+  let finish: (value: unknown) => void = () => undefined;
+  jest.mocked(apiPost).mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  renderWithQueryClient(<GraceActions />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Reintentar cobro' }));
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'Consultando el cobro en Mercado Pago…',
+  );
+  expect(screen.getByRole('button', { name: 'Reintentar cobro' })).toBeDisabled();
+  await act(async () => {
+    finish({ initPoint: 'https://mp.test/pay', expiresAt: '2030-12-02T15:00:00Z' });
+    await Promise.resolve();
+  });
+  expect(await screen.findByText(/Pago único abierto/)).toBeInTheDocument();
 });
