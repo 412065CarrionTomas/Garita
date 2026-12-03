@@ -50,18 +50,29 @@ describe('ageText', () => {
 
 describe('RowsSkeleton', () => {
   it('anuncia la carga con su rótulo y muestra seis filas por defecto', () => {
-    const { container } = render(<RowsSkeleton label="Cargando incidentes" />);
+    render(<RowsSkeleton label="Cargando incidentes" />);
     expect(screen.getByRole('status')).toHaveTextContent('Cargando incidentes');
-    expect(container.querySelectorAll('.h-11')).toHaveLength(6);
+    expect(document.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(6);
   });
 
   it('acepta la cantidad de filas', () => {
-    const { container } = render(<RowsSkeleton label="Cargando" rows={2} />);
-    expect(container.querySelectorAll('.h-11')).toHaveLength(2);
+    render(<RowsSkeleton label="Cargando" rows={2} />);
+    expect(document.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(2);
   });
 });
 
 describe('shortcutsBlocked', () => {
+  // Los nodos agregados al documento se quitan siempre, aunque falle una aserción, para no
+  // contaminar el test siguiente (por ejemplo, un diálogo que bloquea los atajos).
+  const attached: HTMLElement[] = [];
+  afterEach(() => {
+    for (const node of attached.splice(0)) node.remove();
+  });
+  const attach = (node: HTMLElement) => {
+    document.body.append(node);
+    attached.push(node);
+    return node;
+  };
   const keyEvent = (target: EventTarget) => {
     const event = new KeyboardEvent('keydown', { bubbles: true });
     target.dispatchEvent(event);
@@ -69,36 +80,26 @@ describe('shortcutsBlocked', () => {
   };
 
   it('no atiende atajos mientras se escribe en un campo', () => {
-    const input = document.createElement('input');
-    document.body.append(input);
+    const input = attach(document.createElement('input'));
     expect(shortcutsBlocked(keyEvent(input))).toBe(true);
-    input.remove();
   });
 
   it('tampoco mientras se escribe en un área de texto, un selector o un texto editable', () => {
-    const area = document.createElement('textarea');
-    const select = document.createElement('select');
-    const editable = document.createElement('div');
+    const area = attach(document.createElement('textarea'));
+    const select = attach(document.createElement('select'));
+    const editable = attach(document.createElement('div'));
     Object.defineProperty(editable, 'isContentEditable', { value: true });
-    document.body.append(area, select, editable);
     expect(shortcutsBlocked(keyEvent(area))).toBe(true);
     expect(shortcutsBlocked(keyEvent(select))).toBe(true);
     expect(shortcutsBlocked(keyEvent(editable))).toBe(true);
-    area.remove();
-    select.remove();
-    editable.remove();
   });
 
   it('con un diálogo abierto no atiende atajos, y sin nada abierto sí', () => {
-    const plain = document.createElement('div');
-    document.body.append(plain);
+    const plain = attach(document.createElement('div'));
     expect(shortcutsBlocked(keyEvent(plain))).toBe(false);
-    const dialog = document.createElement('div');
+    const dialog = attach(document.createElement('div'));
     dialog.setAttribute('role', 'dialog');
-    document.body.append(dialog);
     expect(shortcutsBlocked(keyEvent(plain))).toBe(true);
-    dialog.remove();
-    plain.remove();
   });
 
   it('un evento que no sale de un elemento se evalúa solo por el diálogo', () => {

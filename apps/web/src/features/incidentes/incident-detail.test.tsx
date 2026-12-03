@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import type { IncidentDetail } from '@garita/shared';
 import type * as ReactRouter from 'react-router';
 import type * as ApiClient from '@/lib/api-client';
 import { MemoryRouter } from 'react-router';
@@ -23,12 +24,13 @@ jest.mock('@/features/mapa/sites-map', () => ({
 }));
 
 const TZ = 'America/Argentina/Buenos_Aires';
-const detail = {
+const initialUrl = window.location.href;
+const detail: IncidentDetail = {
   id: 'incident-1',
   type: 'intrusion',
   description: 'Portón forzado en lateral este',
-  occurredAt: '2026-10-21T02:00:00.000Z',
-  receivedAt: '2026-10-21T02:01:00.000Z',
+  occurredAt: new Date('2026-10-21T02:00:00.000Z'),
+  receivedAt: new Date('2026-10-21T02:01:00.000Z'),
   classificationStatus: 'internal',
   severity: 'high',
   followUpStatus: 'open',
@@ -40,15 +42,15 @@ const detail = {
   timeline: [],
   shiftContext: {
     shiftId: 'shift-1',
-    startsAt: '2026-10-21T00:00:00.000Z',
-    endsAt: '2026-10-21T08:00:00.000Z',
+    startsAt: new Date('2026-10-21T00:00:00.000Z'),
+    endsAt: new Date('2026-10-21T08:00:00.000Z'),
     roundName: null,
     lastCheckpoint: null,
   },
   relatedIncidents: [],
 };
 
-function mockDetail(overrides: Partial<typeof detail> = {}) {
+function mockDetail(overrides: Partial<IncidentDetail> = {}) {
   jest
     .mocked(apiGet)
     .mockImplementation((_path, schema) =>
@@ -65,14 +67,22 @@ function renderDetail() {
   );
 }
 
+const originalResizeObserver = globalThis.ResizeObserver;
+
 beforeEach(() => {
-  jest.clearAllMocks();
+  // Reset (no solo clear): las colas *Once de un test no llegan al siguiente.
+  jest.resetAllMocks();
   // La casilla de Radix mide su tamaño; jsdom no trae ResizeObserver.
   globalThis.ResizeObserver = jest.fn().mockImplementation(() => ({
     observe: jest.fn(),
     unobserve: jest.fn(),
     disconnect: jest.fn(),
   }));
+});
+
+afterEach(() => {
+  globalThis.ResizeObserver = originalResizeObserver;
+  window.history.replaceState({}, '', initialUrl);
 });
 
 describe('IncidentDetailPage', () => {
@@ -102,14 +112,14 @@ describe('IncidentDetailPage', () => {
     mockDetail({
       severity: null,
       relatedIncidents: [
-        { id: 'incident-9', type: 'accident', occurredAt: '2026-10-10T12:00:00.000Z' },
+        { id: 'incident-9', type: 'accident', occurredAt: new Date('2026-10-10T12:00:00.000Z') },
       ],
       shiftContext: {
         shiftId: 'shift-1',
-        startsAt: '2026-10-21T00:00:00.000Z',
-        endsAt: '2026-10-21T08:00:00.000Z',
+        startsAt: new Date('2026-10-21T00:00:00.000Z'),
+        endsAt: new Date('2026-10-21T08:00:00.000Z'),
         roundName: 'Perímetro',
-        lastCheckpoint: { name: 'Portón norte', at: '2026-10-21T01:40:00.000Z' },
+        lastCheckpoint: { name: 'Portón norte', at: new Date('2026-10-21T01:40:00.000Z') },
       },
     });
     renderDetail();
@@ -136,7 +146,7 @@ describe('IncidentDetailPage', () => {
         {
           kind: 'classification',
           id: 'c1',
-          at: '2026-10-21T03:00:00.000Z',
+          at: new Date('2026-10-21T03:00:00.000Z'),
           author: 'Ana Gómez',
           classification: 'client_visible',
           severity: 'medium',
@@ -148,7 +158,7 @@ describe('IncidentDetailPage', () => {
         {
           kind: 'classification',
           id: 'c2',
-          at: '2026-10-21T04:00:00.000Z',
+          at: new Date('2026-10-21T04:00:00.000Z'),
           author: 'Luis Pérez',
           classification: 'internal',
           severity: null,
@@ -160,21 +170,21 @@ describe('IncidentDetailPage', () => {
         {
           kind: 'note',
           id: 'n1',
-          at: '2026-10-21T05:00:00.000Z',
+          at: new Date('2026-10-21T05:00:00.000Z'),
           author: 'Ana Gómez',
           text: 'Cerco reparado',
         },
         {
           kind: 'close',
           id: 'x1',
-          at: '2026-10-21T06:00:00.000Z',
+          at: new Date('2026-10-21T06:00:00.000Z'),
           author: 'Ana Gómez',
           text: 'Listo',
         },
         {
           kind: 'reopen',
           id: 'r1',
-          at: '2026-10-21T07:00:00.000Z',
+          at: new Date('2026-10-21T07:00:00.000Z'),
           author: 'Ana Gómez',
           text: 'Volvió',
         },
@@ -250,7 +260,7 @@ describe('IncidentDetailPage', () => {
         {
           kind: 'classification',
           id: 'c1',
-          at: '2026-10-21T03:00:00.000Z',
+          at: new Date('2026-10-21T03:00:00.000Z'),
           author: 'Ana Gómez',
           classification: 'client_visible',
           severity: 'high',
@@ -283,11 +293,25 @@ describe('IncidentDetailPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Clasificar' }));
     const dialog = await screen.findByRole('dialog', { name: 'Clasificar incidente' });
     expect(within(dialog).getByRole('radio', { name: /^Interno/ })).toBeChecked();
-    fireEvent.click(within(dialog).getByLabelText('Media'));
+    // La gravedad por defecto es media: se elige otra para que el envío la muestre.
+    fireEvent.click(within(dialog).getByLabelText('Alta'));
     fireEvent.change(within(dialog).getByLabelText('Comentario interno'), {
       target: { value: 'Revisado' },
     });
     fireEvent.submit(within(dialog).getByRole('form', { name: 'Clasificar incidente' }));
+    await waitFor(() => {
+      expect(apiPost).toHaveBeenCalledWith(
+        '/incidentes/incident-1/clasificar',
+        {
+          classification: 'internal',
+          severity: 'high',
+          requiresFollowUp: false,
+          internalComment: 'Revisado',
+        },
+        expect.anything(),
+        expect.anything(),
+      );
+    });
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });

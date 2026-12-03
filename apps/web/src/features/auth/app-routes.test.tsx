@@ -12,9 +12,15 @@ import { useIncidentPendingCount } from '../incidentes/incidents-page';
 import { useReviewCount } from '../revision/review-page';
 import { useOpenNotices } from '../avisos/queries';
 import { useActivePanicAlerts } from '../panico/queries';
+import { homePathForRole } from './role-routes';
 
 // Las rutas se prueban con las pantallas reemplazadas: el shim de react-router pinta todas las rutas
 // de primer nivel a la vez y no ejecuta las anidadas, así que se verifica qué queda en pantalla.
+// Navigate del shim no pinta nada: acá muestra a dónde redirige, para probar las redirecciones.
+jest.mock('react-router', () => ({
+  ...jest.requireActual<object>('react-router'),
+  Navigate: ({ to }: { to: string }) => <p>Redirige a {to}</p>,
+}));
 jest.mock('./auth-context', () => ({ useAuth: jest.fn() }));
 jest.mock('@/lib/realtime', () => ({ useRealtime: jest.fn() }));
 jest.mock('@/components/app-shell', () => ({
@@ -99,7 +105,12 @@ const noticesMock = jest.mocked(useOpenNotices);
 const panicMock = jest.mocked(useActivePanicAlerts);
 
 // Los hooks de datos devuelven respuestas de query: solo importa `data`.
-const query = (data: object | undefined) => ({ data }) as never;
+function answer<F extends (...args: never[]) => unknown>(
+  hook: jest.MockedFunction<F>,
+  data: object | undefined,
+) {
+  hook.mockReturnValue({ data } as ReturnType<F>);
+}
 
 const profile = (role: AuthMeResponse['role']): AuthMeResponse => ({
   id: 'u1',
@@ -148,10 +159,10 @@ function findSection(title: string): NavSection {
 beforeEach(() => {
   jest.clearAllMocks();
   suspensionMock.mockReturnValue(false);
-  pendingMock.mockReturnValue(query({ count: 5 }));
-  reviewsMock.mockReturnValue(query({ count: 4 }));
-  noticesMock.mockReturnValue(query({ unseenOpenCount: 2 }));
-  panicMock.mockReturnValue(query({ activeCount: 3, items: [] }));
+  answer(pendingMock, { count: 5 });
+  answer(reviewsMock, { count: 4 });
+  answer(noticesMock, { unseenOpenCount: 2 });
+  answer(panicMock, { activeCount: 3, items: [] });
   realtimeMock.mockReturnValue({
     connected: true,
     incident: null,
@@ -180,8 +191,20 @@ describe('AppRoutes', () => {
   it('mientras verifica la sesión muestra el aviso y no el panel', () => {
     sessionAs(null, true);
     render(<AppRoutes />);
-    expect(screen.getAllByRole('status')).toHaveLength(2);
+    const statuses = screen.getAllByRole('status');
+    expect(statuses.length).toBeGreaterThan(0);
+    for (const status of statuses) {
+      expect(status).toHaveTextContent('Verificando sesión…');
+    }
+    expect(screen.queryByTestId('shell')).not.toBeInTheDocument();
     expect(screen.queryByText('Ayuda pública')).not.toBeInTheDocument();
+  });
+
+  it('un rol que no entra al panel vuelve a su inicio y el panel no se muestra', () => {
+    sessionAs('guard');
+    render(<AppRoutes />);
+    expect(screen.queryByTestId('shell')).not.toBeInTheDocument();
+    expect(screen.getAllByText(`Redirige a ${homePathForRole('guard')}`).length).toBeGreaterThan(0);
   });
 });
 
@@ -268,10 +291,10 @@ describe('RoleLayout', () => {
   });
 
   it('sin datos de pendientes muestra cero en cada contador', () => {
-    pendingMock.mockReturnValue(query(undefined));
-    reviewsMock.mockReturnValue(query(undefined));
-    noticesMock.mockReturnValue(query(undefined));
-    panicMock.mockReturnValue(query(undefined));
+    answer(pendingMock, undefined);
+    answer(reviewsMock, undefined);
+    answer(noticesMock, undefined);
+    answer(panicMock, undefined);
     sessionAs('admin');
     render(<RoleLayout />);
     expect(childrenOf(findSection('Pendientes')).map((child) => child.count)).toEqual([0, 0, 0]);
@@ -312,7 +335,7 @@ describe('RoleLayout', () => {
     });
     sessionAs('admin');
     render(<RoleLayout />);
-    expect(screen.getByText('Nueva alerta en Planta Norte')).toHaveClass('sr-only');
+    expect(screen.getByText('Nueva alerta en Planta Norte')).toHaveAttribute('aria-live', 'polite');
     expect(screen.getByText('Pánico activo: 3')).toBeInTheDocument();
   });
 
