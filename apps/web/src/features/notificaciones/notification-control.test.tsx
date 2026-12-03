@@ -1,8 +1,17 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { isSupported } from 'firebase/messaging';
 import { env } from '@/config/env';
+import { apiPost } from '@/lib/api-client';
 import { NotificationControl } from './notification-control';
 import { deviceLabel } from './notifications';
+
+jest.mock('firebase/messaging', () => ({
+  getMessaging: jest.fn(),
+  getToken: jest.fn().mockResolvedValue('token-nuevo'),
+  isSupported: jest.fn().mockResolvedValue(true),
+}));
+jest.mock('@/lib/api-client', () => ({ apiPost: jest.fn(), apiDelete: jest.fn() }));
 
 const originalUserAgent = navigator.userAgent;
 const setUserAgent = (value: string) => {
@@ -158,4 +167,105 @@ it('si se descarta el permiso, la ayuda no se abre sola cuando después queda bl
   });
   expect(await screen.findByRole('button', { name: /bloqueadas/ })).toBeInTheDocument();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+});
+
+it('en una Mac con pantalla táctil (iPad en modo escritorio) pide instalar el panel como en iPad', () => {
+  setUserAgent('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/18.0 Safari/605.1.15');
+  Object.defineProperty(navigator, 'platform', { configurable: true, value: 'MacIntel' });
+  Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, value: 5 });
+  try {
+    render(<NotificationControl />);
+    expect(screen.getByRole('button', { name: /falta instalar el panel/ })).toBeInTheDocument();
+  } finally {
+    Object.defineProperty(navigator, 'platform', { configurable: true, value: '' });
+    Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, value: 0 });
+  }
+});
+
+it('una Mac sin pantalla táctil no se trata como iPad', () => {
+  setUserAgent('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/18.0 Safari/605.1.15');
+  Object.defineProperty(navigator, 'platform', { configurable: true, value: 'MacIntel' });
+  Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, value: 0 });
+  try {
+    render(<NotificationControl />);
+    expect(screen.getByRole('button', { name: 'Activar notificaciones' })).toBeInTheDocument();
+  } finally {
+    Object.defineProperty(navigator, 'platform', { configurable: true, value: '' });
+  }
+});
+
+it('en la barra de pantalla angosta (variante sheet) la campana trae su texto', () => {
+  setPermission('default');
+  const { unmount } = render(<NotificationControl variant="sheet" />);
+  expect(screen.getByRole('button', { name: 'Activar notificaciones' })).toHaveTextContent(
+    'Activar notificaciones',
+  );
+  unmount();
+  setPermission('denied');
+  render(<NotificationControl variant="sheet" />);
+  expect(screen.getByRole('button', { name: /bloqueadas/ })).toHaveTextContent(
+    'Bloqueadas en este dispositivo',
+  );
+});
+
+it('al cambiar de pantalla, la ayuda abierta se cierra y la campana sigue', async () => {
+  setPermission('denied');
+  const { rerender } = render(<NotificationControl />);
+  await userEvent.click(screen.getByRole('button', { name: /bloqueadas/ }));
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+  window.history.pushState({}, '', '/avisos');
+  rerender(<NotificationControl />);
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /bloqueadas/ })).toBeInTheDocument();
+  window.history.pushState({}, '', '/');
+});
+
+it('al activar, avisa y la campana se va', async () => {
+  const user = userEvent.setup();
+  jest.mocked(apiPost).mockResolvedValue({
+    id: 'd9',
+    kind: 'web',
+    platform: 'web',
+    label: 'Chrome en Windows',
+    createdAt: '2030-01-01T10:00:00Z',
+    lastSeenAt: '2030-01-02T10:00:00Z',
+  });
+  Object.defineProperty(navigator, 'serviceWorker', {
+    configurable: true,
+    value: { register: jest.fn().mockResolvedValue({ active: { state: 'activated' } }) },
+  });
+  setPermission(
+    'default',
+    jest.fn(() => {
+      setPermission('granted');
+      return Promise.resolve('granted');
+    }),
+  );
+  render(<NotificationControl />);
+  await user.click(screen.getByRole('button', { name: 'Activar notificaciones' }));
+  expect(
+    await screen.findByText('Notificaciones activadas en este dispositivo.'),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Activar notificaciones' })).not.toBeInTheDocument();
+  expect(localStorage.getItem('garita-notification-device-id')).toBe('d9');
+});
+
+it('si el navegador no admite notificaciones web, lo dice en el aviso', async () => {
+  jest.mocked(isSupported).mockResolvedValueOnce(false);
+  Object.defineProperty(navigator, 'serviceWorker', {
+    configurable: true,
+    value: { register: jest.fn() },
+  });
+  setPermission(
+    'default',
+    jest.fn(() => {
+      setPermission('granted');
+      return Promise.resolve('granted');
+    }),
+  );
+  render(<NotificationControl />);
+  await userEvent.click(screen.getByRole('button', { name: 'Activar notificaciones' }));
+  expect(
+    await screen.findByText('Este navegador no admite notificaciones web.'),
+  ).toBeInTheDocument();
 });

@@ -283,3 +283,148 @@ it('avisa cuántos seguimientos abiertos quedan fuera de los más antiguos', asy
   renderPage();
   expect(await screen.findByText('Los 10 más antiguos de 11.')).toBeInTheDocument();
 });
+
+/** Cambia la respuesta de /reportes/incidentes; el resto de la API queda como en `beforeEach`. */
+function overrideIncidents(changes: Record<string, unknown>) {
+  const base = jest.mocked(apiGet).getMockImplementation();
+  if (!base) throw new Error('Falta el mock de la API');
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path, schema) =>
+      path.startsWith('/reportes/incidentes?')
+        ? Promise.resolve(schema.parse({ ...incidentReport, ...changes }))
+        : base(path, schema),
+    );
+}
+
+it('un indicador igual al período anterior lo dice, y uno que mejoró lo marca', async () => {
+  overrideIncidents({ previous: { ...incidentReport.previous, highSeverity: 1 } });
+  const first = renderPage();
+  expect(await screen.findByText('Igual que el período anterior')).toBeInTheDocument();
+  first.unmount();
+  overrideIncidents({
+    highSeverity: 0,
+    previous: { ...incidentReport.previous, highSeverity: 2 },
+  });
+  renderPage();
+  expect(await screen.findByText('−2 respecto del período anterior')).toBeInTheDocument();
+  expect(screen.getByText('(mejoró)')).toBeInTheDocument();
+});
+
+it('sin falsas alarmas medidas muestra guion y dice que no hay datos', async () => {
+  const base = jest.mocked(apiGet).getMockImplementation();
+  if (!base) throw new Error('Falta el mock de la API');
+  jest.mocked(apiGet).mockImplementation((path, schema) =>
+    path.includes('/panico')
+      ? Promise.resolve(
+          schema.parse({
+            ...period,
+            ...computePanicReport([]),
+            previous: { total: 0, falseAlarmProportion: null },
+          }),
+        )
+      : base(path, schema),
+  );
+  renderPage();
+  const kpi = (await screen.findByText('Falsas alarmas', { selector: 'dt' })).parentElement;
+  if (!kpi) throw new Error('Falta el indicador de falsas alarmas');
+  expect(within(kpi).getByText('—')).toBeInTheDocument();
+  expect(within(kpi).getByText('Sin datos de este período')).toBeInTheDocument();
+});
+
+it('las barras por tipo y por gravedad abren su detalle', async () => {
+  const user = userEvent.setup();
+  renderPage();
+  await user.click(await screen.findByRole('button', { name: /^Intrusión: 1\. Ver detalle$/ }));
+  expect(await screen.findByRole('dialog', { name: 'Intrusión' })).toBeInTheDocument();
+  expect(apiGet).toHaveBeenCalledWith(
+    expect.stringMatching(/\/reportes\/incidentes\/detalle\?.*tipo=intrusion/),
+    expect.anything(),
+  );
+  await user.keyboard('{Escape}');
+  await user.click(screen.getByRole('button', { name: /^Alta: 1\. Ver detalle$/ }));
+  expect(await screen.findByRole('dialog', { name: 'Gravedad: alta' })).toBeInTheDocument();
+  expect(apiGet).toHaveBeenCalledWith(
+    expect.stringMatching(/\/reportes\/incidentes\/detalle\?.*gravedad=high/),
+    expect.anything(),
+  );
+});
+
+it('mientras llega el reporte de otro predio no abre detalle con datos viejos', async () => {
+  const user = userEvent.setup();
+  const base = jest.mocked(apiGet).getMockImplementation();
+  if (!base) throw new Error('Falta el mock de la API');
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path, schema) =>
+      path.startsWith('/reportes/incidentes?predio=p')
+        ? new Promise(() => undefined)
+        : base(path, schema),
+    );
+  renderPage();
+  await screen.findByText('Gravedad alta');
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Predio' }), 'p');
+  await user.click(await screen.findByRole('button', { name: 'Jue 02–04 h: 1 incidentes' }));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+});
+
+it('quitar el filtro de predio vuelve a consultar sin ese parámetro', async () => {
+  const user = userEvent.setup();
+  renderPage();
+  await screen.findByText('Gravedad alta');
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Predio' }), 'p');
+  await waitFor(() => {
+    expect(apiGet).toHaveBeenCalledWith(expect.stringContaining('predio=p'), expect.anything());
+  });
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Predio' }), '');
+  await waitFor(() => {
+    expect(apiGet).toHaveBeenLastCalledWith(
+      expect.not.stringContaining('predio='),
+      expect.anything(),
+    );
+  });
+});
+
+it('un rango de más de 12 meses no se aplica y lo dice; uno válido sí consulta', async () => {
+  const user = userEvent.setup();
+  renderPage();
+  await screen.findByText('Gravedad alta');
+  await user.click(screen.getByRole('button', { name: 'Fechas' }));
+  fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2025-01-01' } });
+  expect(await screen.findByRole('alert')).toHaveTextContent('Hasta 12 meses.');
+  fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2026-09-01' } });
+  await waitFor(() => {
+    expect(apiGet).toHaveBeenCalledWith(
+      expect.stringContaining('desde=2026-09-01&hasta=2026-11-01'),
+      expect.anything(),
+    );
+  });
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+it('si falla un indicador, el aviso permite reintentar y vuelve a cargar', async () => {
+  const user = userEvent.setup();
+  const base = jest.mocked(apiGet).getMockImplementation();
+  if (!base) throw new Error('Falta el mock de la API');
+  let fail = true;
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path, schema) =>
+      path.includes('/panico') && fail ? Promise.reject(new Error('sin red')) : base(path, schema),
+    );
+  renderPage();
+  const alert = await screen.findByRole('alert');
+  fail = false;
+  await user.click(within(alert).getByRole('button', { name: 'Reintentar' }));
+  expect(await screen.findByText('Alertas de pánico (1)')).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+it('sin fechas en la URL y sin datos, Fechas abre los campos vacíos', async () => {
+  const user = userEvent.setup();
+  jest.mocked(apiGet).mockRejectedValue(new Error('sin red'));
+  renderPage();
+  await user.click(await screen.findByRole('button', { name: 'Fechas' }));
+  expect(screen.getByLabelText('Desde')).toHaveValue('');
+  expect(screen.getByLabelText('Hasta')).toHaveValue('');
+});

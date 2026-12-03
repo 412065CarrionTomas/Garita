@@ -60,6 +60,34 @@ it('rechaza seis meses antes de llamar a la API', async () => {
   );
   expect(apiDownload).not.toHaveBeenCalled();
 });
+it.each([
+  ['/reportes/rondas/pdf', 'garita-cumplimiento-2026-08-01-2026-11-01.pdf'],
+  ['/reportes/incidentes/pdf', 'garita-incidentes-2026-08-01-2026-11-01.pdf'],
+  ['/portal/reporte/pdf', 'garita-portal-2026-08-01-2026-11-01.pdf'],
+] as const)('el archivo de %s se baja como %s', async (endpoint, fileName) => {
+  const downloads: string[] = [];
+  jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    downloads.push(this.download);
+  });
+  jest.mocked(apiDownload).mockResolvedValue(new Blob(['pdf']));
+  render(<ExportPdfButton endpoint={endpoint} filters={filters} />);
+  await userEvent.click(screen.getByRole('button'));
+  await waitFor(() => {
+    expect(downloads).toEqual([fileName]);
+  });
+});
+it('sin fechas no valida el período y pide el PDF con los filtros que haya', async () => {
+  jest.mocked(apiDownload).mockResolvedValue(new Blob(['pdf']));
+  jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+  render(<ExportPdfButton endpoint="/reportes/incidentes/pdf" filters={{ predio: 'predio-1' }} />);
+  await userEvent.click(screen.getByRole('button'));
+  await waitFor(() => {
+    expect(screen.getByRole('status')).toHaveTextContent('El PDF está listo');
+  });
+  expect(apiDownload).toHaveBeenCalledWith('/reportes/incidentes/pdf?predio=predio-1');
+});
 it('informa el error y permite reintentar sin crear enlaces', async () => {
   jest.mocked(apiDownload).mockRejectedValue(new Error('offline'));
   render(<ExportPdfButton endpoint="/reportes/incidentes/pdf" filters={filters} />);
