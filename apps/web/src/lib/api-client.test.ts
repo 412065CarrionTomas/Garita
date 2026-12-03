@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { signOut } from 'firebase/auth';
 import { authMeResponseSchema, type AuthMeResponse } from '@garita/shared';
 import { auth } from '@/lib/firebase';
+import { errorMessage } from '@/lib/error-message';
 import {
   ApiError,
   apiDelete,
@@ -315,6 +316,12 @@ describe('apiDownload', () => {
     } finally {
       suspended.stop();
     }
+  });
+
+  it('conserva el cuerpo del error para mostrar el mensaje del backend', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(404, { message: 'El predio no existe' }));
+    const error = await failureOf(apiDownload('/predios/p1/stickers'));
+    expect(errorMessage(error)).toBe('El predio no existe');
   });
 });
 

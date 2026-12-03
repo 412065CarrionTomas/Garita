@@ -90,7 +90,7 @@ export async function apiDownload(path: string): Promise<Blob> {
     if (response.status === 401) await expireSession('Tu sesión venció. Ingresá nuevamente.');
     const body: unknown = await response.json().catch(() => undefined);
     announceSuspension(response.status, body, path);
-    throw new ApiError(`La API respondió con el estado ${response.status}`, response.status);
+    throw new ApiError(`La API respondió con el estado ${response.status}`, response.status, body);
   }
   return response.blob();
 }
