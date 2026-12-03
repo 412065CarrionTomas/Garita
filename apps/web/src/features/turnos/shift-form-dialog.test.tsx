@@ -107,7 +107,7 @@ function formOf(button: HTMLElement) {
 }
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  jest.resetAllMocks();
   jest.mocked(apiPost).mockResolvedValue({ id: 'created' });
   jest.mocked(apiPatch).mockResolvedValue({ id: 'shift-1' });
 });
@@ -225,6 +225,7 @@ describe('ShiftEditor', () => {
     mockApi({ rounds: [{ ...nightly, status: 'inactive' }] });
     renderEditor({ shiftId: 'shift-1' });
     expect(await screen.findByLabelText(/Perimetral/)).toBeChecked();
+    expect(screen.getByText('(dada de baja)')).toBeInTheDocument();
   });
 
   it.each([

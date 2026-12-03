@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
+import type { ShiftScheduleListItem } from '@garita/shared';
 import { ApiError, apiGet, apiPatch, apiPost } from '@/lib/api-client';
 import { renderWithQueryClient } from '@/test/render';
 import { SchedulePreviewTable, WeekdaySelector } from './schedule-form-dialog';
@@ -73,13 +74,13 @@ const site = {
   status: 'active',
 };
 beforeEach(() => {
+  jest.resetAllMocks();
   window.history.replaceState({}, '', '/programaciones-turnos');
   globalThis.ResizeObserver = jest.fn().mockImplementation(() => ({
     observe: jest.fn(),
     unobserve: jest.fn(),
     disconnect: jest.fn(),
   }));
-  jest.clearAllMocks();
   jest.mocked(apiGet).mockImplementation((path) => {
     if (path.startsWith('/programaciones-turnos'))
       return Promise.resolve({ items: [schedule], total: 1, pagina: 1, expiring: 1 } as never);
@@ -421,7 +422,7 @@ it('si la página pedida ya no existe vuelve a la última con resultados', async
 });
 
 /** Lista de programaciones con el total que devuelve la API (puede ser mayor a los items). */
-function mockSchedules(items: Schedule[], total = items.length, expiring = 0) {
+function mockSchedules(items: ShiftScheduleListItem[], total = items.length, expiring = 0) {
   jest.mocked(apiGet).mockImplementation((path) => {
     if (path.startsWith('/programaciones-turnos'))
       return Promise.resolve({ items, total, pagina: 1, expiring } as never);
@@ -438,7 +439,7 @@ function mockSchedules(items: Schedule[], total = items.length, expiring = 0) {
 }
 
 describe('<SchedulesPage /> vigencia y filas', () => {
-  it.each([
+  it.each<[Partial<ShiftScheduleListItem>, string]>([
     [{ status: 'cancelled', daysToEnd: -3 }, 'Cancelada'],
     [{ status: 'finished', daysToEnd: -3 }, 'Finalizada'],
     [{ status: 'active', daysToEnd: -2 }, 'Finalizó el 30 oct'],
@@ -452,14 +453,16 @@ describe('<SchedulesPage /> vigencia y filas', () => {
     expect(within(table).getByText(text)).toBeInTheDocument();
   });
 
-  it('solo marca en color de alerta las que vencen en menos de 14 días', async () => {
-    mockSchedules([{ ...schedule, daysToEnd: 30 }]);
+  it.each([
+    [14, true],
+    [15, false],
+  ])('resalta la fila solo si vence en 14 días o menos (%i días)', async (daysToEnd, expiring) => {
+    mockSchedules([{ ...schedule, daysToEnd }]);
     renderWithQueryClient(<SchedulesPage />);
     const table = await screen.findByRole('table', { name: 'Programaciones' });
-    expect(within(table).getByText('Vence en 30 días')).toHaveClass('text-muted-foreground');
-    expect(within(table).getByText('Vence en 30 días').closest('tr')).not.toHaveClass(
-      'bg-warning-soft',
-    );
+    const row = within(table).getByText(`Vence en ${daysToEnd} días`).closest('tr');
+    if (!row) throw new Error('La vigencia no está en una fila');
+    expect(row.classList.contains('bg-warning-soft')).toBe(expiring);
   });
 
   it('singulariza turnos y ediciones de a uno', async () => {
@@ -616,11 +619,9 @@ describe('<SchedulesPage /> acciones', () => {
       target: { value: '2030-11-06' },
     });
     await user.click(screen.getByRole('button', { name: 'Confirmar' }));
-    expect(
-      await screen.findByText(
-        'Programación actualizada: 1 turnos generados, 1 afectados y 1 conservados; 1 no se generaron por conflicto.',
-      ),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Programación actualizada: 1 turnos generados, 1 afectados y 1 conservados; 1 no se generaron por conflicto.',
+    );
   });
 
   it('extender con un error que no es de alineación muestra el mensaje tal cual', async () => {

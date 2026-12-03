@@ -337,20 +337,16 @@ it('muestra los valores Date en formato argentino', () => {
 });
 
 describe('texto cortado', () => {
+  const layoutSpies: jest.SpyInstance[] = [];
   // jsdom no calcula el layout: se simula una celda que no entra (o que sí entra).
   const setLayout = (scrollWidth: number) => {
-    Object.defineProperty(HTMLElement.prototype, 'scrollWidth', {
-      configurable: true,
-      get: () => scrollWidth,
-    });
-    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
-      configurable: true,
-      get: () => 100,
-    });
+    layoutSpies.push(
+      jest.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(scrollWidth),
+      jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(100),
+    );
   };
   afterEach(() => {
-    Reflect.deleteProperty(HTMLElement.prototype, 'scrollWidth');
-    Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
+    for (const spy of layoutSpies.splice(0)) spy.mockRestore();
   });
   const addressColumns: DataColumn<{ id: string }>[] = [
     {

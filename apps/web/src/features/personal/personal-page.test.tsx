@@ -706,14 +706,15 @@ describe('PersonalPage, cobertura de ramas', () => {
 
   it('ordena por columna pidiéndole el orden a la API, ascendente y después descendente', async () => {
     setup();
-    await userEvent.click(await screen.findByRole('button', { name: 'Nombre' }));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Nombre' }));
     await waitFor(() => {
       expect(apiGet).toHaveBeenCalledWith(
         expect.stringContaining('orden=nombre&sentido=asc'),
         expect.anything(),
       );
     });
-    await userEvent.click(screen.getByRole('button', { name: 'Nombre' }));
+    await user.click(screen.getByRole('button', { name: 'Nombre' }));
     await waitFor(() => {
       expect(apiGet).toHaveBeenCalledWith(
         expect.stringContaining('orden=nombre&sentido=desc'),
@@ -722,7 +723,7 @@ describe('PersonalPage, cobertura de ramas', () => {
     });
   });
 
-  it('un contador se destilda con otro clic, y "Limpiar filtros" quita rol y estado', async () => {
+  it('un contador se destilda con otro clic', async () => {
     setup();
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Vigiladores' }));
@@ -733,6 +734,17 @@ describe('PersonalPage, cobertura de ramas', () => {
     await user.click(screen.getByRole('button', { name: /Activos/ }));
     await waitFor(() => {
       expect(jest.mocked(apiGet).mock.lastCall?.[0]).not.toContain('estado=');
+    });
+  });
+
+  it('"Limpiar filtros" quita el rol y el estado de verdad', async () => {
+    setup();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Vigiladores' }));
+    await user.click(screen.getByRole('button', { name: /Activos/ }));
+    await waitFor(() => {
+      expect(jest.mocked(apiGet).mock.lastCall?.[0]).toContain('rol=');
+      expect(jest.mocked(apiGet).mock.lastCall?.[0]).toContain('estado=active');
     });
     await user.click(screen.getByRole('button', { name: 'Limpiar filtros' }));
     await waitFor(() => {

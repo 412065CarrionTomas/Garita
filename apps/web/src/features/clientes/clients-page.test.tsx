@@ -259,6 +259,17 @@ const CLIENT = {
 };
 
 const defaultGet = jest.mocked(apiGet).getMockImplementation();
+// resetAllMocks borra las implementaciones de la factoría: se restauran en cada test.
+const defaults = {
+  apiPost: jest.mocked(apiPost).getMockImplementation(),
+  apiPatch: jest.mocked(apiPatch).getMockImplementation(),
+};
+beforeEach(() => {
+  jest.resetAllMocks();
+  jest.mocked(apiGet).mockImplementation(defaultGet);
+  jest.mocked(apiPost).mockImplementation(defaults.apiPost);
+  jest.mocked(apiPatch).mockImplementation(defaults.apiPatch);
+});
 
 /** Respuesta paginada del listado, con la forma que espera la pantalla. */
 function listOf(items: unknown[], total = items.length) {
@@ -281,17 +292,18 @@ function formOf(button: HTMLElement) {
   return form;
 }
 
+/** Parámetros de la última consulta del listado. */
+const lastQuery = () => {
+  const [path = ''] = jest.mocked(apiGet).mock.lastCall ?? [];
+  return new URLSearchParams(path.split('?')[1]);
+};
+
 const inactivos = () =>
   within(screen.getByRole('group', { name: 'Resumen de clientes' })).getByRole('button', {
     name: /Inactivos/,
   });
 
 describe('ClientsPage: ramas del listado, edición, baja y reactivación', () => {
-  beforeEach(() => {
-    jest.mocked(apiGet).mockClear();
-    jest.mocked(apiPatch).mockClear();
-    jest.mocked(apiPost).mockClear();
-  });
   afterEach(() => {
     jest.mocked(apiGet).mockImplementation(defaultGet);
   });
@@ -360,6 +372,12 @@ describe('ClientsPage: ramas del listado, edición, baja y reactivación', () =>
       );
     });
     await user.click(inactivos());
+    await waitFor(() => {
+      expect(apiGet).toHaveBeenLastCalledWith(
+        expect.stringContaining('estado=inactive'),
+        expect.anything(),
+      );
+    });
     await user.click(await screen.findByRole('button', { name: 'Limpiar filtros' }));
     await waitFor(() => {
       expect(apiGet).toHaveBeenLastCalledWith(
@@ -423,14 +441,26 @@ describe('ClientsPage: ramas del listado, edición, baja y reactivación', () =>
 
   it('cambia cuántos clientes se ven por página y vuelve a la primera', async () => {
     const user = userEvent.setup();
+    const firstPage = Array.from({ length: 10 }, (_, i) => ({
+      ...CLIENT,
+      id: `c${i}`,
+      name: `Cliente ${i}`,
+    }));
+    const pageOf = (path: string) => (path.includes('pagina=2') ? [CLIENT] : firstPage);
+    answerGet(
+      (path) => path.startsWith('/clientes?'),
+      (path) => Promise.resolve(listOf(pageOf(path), 25)),
+    );
     renderWithQueryClient(<ClientsPage />);
+    await user.click(await screen.findByRole('button', { name: 'Página 2' }));
+    await waitFor(() => {
+      expect(lastQuery().get('pagina')).toBe('2');
+    });
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Por página' }), '20');
     await waitFor(() => {
-      expect(apiGet).toHaveBeenLastCalledWith(
-        expect.stringContaining('porPagina=20'),
-        expect.anything(),
-      );
+      expect(lastQuery().get('porPagina')).toBe('20');
     });
+    expect(lastQuery().get('pagina')).toBe('1');
   });
 
   it('valida la edición antes de guardar y se cierra con Escape', async () => {
@@ -454,7 +484,7 @@ describe('ClientsPage: ramas del listado, edición, baja y reactivación', () =>
     renderWithQueryClient(<ClientsPage />);
     await rowAction(user, 'Editar');
     await user.click(screen.getByRole('button', { name: 'Guardar cambios' }));
-    expect(await screen.findByText(/no pudimos enviar la invitación/)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/no pudimos enviar la invitación/);
   });
 
   it('avisa si no se pudo consultar el impacto de la baja y no deja confirmarla', async () => {
@@ -501,7 +531,9 @@ describe('ClientsPage: ramas del listado, edición, baja y reactivación', () =>
       const dialog = await openReactivation(user);
       jest.mocked(apiPost).mockResolvedValueOnce({ access: 'failed' });
       await user.click(dialog.getByRole('button', { name: 'Reactivar' }));
-      expect(await screen.findByText(/no pudimos restablecer el acceso/)).toBeInTheDocument();
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        /no pudimos restablecer el acceso/,
+      );
     });
 
     it('muestra el error de la API si no se pudo reactivar', async () => {

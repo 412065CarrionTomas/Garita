@@ -72,8 +72,15 @@ const listRow = (overrides: Record<string, unknown> = {}) => ({
 function mockQueries({
   board = boardWith(),
   list = [] as unknown[],
+  total,
   neighbours = [] as unknown[],
   detail = listRow(),
+}: {
+  board?: unknown;
+  list?: unknown[];
+  total?: number;
+  neighbours?: unknown[];
+  detail?: unknown;
 } = {}) {
   jest.mocked(apiPost).mockResolvedValue({ id: 'created' });
   jest.mocked(apiGet).mockImplementation((path: string) => {
@@ -82,7 +89,7 @@ function mockQueries({
     if (path.startsWith('/turnos?predio=site-1&desde'))
       return Promise.resolve({ items: neighbours, total: neighbours.length } as never);
     if (path.startsWith('/turnos?'))
-      return Promise.resolve({ items: list, total: list.length } as never);
+      return Promise.resolve({ items: list, total: total ?? list.length } as never);
     if (path.startsWith('/turnos/')) return Promise.resolve(detail as never);
     if (path.startsWith('/predios?')) return Promise.resolve([site] as never);
     if (path.startsWith('/predios/site-1/rondas')) return Promise.resolve([round] as never);
@@ -109,7 +116,7 @@ async function fillNewShift(user: ReturnType<typeof userEvent.setup>, start: str
 }
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  jest.resetAllMocks();
   window.history.replaceState({}, '', '/turnos');
   // Los menús de Radix miden su tamaño; jsdom no trae ResizeObserver.
   globalThis.ResizeObserver = jest.fn().mockImplementation(() => ({
@@ -281,7 +288,7 @@ describe('<ShiftsPage /> planilla', () => {
           noShows: 0,
           windowsWithoutShift: null,
         },
-      } as never,
+      },
     });
     renderPage();
     await screen.findByText('Turnos de la semana');
@@ -660,37 +667,41 @@ describe('<ShiftsPage /> formulario', () => {
   });
 });
 
-/** Lista con `total` turnos en el servidor (la página trae solo `items`). */
-function mockListTotal(items: unknown[], total: number) {
-  mockQueries({ list: items });
-  const base = jest.mocked(apiGet).getMockImplementation();
-  if (!base) throw new Error('Falta el mock de consultas');
-  jest
-    .mocked(apiGet)
-    .mockImplementation((path, schema) =>
-      path.startsWith('/turnos?') ? Promise.resolve({ items, total } as never) : base(path, schema),
-    );
-}
-
 const PAST = new Date(Date.now() - 3_600_000).toISOString();
 const FUTURE = new Date(Date.now() + 3_600_000).toISOString();
 
 describe('<ShiftsPage /> navegación y filtros', () => {
-  it('refresca la hora cada 30 segundos y deja de hacerlo al salir', () => {
+  it('refresca la hora cada 30 segundos: "Asignar" pasa a "Cubrir" al empezar el turno', async () => {
+    jest.useFakeTimers({ now: new Date('2030-10-14T22:59:50.000Z') });
+    // Los espías van después de useFakeTimers: si no, reemplazarían al timer real y no verían la llamada.
     const setIntervalSpy = jest.spyOn(window, 'setInterval');
     const clearIntervalSpy = jest.spyOn(window, 'clearInterval');
-    mockQueries();
-    const { unmount } = renderPage();
-    const [tick] = setIntervalSpy.mock.calls.find(([, ms]) => ms === 30_000) ?? [];
-    if (typeof tick !== 'function') throw new Error('Falta el intervalo de 30 s');
-    const refresh = tick as () => void;
-    act(() => {
-      refresh();
-    });
-    unmount();
-    expect(clearIntervalSpy).toHaveBeenCalled();
-    setIntervalSpy.mockRestore();
-    clearIntervalSpy.mockRestore();
+    try {
+      mockQueries({
+        board: boardWith(
+          days.map((_, i) =>
+            i === 0 ? [cell({ id: 'open', status: 'unassigned', guard: null })] : [],
+          ),
+        ),
+      });
+      const { unmount } = renderPage();
+      expect(await screen.findByRole('button', { name: 'Asignar' })).toBeInTheDocument();
+      const index = setIntervalSpy.mock.calls.findIndex(([, ms]) => ms === 30_000);
+      if (index < 0) throw new Error('Falta el intervalo de 30 s');
+      const timer: unknown = setIntervalSpy.mock.results[index]?.value;
+      jest.setSystemTime(new Date('2030-10-14T23:00:10.000Z'));
+      expect(screen.queryByRole('button', { name: 'Cubrir' })).not.toBeInTheDocument();
+      act(() => {
+        jest.advanceTimersByTime(30_000);
+      });
+      expect(await screen.findByRole('button', { name: 'Cubrir' })).toBeInTheDocument();
+      unmount();
+      expect(clearIntervalSpy).toHaveBeenCalledWith(timer);
+    } finally {
+      setIntervalSpy.mockRestore();
+      clearIntervalSpy.mockRestore();
+      jest.useRealTimers();
+    }
   });
 
   it('la semana se mueve con las flechas y "Hoy" vuelve a la semana actual', async () => {
@@ -919,7 +930,7 @@ describe('<ShiftsPage /> lista, acciones y paginación', () => {
   });
 
   it('la paginación pide la página elegida y cambia el tamaño volviendo a la primera', async () => {
-    mockListTotal([listRow()], 25);
+    mockQueries({ list: [listRow()], total: 25 });
     const user = userEvent.setup();
     renderPage('/turnos?vista=lista');
     await user.click(await screen.findByRole('button', { name: 'Página 2' }));
@@ -939,7 +950,7 @@ describe('<ShiftsPage /> lista, acciones y paginación', () => {
   });
 
   it('si la página pedida no existe, la lleva a la última que sí', async () => {
-    mockListTotal([listRow()], 25);
+    mockQueries({ list: [listRow()], total: 25 });
     renderPage('/turnos?vista=lista&pagina=9');
     await waitFor(() => {
       expect(window.location.search).toContain('pagina=3');

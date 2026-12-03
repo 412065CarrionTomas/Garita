@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { SchedulePreview, ShiftScheduleListItem } from '@garita/shared';
 import { ApiError, apiGet, apiPatch, apiPost } from '@/lib/api-client';
@@ -19,6 +19,9 @@ jest.mock('@/lib/api-client', () => ({
   apiPost: jest.fn(),
   apiPatch: jest.fn(),
 }));
+
+// La vista previa se pide con un debounce de 400 ms: los waits necesitan más margen que el de 1 s.
+configure({ asyncUtilTimeout: 3000 });
 
 const timezone = 'America/Argentina/Buenos_Aires';
 const site = { id: 'site', name: 'Depósito', company: { timezone } };
@@ -134,7 +137,7 @@ const previewCalls = () =>
   jest.mocked(apiPost).mock.calls.filter(([path]) => path.includes('previsualizar')).length;
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  jest.resetAllMocks();
   // Los checkbox de Radix miden su tamaño; jsdom no trae ResizeObserver.
   globalThis.ResizeObserver = jest.fn().mockImplementation(() => ({
     observe: jest.fn(),
@@ -158,8 +161,8 @@ describe('ScheduleFormDialog', () => {
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalledTimes(1);
     });
-    // React Query pasa el resultado seguido de otros argumentos: solo importa el primero.
-    expect(onSaved.mock.calls[0]).toEqual(expect.arrayContaining([saved]));
+    // React Query agrega argumentos de contexto (el tercero es undefined): se fija el resultado y el resto.
+    expect(onSaved).toHaveBeenCalledWith(saved, expect.anything(), undefined, expect.anything());
     expect(apiPost).toHaveBeenLastCalledWith(
       '/programaciones-turnos',
       expect.objectContaining({ siteId: 'site', guardId: 'guard', roundIds: ['round'] }),
@@ -337,6 +340,30 @@ describe('ScheduleFormDialog', () => {
       expect(callsTo('/usuarios')).toBeGreaterThan(1);
     });
     expect(callsTo('/rondas')).toBe(0);
+  });
+  it('modifica una programación existente con PATCH y no crea otra', async () => {
+    const user = userEvent.setup();
+    const { onSaved } = renderDialog(editing);
+    const confirm = await screen.findByRole('button', { name: 'Confirmar modificación' });
+    await waitFor(() => {
+      expect(confirm).toBeEnabled();
+    });
+    await user.click(confirm);
+    await waitFor(() => {
+      expect(onSaved).toHaveBeenCalledTimes(1);
+    });
+    expect(apiPatch).toHaveBeenCalledWith(
+      '/programaciones-turnos/schedule',
+      expect.objectContaining({ guardId: 'guard', roundIds: ['round'] }),
+      expect.anything(),
+      expect.anything(),
+    );
+    expect(apiPost).not.toHaveBeenCalledWith(
+      '/programaciones-turnos',
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+    );
   });
 });
 

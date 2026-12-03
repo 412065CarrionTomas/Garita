@@ -25,6 +25,7 @@ describe('ErrorBoundary', () => {
       </ErrorBoundary>,
     );
     expect(screen.getByText('Todo bien')).toBeInTheDocument();
+    expect(consoleError).not.toHaveBeenCalled();
   });
 
   it('muestra el aviso de página completa cuando un hijo falla al renderizar', () => {

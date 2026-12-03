@@ -60,6 +60,24 @@ jest.mock('@/lib/api-client', () => ({
   },
 }));
 
+// resetAllMocks borra las implementaciones de la factoría: se guardan para restaurarlas en cada test.
+const defaults = {
+  apiGet: jest.mocked(apiGet).getMockImplementation(),
+  apiPost: jest.mocked(apiPost).getMockImplementation(),
+  apiPatch: jest.mocked(apiPatch).getMockImplementation(),
+  apiPut: jest.mocked(apiPut).getMockImplementation(),
+  fetchSiteAddress: jest.mocked(fetchSiteAddress).getMockImplementation(),
+};
+
+beforeEach(() => {
+  jest.resetAllMocks();
+  jest.mocked(apiGet).mockImplementation(defaults.apiGet);
+  jest.mocked(apiPost).mockImplementation(defaults.apiPost);
+  jest.mocked(apiPatch).mockImplementation(defaults.apiPatch);
+  jest.mocked(apiPut).mockImplementation(defaults.apiPut);
+  jest.mocked(fetchSiteAddress).mockImplementation(defaults.fetchSiteAddress);
+});
+
 const profile = (role: 'admin' | 'supervisor') =>
   ({
     user: {
@@ -431,14 +449,9 @@ function formOf(button: HTMLElement) {
 }
 
 describe('SitesPage: ramas de velocidad, listado, edición, supervisores y baja', () => {
-  beforeEach(() => {
-    jest.mocked(apiGet).mockClear();
-    jest.mocked(apiPatch).mockClear();
-    jest.mocked(apiPost).mockClear();
-    jest.mocked(apiPut).mockClear();
-  });
   afterEach(() => {
     jest.mocked(apiGet).mockImplementation(defaultGet);
+    jest.mocked(fetch).mockReset();
   });
 
   it.each([
@@ -548,7 +561,7 @@ describe('SitesPage: ramas de velocidad, listado, edición, supervisores y baja'
 
   it('completa la dirección y la ubicación con la sugerencia elegida y guarda los textos del acceso', async () => {
     jest.mocked(useAuth).mockReturnValue(profile('admin'));
-    jest.mocked(fetch).mockResolvedValueOnce({
+    jest.mocked(fetch).mockResolvedValue({
       ok: true,
       json: () =>
         Promise.resolve({
@@ -564,6 +577,8 @@ describe('SitesPage: ramas de velocidad, listado, edición, supervisores y baja'
     renderWithQueryClient(<SitesPage />);
     await user.click(await screen.findByRole('button', { name: 'Nuevo predio' }));
     const dialog = screen.getByRole('dialog', { name: 'Alta de predio' });
+    await user.selectOptions(await within(dialog).findByLabelText('Cliente'), 'client-1');
+    await user.type(within(dialog).getByLabelText('Nombre'), 'Depósito Sur');
     await user.type(within(dialog).getByRole('combobox', { name: 'Dirección' }), 'Calle');
     await user.click(await within(dialog).findByRole('option', { name: 'Calle 100, Córdoba' }));
     expect(within(dialog).getByRole('combobox', { name: 'Dirección' })).toHaveValue(
@@ -573,8 +588,20 @@ describe('SitesPage: ramas de velocidad, listado, edición, supervisores y baja'
     expect(within(dialog).getByLabelText('Longitud')).toHaveValue(-64.18);
     await user.type(within(dialog).getByLabelText('Instrucciones de acceso'), 'Portón azul');
     await user.type(within(dialog).getByLabelText('Observaciones'), 'Perro suelto');
-    expect(within(dialog).getByLabelText('Instrucciones de acceso')).toHaveValue('Portón azul');
-    expect(within(dialog).getByLabelText('Observaciones')).toHaveValue('Perro suelto');
+    await user.click(within(dialog).getByRole('button', { name: 'Guardar predio' }));
+    await waitFor(() => {
+      expect(apiPost).toHaveBeenCalledWith(
+        '/predios',
+        expect.objectContaining({
+          name: 'Depósito Sur',
+          clientId: 'client-1',
+          accessInstructions: 'Portón azul',
+          observations: 'Perro suelto',
+        }),
+        expect.anything(),
+        expect.anything(),
+      );
+    });
   });
 
   it('valida la edición del predio antes de guardar', async () => {
