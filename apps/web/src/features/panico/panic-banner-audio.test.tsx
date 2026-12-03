@@ -1,12 +1,16 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
+import type { panicAlertSummarySchema } from '@garita/shared';
+import type { z } from 'zod';
 import type { PanicBanner as PanicBannerType } from './panic-banner';
 import { PanicBanner } from './panic-banner';
 
-const alert = {
+type PanicAlertSummary = z.infer<typeof panicAlertSummarySchema>;
+
+const alert: PanicAlertSummary = {
   id: '019cbfe6-bdb0-7000-8000-123456789012',
-  status: 'active' as const,
-  channel: 'sms' as const,
+  status: 'active',
+  channel: 'sms',
   triggeredAt: '2026-10-13T06:10:00.000Z',
   receivedAt: '2026-10-13T06:10:05.000Z',
   site: { id: 'site', name: 'Depósito Ruta 9' },
@@ -52,21 +56,24 @@ function fakeAudio(overrides: { state?: string; resume?: () => Promise<void> } =
   return { audio, start };
 }
 
+/** Reemplaza window.AudioContext y devuelve la función que lo deja como estaba (también si no existía). */
 function installAudio(value: unknown) {
-  const previous = window.AudioContext;
+  const previous = Object.getOwnPropertyDescriptor(window, 'AudioContext');
   Object.defineProperty(window, 'AudioContext', { configurable: true, writable: true, value });
   return () => {
-    Object.defineProperty(window, 'AudioContext', {
-      configurable: true,
-      writable: true,
-      value: previous,
-    });
+    if (previous) Object.defineProperty(window, 'AudioContext', previous);
+    else Reflect.deleteProperty(window, 'AudioContext');
   };
 }
 
-afterEach(() => {
-  jest.useRealTimers();
-});
+/** Deja correr las promesas pendientes (el then/catch del audio) antes de mirar el resultado. */
+async function settle() {
+  await act(async () => {
+    await new Promise<void>((done) => {
+      setTimeout(done, 0);
+    });
+  });
+}
 
 describe('PanicBanner sin audio disponible', () => {
   it('sin AudioContext en el navegador sigue mostrando el aviso visual', () => {
@@ -96,7 +103,15 @@ describe('PanicBanner sin audio disponible', () => {
       await waitFor(() => {
         expect(audio.resume).toHaveBeenCalledTimes(1);
       });
+      await settle();
       expect(start).not.toHaveBeenCalled();
+      // El próximo gesto sí habilita: ahora el audio corre y suena.
+      audio.resume.mockResolvedValueOnce(undefined);
+      audio.state = 'running';
+      fireEvent.pointerDown(document);
+      await waitFor(() => {
+        expect(start).toHaveBeenCalledTimes(1);
+      });
     } finally {
       restore();
     }
@@ -110,9 +125,10 @@ describe('PanicBanner sin audio disponible', () => {
       fireEvent.pointerDown(document);
       fireEvent.pointerDown(document);
       await waitFor(() => {
-        expect(start).toHaveBeenCalledTimes(1);
+        expect(audio.resume).toHaveBeenCalledTimes(2);
       });
-      expect(audio.resume).toHaveBeenCalledTimes(2);
+      await settle();
+      expect(start).toHaveBeenCalledTimes(1);
     } finally {
       restore();
     }
@@ -127,6 +143,7 @@ describe('PanicBanner sin audio disponible', () => {
       await waitFor(() => {
         expect(audio.resume).toHaveBeenCalled();
       });
+      await settle();
       expect(start).not.toHaveBeenCalled();
     } finally {
       restore();
@@ -147,7 +164,7 @@ describe('PanicBanner sin audio disponible', () => {
 });
 
 describe('PanicBanner, textos', () => {
-  it('con una sola alerta sin datos de sitio, usa un texto genérico y apunta al listado', () => {
+  it('con dos alertas sin datos de sitio, usa un texto genérico y apunta al listado', () => {
     renderBanner({ alerts: [], count: 2 });
     expect(screen.getByRole('alert')).toHaveTextContent('Alerta de pánico · 2 activas');
     expect(screen.getByText(/Hay una emergencia pendiente de confirmar/)).toBeInTheDocument();

@@ -80,12 +80,46 @@ function setRole(role: 'admin' | 'supervisor') {
   } as ReturnType<typeof useAuth>);
 }
 
-describe('CheckpointsPanel', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    window.confirm = jest.fn(() => true);
-  });
+/** Vuelve cada mock a su valor por defecto: sin colas `*Once` ni implementaciones del test anterior. */
+function resetMocks() {
+  jest.resetAllMocks();
+  jest.mocked(apiGet).mockResolvedValue([]);
+  jest.mocked(apiPost).mockResolvedValue({ id: 'point-1' });
+  jest.mocked(apiPatch).mockResolvedValue({ id: 'point-1' });
+  jest.mocked(apiDownload).mockResolvedValue(new Blob());
+  jest.mocked(fetchStreetAddress).mockResolvedValue(null);
+}
 
+/** Reemplaza una propiedad global y devuelve la función que la deja como estaba (también si no existía). */
+function replaceGlobal(target: object, key: string, value: unknown) {
+  const previous = Object.getOwnPropertyDescriptor(target, key);
+  Object.defineProperty(target, key, { configurable: true, writable: true, value });
+  return () => {
+    if (previous) Object.defineProperty(target, key, previous);
+    else Reflect.deleteProperty(target, key);
+  };
+}
+
+let actions: HTMLDivElement | undefined;
+/** Contenedor de acciones fuera del panel: se quita al terminar el test, aunque falle. */
+function mountActions() {
+  actions = document.createElement('div');
+  document.body.append(actions);
+  return actions;
+}
+
+beforeEach(() => {
+  resetMocks();
+  jest.spyOn(window, 'confirm').mockReturnValue(true);
+});
+
+afterEach(() => {
+  actions?.remove();
+  actions = undefined;
+  jest.restoreAllMocks();
+});
+
+describe('CheckpointsPanel', () => {
   it.each(['light', 'dark'])(
     'conserva el alta colapsable y los tokens en tema %s',
     async (theme) => {
@@ -194,8 +228,7 @@ describe('CheckpointsPanel', () => {
         status: 'active',
       },
     ] as never);
-    const confirmSpy = jest.fn(() => false);
-    window.confirm = confirmSpy;
+    const confirmSpy = jest.spyOn(window, 'confirm').mockReturnValue(false);
     const user = userEvent.setup();
     renderWithQueryClient(<CheckpointsPanel site={site} />);
     await user.click(await screen.findByRole('button', { name: 'Más acciones de Portón' }));
@@ -289,10 +322,8 @@ it('renumera en el modo edición y guarda todo junto recién con Guardar', async
   jest
     .mocked(apiGet)
     .mockResolvedValue([point('a', 'Alfa'), point('b', 'Beta'), point('c', 'Gama')]);
-  const actions = document.createElement('div');
-  document.body.append(actions);
   const user = userEvent.setup();
-  renderWithQueryClient(<CheckpointsPanel site={site} actions={actions} />);
+  renderWithQueryClient(<CheckpointsPanel site={site} actions={mountActions()} />);
   await user.click(await screen.findByRole('button', { name: 'Mantené un pin para editar' }));
   // El de la tabla (el otro es el del mapa): se abre un solo campo y no se cierra solo.
   const [inTable] = screen.getAllByRole('button', { name: 'Cambiar el número de Gama (ahora 3)' });
@@ -318,7 +349,6 @@ it('renumera en el modo edición y guarda todo junto recién con Guardar', async
     expect.anything(),
     expect.anything(),
   );
-  actions.remove();
 });
 
 it('en un predio inactivo solo deja descargar el sticker', async () => {
@@ -512,10 +542,8 @@ describe('CheckpointsPanel: acciones, orden y errores', () => {
   const beta = { ...alfa, id: 'b', name: 'Beta', latitude: -34.61, longitude: -58.41 };
 
   beforeEach(() => {
-    jest.clearAllMocks();
-    window.confirm = jest.fn(() => true);
     setRole('admin');
-    jest.mocked(apiGet).mockResolvedValue([alfa, beta] as never);
+    jest.mocked(apiGet).mockResolvedValue([alfa, beta]);
   });
 
   /** Abre el alta de un punto nuevo con su nombre escrito, sin guardar. */
@@ -625,29 +653,42 @@ describe('CheckpointsPanel: acciones, orden y errores', () => {
     const click = jest
       .spyOn(HTMLAnchorElement.prototype, 'click')
       .mockImplementation(() => undefined);
-    URL.createObjectURL = jest.fn(() => 'blob:stickers');
     const revoke = jest.fn();
-    URL.revokeObjectURL = revoke;
-    const user = userEvent.setup();
-    renderWithQueryClient(<CheckpointsPanel site={site} />);
-    await user.click(await screen.findByRole('button', { name: 'Más acciones de Alfa' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Descargar sticker' }));
-    await waitFor(() => {
-      expect(apiDownload).toHaveBeenCalledWith('/predios/site-1/stickers?puntos=a');
-    });
-    await user.click(screen.getByRole('button', { name: 'Descargar stickers de todos' }));
-    await waitFor(() => {
-      expect(apiDownload).toHaveBeenCalledWith('/predios/site-1/stickers');
-    });
-    expect(click).toHaveBeenCalled();
-    expect(revoke).toHaveBeenCalledWith('blob:stickers');
+    // jsdom no implementa object URLs: se simulan y se restauran al final.
+    const restoreCreate = replaceGlobal(
+      URL,
+      'createObjectURL',
+      jest.fn(() => 'blob:stickers'),
+    );
+    const restoreRevoke = replaceGlobal(URL, 'revokeObjectURL', revoke);
+    try {
+      const user = userEvent.setup();
+      renderWithQueryClient(<CheckpointsPanel site={site} />);
+      await user.click(await screen.findByRole('button', { name: 'Más acciones de Alfa' }));
+      await user.click(screen.getByRole('menuitem', { name: 'Descargar sticker' }));
+      await waitFor(() => {
+        expect(apiDownload).toHaveBeenCalledWith('/predios/site-1/stickers?puntos=a');
+      });
+      await user.click(screen.getByRole('button', { name: 'Descargar stickers de todos' }));
+      await waitFor(() => {
+        expect(apiDownload).toHaveBeenCalledWith('/predios/site-1/stickers');
+      });
+      // Una descarga por cada pedido, y cada blob se libera.
+      expect(click).toHaveBeenCalledTimes(2);
+      expect(revoke).toHaveBeenCalledWith('blob:stickers');
+      expect(revoke).toHaveBeenCalledTimes(2);
 
-    jest.mocked(apiDownload).mockRejectedValueOnce(new Error('caído'));
-    await user.click(screen.getByRole('button', { name: 'Descargar stickers de todos' }));
-    expect(
-      await screen.findByText('No se pudo descargar el sticker. Intentá de nuevo.'),
-    ).toBeInTheDocument();
-    click.mockRestore();
+      jest.mocked(apiDownload).mockRejectedValueOnce(new Error('caído'));
+      await user.click(screen.getByRole('button', { name: 'Descargar stickers de todos' }));
+      expect(
+        await screen.findByText('No se pudo descargar el sticker. Intentá de nuevo.'),
+      ).toBeInTheDocument();
+      expect(click).toHaveBeenCalledTimes(2);
+    } finally {
+      restoreCreate();
+      restoreRevoke();
+      click.mockRestore();
+    }
   });
 
   it('editar un punto sin sticker ni dirección lo guarda con PATCH', async () => {
@@ -704,7 +745,10 @@ describe('CheckpointsPanel: acciones, orden y errores', () => {
     } as Response);
     const user = await openForm('Portón');
     await user.type(screen.getByLabelText('Dirección (opcional)'), 'Calle');
-    await user.click(await screen.findByRole('option', { name: /Calle Falsa, CABA/ }));
+    // La búsqueda espera 250 ms de debounce: se da margen para un CI cargado.
+    await user.click(
+      await screen.findByRole('option', { name: /Calle Falsa, CABA/ }, { timeout: 3000 }),
+    );
     await user.click(screen.getByRole('button', { name: 'Crear punto' }));
     await waitFor(() => {
       expect(apiPost).toHaveBeenCalledWith(
@@ -755,64 +799,63 @@ describe('CheckpointsPanel: acciones, orden y errores', () => {
 
   it('el número de un punto se cambia con Enter, con Escape o al salir del campo', async () => {
     const user = userEvent.setup();
-    const actions = document.createElement('div');
-    document.body.append(actions);
-    renderWithQueryClient(<CheckpointsPanel site={site} actions={actions} />);
+    renderWithQueryClient(<CheckpointsPanel site={site} actions={mountActions()} />);
     await user.click(await screen.findByRole('button', { name: 'Mantené un pin para editar' }));
+    // Nombre de cada fila, en orden. Cada N° se edita tocando su botón.
     const rowOrder = () =>
       screen
         .getAllByRole('row')
         .slice(1)
-        .map((row) => row.textContent.slice(1, 5));
-    const editBeta = () => {
+        .map((row) => within(row).getByText(/^(Alfa|Beta)$/).textContent);
+    const editNumberOf = (name: string, position: number) => {
       const [button] = screen.getAllByRole('button', {
-        name: 'Cambiar el número de Beta (ahora 2)',
+        name: `Cambiar el número de ${name} (ahora ${String(position)})`,
       });
-      if (!button) throw new Error('Sin botón para cambiar el número de Beta');
+      if (!button) throw new Error(`Sin botón para cambiar el número de ${name}`);
       return button;
     };
 
     // Escape cancela: el orden no cambia.
-    await user.click(editBeta());
+    await user.click(editNumberOf('Beta', 2));
     await user.type(screen.getByLabelText('Nuevo número de Beta'), '1{Escape}');
     expect(rowOrder()).toEqual(['Alfa', 'Beta']);
 
     // Un número que no es entero se descarta.
-    await user.click(editBeta());
+    await user.click(editNumberOf('Beta', 2));
     await user.clear(screen.getByLabelText('Nuevo número de Beta'));
     await user.type(screen.getByLabelText('Nuevo número de Beta'), '1.5{Enter}');
     expect(rowOrder()).toEqual(['Alfa', 'Beta']);
 
-    // Al salir del campo con un número entero, el punto se mueve.
-    await user.click(editBeta());
+    // Enter con un número entero mueve el punto.
+    await user.click(editNumberOf('Beta', 2));
     await user.clear(screen.getByLabelText('Nuevo número de Beta'));
-    await user.type(screen.getByLabelText('Nuevo número de Beta'), '1');
-    await user.click(document.body);
+    await user.type(screen.getByLabelText('Nuevo número de Beta'), '1{Enter}');
     expect(rowOrder()).toEqual(['Beta', 'Alfa']);
-    actions.remove();
+
+    // Al salir del campo con un número entero, el punto se mueve.
+    await user.click(editNumberOf('Alfa', 2));
+    await user.clear(screen.getByLabelText('Nuevo número de Alfa'));
+    await user.type(screen.getByLabelText('Nuevo número de Alfa'), '1');
+    await user.click(document.body);
+    expect(rowOrder()).toEqual(['Alfa', 'Beta']);
   });
 
   it('el mapa mantenido arranca el modo edición una sola vez', async () => {
     const user = userEvent.setup();
-    const actions = document.createElement('div');
-    document.body.append(actions);
-    renderWithQueryClient(<CheckpointsPanel site={site} actions={actions} />);
+    renderWithQueryClient(<CheckpointsPanel site={site} actions={mountActions()} />);
     await user.click(await screen.findByRole('button', { name: 'Mantener el mapa' }));
     expect(screen.getByRole('button', { name: 'Guardar' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Mantener el mapa' }));
     expect(screen.getAllByRole('button', { name: 'Guardar' })).toHaveLength(1);
     await user.click(screen.getByRole('button', { name: 'Cancelar' }));
     expect(screen.queryByRole('button', { name: 'Guardar' })).not.toBeInTheDocument();
-    actions.remove();
   });
 
   it('arrastrar un pin y guardar el orden manda la dirección del punto movido', async () => {
     // Sin dirección para el punto movido: se manda null; el que no se movió va sin dirección.
     jest.mocked(fetchStreetAddress).mockResolvedValue(null);
     const user = userEvent.setup();
-    const actions = document.createElement('div');
-    document.body.append(actions);
-    renderWithQueryClient(<CheckpointsPanel site={site} actions={actions} />);
+    renderWithQueryClient(<CheckpointsPanel site={site} actions={mountActions()} />);
     await user.click(await screen.findByRole('button', { name: 'Mantené un pin para editar' }));
     await user.click(screen.getByRole('button', { name: 'Arrastrar a' }));
     await user.click(screen.getByRole('button', { name: 'Guardar' }));
@@ -830,7 +873,6 @@ describe('CheckpointsPanel: acciones, orden y errores', () => {
         expect.anything(),
       );
     });
-    actions.remove();
   });
 
   it('un orden con un punto lejano pide confirmar y lo guarda si se acepta', async () => {
@@ -840,9 +882,7 @@ describe('CheckpointsPanel: acciones, orden y errores', () => {
         new ApiError('lejos', 409, { code: 'CHECKPOINT_LOCATION_REQUIRES_CONFIRMATION' }),
       );
     const user = userEvent.setup();
-    const actions = document.createElement('div');
-    document.body.append(actions);
-    renderWithQueryClient(<CheckpointsPanel site={site} actions={actions} />);
+    renderWithQueryClient(<CheckpointsPanel site={site} actions={mountActions()} />);
     await user.click(await screen.findByRole('button', { name: 'Mantené un pin para editar' }));
     await user.click(screen.getByRole('button', { name: 'Arrastrar b' }));
     await user.click(screen.getByRole('button', { name: 'Guardar' }));
@@ -858,7 +898,6 @@ describe('CheckpointsPanel: acciones, orden y errores', () => {
         expect.anything(),
       );
     });
-    actions.remove();
   });
 
   it('si la lista cambió mientras se editaba, sale del modo edición con aviso; otro error solo avisa', async () => {
@@ -867,9 +906,7 @@ describe('CheckpointsPanel: acciones, orden y errores', () => {
       .mockRejectedValueOnce(new ApiError('x', 409, { code: 'CHECKPOINT_LIST_OUTDATED' }))
       .mockRejectedValueOnce(new Error('red'));
     const user = userEvent.setup();
-    const actions = document.createElement('div');
-    document.body.append(actions);
-    renderWithQueryClient(<CheckpointsPanel site={site} actions={actions} />);
+    renderWithQueryClient(<CheckpointsPanel site={site} actions={mountActions()} />);
     await user.click(await screen.findByRole('button', { name: 'Mantené un pin para editar' }));
     await user.click(screen.getByRole('button', { name: 'Guardar' }));
     expect(
@@ -883,14 +920,13 @@ describe('CheckpointsPanel: acciones, orden y errores', () => {
     expect(
       await screen.findByText('No se pudieron guardar los puntos. Intentá de nuevo.'),
     ).toBeInTheDocument();
-    actions.remove();
   });
 
   it('ordenar la tabla por Radio cambia el orden de las filas', async () => {
     jest.mocked(apiGet).mockResolvedValue([
       { ...alfa, toleranceRadiusMeters: 90 },
       { ...beta, toleranceRadiusMeters: 10 },
-    ] as never);
+    ]);
     const user = userEvent.setup();
     renderWithQueryClient(<CheckpointsPanel site={site} />);
     const header = await screen.findByRole('columnheader', { name: /Radio/ });
@@ -899,10 +935,11 @@ describe('CheckpointsPanel: acciones, orden y errores', () => {
     expect(screen.getAllByRole('row')[1]).toHaveTextContent('Beta');
     await user.click(within(header).getByRole('button'));
     expect(header).toHaveAttribute('aria-sort', 'descending');
+    expect(screen.getAllByRole('row')[1]).toHaveTextContent('Alfa');
   });
 
   it('el alta nueva arranca con el sticker y el interior vacíos', async () => {
-    jest.mocked(apiGet).mockResolvedValue([alfa] as never);
+    jest.mocked(apiGet).mockResolvedValue([alfa]);
     const user = userEvent.setup();
     renderWithQueryClient(<CheckpointsPanel site={site} />);
     await user.click(await screen.findByRole('button', { name: 'Agregar punto' }));

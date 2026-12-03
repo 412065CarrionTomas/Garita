@@ -1,14 +1,13 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import type * as RouterModule from 'react-router';
+import type { panicAlertDetailSchema } from '@garita/shared';
+import type { z } from 'zod';
 import { apiGet } from '@/lib/api-client';
 import { renderWithQueryClient } from '@/test/render';
 import { PanicDetailPage } from './panic-detail-page';
 
 jest.mock('@/lib/api-client', () => ({ apiGet: jest.fn(), apiPost: jest.fn() }));
-jest.mock('../cuenta/suspendida/use-account-suspension', () => ({
-  useAccountSuspension: jest.fn(() => false),
-}));
 jest.mock('@/features/mapa/site-location-map', () => ({
   ClientSitesMap: () => <p>Mapa de la alerta</p>,
 }));
@@ -17,10 +16,12 @@ jest.mock('react-router', () => ({
   useParams: () => ({ id: '019cbfe6-bdb0-7000-8000-123456789012' }),
 }));
 
-const base = {
+type PanicDetail = z.infer<typeof panicAlertDetailSchema>;
+
+const base: PanicDetail = {
   id: '019cbfe6-bdb0-7000-8000-123456789012',
-  status: 'active' as const,
-  channel: 'sms' as const,
+  status: 'active',
+  channel: 'sms',
   triggeredAt: '2026-10-13T06:10:00.000Z',
   receivedAt: '2026-10-13T06:10:05.000Z',
   confirmedAt: null,
@@ -41,7 +42,7 @@ const base = {
   smsDeliveries: [],
 };
 
-function showAlert(overrides: Partial<typeof base>) {
+function showAlert(overrides: Partial<PanicDetail>) {
   jest.mocked(apiGet).mockResolvedValue({ ...base, ...overrides });
   return renderWithQueryClient(
     <MemoryRouter>
@@ -51,7 +52,7 @@ function showAlert(overrides: Partial<typeof base>) {
 }
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  jest.resetAllMocks();
 });
 
 describe('PanicDetailPage, datos según el estado', () => {
@@ -72,7 +73,7 @@ describe('PanicDetailPage, datos según el estado', () => {
 
   it('una alerta por internet sin teléfono, sin escalar ni ubicación, lo dice tal cual', async () => {
     showAlert({
-      channel: 'app',
+      channel: 'internet',
       guard: { name: 'Pedro Díaz', phone: null },
       latitude: null,
       longitude: null,

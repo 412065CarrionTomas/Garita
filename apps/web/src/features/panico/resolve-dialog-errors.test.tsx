@@ -4,16 +4,17 @@ import { apiPost } from '@/lib/api-client';
 import { renderWithQueryClient } from '@/test/render';
 import { ResolvePanicDialog } from './resolve-dialog';
 
-jest.mock('@/lib/api-client', () => ({ apiPost: jest.fn(), apiGet: jest.fn() }));
+jest.mock('@/lib/api-client', () => ({ apiPost: jest.fn() }));
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  jest.resetAllMocks();
 });
 
 describe('ResolvePanicDialog, cierre y errores', () => {
   it('si el servidor no la resuelve, avisa y deja corregir', async () => {
     jest.mocked(apiPost).mockRejectedValueOnce(new Error('409'));
-    renderWithQueryClient(<ResolvePanicDialog id="a1" onClose={jest.fn()} />);
+    const onClose = jest.fn();
+    renderWithQueryClient(<ResolvePanicDialog id="a1" onClose={onClose} />);
     const user = userEvent.setup();
     await user.selectOptions(screen.getByLabelText('Resultado'), 'test');
     await user.type(screen.getByLabelText('Comentario'), 'Prueba del botón');
@@ -22,6 +23,8 @@ describe('ResolvePanicDialog, cierre y errores', () => {
       await screen.findByText(/No se pudo resolver\. Revisá si alguien ya cambió el estado/),
     ).toBeInTheDocument();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+    // El diálogo sigue abierto porque el padre no recibió el cierre.
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('Cancelar y la tecla Escape cierran el diálogo sin resolver', async () => {
