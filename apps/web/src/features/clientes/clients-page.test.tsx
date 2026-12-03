@@ -244,3 +244,290 @@ describe('ClientsPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Ese correo ya está en uso');
   });
 });
+
+const CLIENT = {
+  id: 'client-1',
+  name: 'Cliente Norte',
+  firstName: 'Ana',
+  lastName: 'Prueba',
+  position: null,
+  phone: '+541112345678',
+  email: 'ana@example.invalid',
+  taxId: null,
+  status: 'active',
+  _count: { sites: 3 },
+};
+
+const defaultGet = jest.mocked(apiGet).getMockImplementation();
+
+/** Respuesta paginada del listado, con la forma que espera la pantalla. */
+function listOf(items: unknown[], total = items.length) {
+  return { items, pagina: 1, total, paginas: 1, resumen: { active: 1, inactive: 2 } };
+}
+
+/** Responde las consultas que cumplan `matches`; el resto sigue con el mock original. */
+function answerGet(matches: (path: string) => boolean, answer: (path: string) => Promise<unknown>) {
+  if (!defaultGet) throw new Error('Falta el mock por defecto de apiGet');
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path, schema) =>
+      matches(path) ? answer(path) : defaultGet(path, schema),
+    );
+}
+
+function formOf(button: HTMLElement) {
+  const form = button.closest('form');
+  if (!form) throw new Error('El botón no está dentro de un formulario');
+  return form;
+}
+
+const inactivos = () =>
+  within(screen.getByRole('group', { name: 'Resumen de clientes' })).getByRole('button', {
+    name: /Inactivos/,
+  });
+
+describe('ClientsPage: ramas del listado, edición, baja y reactivación', () => {
+  beforeEach(() => {
+    jest.mocked(apiGet).mockClear();
+    jest.mocked(apiPatch).mockClear();
+    jest.mocked(apiPost).mockClear();
+  });
+  afterEach(() => {
+    jest.mocked(apiGet).mockImplementation(defaultGet);
+  });
+
+  it('muestra el CUIT formateado y lo carga en el formulario de edición', async () => {
+    const user = userEvent.setup();
+    answerGet(
+      (path) => path.startsWith('/clientes?'),
+      () => Promise.resolve(listOf([{ ...CLIENT, taxId: '20123456789' }])),
+    );
+    renderWithQueryClient(<ClientsPage />);
+    expect(await screen.findByText('CUIT 20-12345678-9')).toBeInTheDocument();
+    await rowAction(user, 'Editar');
+    expect(screen.getByLabelText('CUIT (opcional)')).toHaveValue('20-12345678-9');
+  });
+
+  it('muestra el error de carga del listado', async () => {
+    answerGet(
+      (path) => path.startsWith('/clientes?'),
+      () => Promise.reject(new ApiError('HTTP 500', 500)),
+    );
+    renderWithQueryClient(<ClientsPage />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No se pudieron cargar los clientes.',
+    );
+  });
+
+  it('vuelve a la última página con resultados si la lista se achica', async () => {
+    const user = userEvent.setup();
+    answerGet(
+      (path) => path.startsWith('/clientes?'),
+      (path) => Promise.resolve(path.includes('pagina=2') ? listOf([], 5) : listOf([CLIENT], 11)),
+    );
+    renderWithQueryClient(<ClientsPage />);
+    await user.click(await screen.findByRole('button', { name: 'Página 2' }));
+    await waitFor(() => {
+      expect(apiGet).toHaveBeenCalledWith(expect.stringContaining('pagina=2'), expect.anything());
+    });
+    await waitFor(() => {
+      expect(apiGet).toHaveBeenLastCalledWith(
+        expect.stringContaining('pagina=1'),
+        expect.anything(),
+      );
+    });
+    expect(await screen.findByRole('button', { name: 'Página 1' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+  });
+
+  it('el contador de estado se desmarca al pulsarlo otra vez y "Limpiar filtros" quita el estado', async () => {
+    const user = userEvent.setup();
+    renderWithQueryClient(<ClientsPage />);
+    await user.click(await screen.findByRole('button', { name: /Inactivos/ }));
+    await waitFor(() => {
+      expect(apiGet).toHaveBeenLastCalledWith(
+        expect.stringContaining('estado=inactive'),
+        expect.anything(),
+      );
+    });
+    await user.click(inactivos());
+    await waitFor(() => {
+      expect(apiGet).toHaveBeenLastCalledWith(
+        expect.not.stringContaining('estado='),
+        expect.anything(),
+      );
+    });
+    await user.click(inactivos());
+    await user.click(await screen.findByRole('button', { name: 'Limpiar filtros' }));
+    await waitFor(() => {
+      expect(apiGet).toHaveBeenLastCalledWith(
+        expect.not.stringContaining('estado='),
+        expect.anything(),
+      );
+    });
+  });
+
+  it('ordena en el servidor por la columna elegida y el tercer clic vuelve al orden por defecto', async () => {
+    const user = userEvent.setup();
+    renderWithQueryClient(<ClientsPage />);
+    await user.click(await screen.findByRole('button', { name: 'Contacto' }));
+    await waitFor(() => {
+      expect(apiGet).toHaveBeenLastCalledWith(
+        expect.stringContaining('orden=contacto&sentido=asc'),
+        expect.anything(),
+      );
+    });
+    await user.click(screen.getByRole('button', { name: 'Cliente' }));
+    await user.click(screen.getByRole('button', { name: 'Cliente' }));
+    await waitFor(() => {
+      expect(apiGet).toHaveBeenLastCalledWith(
+        expect.stringContaining('orden=nombre&sentido=desc'),
+        expect.anything(),
+      );
+    });
+    await user.click(screen.getByRole('button', { name: 'Cliente' }));
+    await waitFor(() => {
+      expect(apiGet).toHaveBeenLastCalledWith(
+        expect.stringContaining('orden=nombre&sentido=asc'),
+        expect.anything(),
+      );
+    });
+  });
+
+  it('avisa que el filtro no encontró clientes', async () => {
+    const user = userEvent.setup();
+    answerGet(
+      (path) => path.includes('estado=inactive'),
+      () => Promise.resolve(listOf([], 0)),
+    );
+    renderWithQueryClient(<ClientsPage />);
+    await user.click(await screen.findByRole('button', { name: /Inactivos/ }));
+    expect(await screen.findByText('No hay clientes para mostrar')).toBeInTheDocument();
+  });
+
+  it('ofrece crear el primer cliente desde el estado vacío', async () => {
+    const user = userEvent.setup();
+    answerGet(
+      (path) => path.startsWith('/clientes?'),
+      () => Promise.resolve(listOf([], 0)),
+    );
+    renderWithQueryClient(<ClientsPage />);
+    await screen.findByText('Todavía no hay clientes');
+    const [, fromEmptyState] = screen.getAllByRole('button', { name: 'Nuevo cliente' });
+    if (!fromEmptyState) throw new Error('Falta el botón del estado vacío');
+    await user.click(fromEmptyState);
+    expect(await screen.findByRole('dialog', { name: 'Nuevo cliente' })).toBeInTheDocument();
+  });
+
+  it('cambia cuántos clientes se ven por página y vuelve a la primera', async () => {
+    const user = userEvent.setup();
+    renderWithQueryClient(<ClientsPage />);
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Por página' }), '20');
+    await waitFor(() => {
+      expect(apiGet).toHaveBeenLastCalledWith(
+        expect.stringContaining('porPagina=20'),
+        expect.anything(),
+      );
+    });
+  });
+
+  it('valida la edición antes de guardar y se cierra con Escape', async () => {
+    const user = userEvent.setup();
+    renderWithQueryClient(<ClientsPage />);
+    await rowAction(user, 'Editar');
+    const dialog = screen.getByRole('dialog', { name: 'Editar cliente' });
+    await user.clear(within(dialog).getByLabelText('Empresa o razón social'));
+    fireEvent.submit(formOf(within(dialog).getByRole('button', { name: 'Guardar cambios' })));
+    expect(await within(dialog).findByRole('alert')).toBeInTheDocument();
+    expect(apiPatch).not.toHaveBeenCalled();
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+  });
+
+  it('avisa si el cliente se guardó pero no se pudo reenviar la invitación al editar', async () => {
+    const user = userEvent.setup();
+    jest.mocked(apiPatch).mockResolvedValueOnce({ id: 'client-1', invitationStatus: 'failed' });
+    renderWithQueryClient(<ClientsPage />);
+    await rowAction(user, 'Editar');
+    await user.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+    expect(await screen.findByText(/no pudimos enviar la invitación/)).toBeInTheDocument();
+  });
+
+  it('avisa si no se pudo consultar el impacto de la baja y no deja confirmarla', async () => {
+    const user = userEvent.setup();
+    answerGet(
+      (path) => path.endsWith('/impacto-baja'),
+      () => Promise.reject(new ApiError('HTTP 500', 500)),
+    );
+    renderWithQueryClient(<ClientsPage />);
+    await rowAction(user, 'Dar de baja');
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo consultar el impacto');
+    expect(screen.getByRole('button', { name: 'Confirmar baja' })).toBeDisabled();
+  });
+
+  it('al confirmar la baja vuelve a consultar el listado', async () => {
+    const user = userEvent.setup();
+    jest.mocked(apiPost).mockResolvedValueOnce({ id: 'client-1' });
+    renderWithQueryClient(<ClientsPage />);
+    await rowAction(user, 'Dar de baja');
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Confirmar baja' })).toBeEnabled();
+    });
+    await user.click(screen.getByRole('button', { name: 'Confirmar baja' }));
+    await waitFor(() => {
+      expect(apiGet).toHaveBeenLastCalledWith(
+        expect.stringContaining('/clientes?'),
+        expect.anything(),
+      );
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  describe('reactivación', () => {
+    const openReactivation = async (user: ReturnType<typeof userEvent.setup>) => {
+      renderWithQueryClient(<ClientsPage />);
+      await user.click(await screen.findByRole('button', { name: /Inactivos/ }));
+      await screen.findByRole('cell', { name: 'Inactivo' });
+      await rowAction(user, 'Reactivar');
+      return within(screen.getByRole('alertdialog', { name: 'Reactivar cliente' }));
+    };
+
+    it('avisa que el acceso del contacto no se pudo restablecer', async () => {
+      const user = userEvent.setup();
+      const dialog = await openReactivation(user);
+      jest.mocked(apiPost).mockResolvedValueOnce({ access: 'failed' });
+      await user.click(dialog.getByRole('button', { name: 'Reactivar' }));
+      expect(await screen.findByText(/no pudimos restablecer el acceso/)).toBeInTheDocument();
+    });
+
+    it('muestra el error de la API si no se pudo reactivar', async () => {
+      const user = userEvent.setup();
+      const dialog = await openReactivation(user);
+      jest.mocked(apiPost).mockRejectedValueOnce(new ApiError('HTTP 500', 500));
+      await user.click(dialog.getByRole('button', { name: 'Reactivar' }));
+      expect(await dialog.findByRole('alert')).toBeInTheDocument();
+    });
+
+    it('se cierra con Escape cuando no hay un envío en curso', async () => {
+      const user = userEvent.setup();
+      await openReactivation(user);
+      await user.keyboard('{Escape}');
+      await waitFor(() => {
+        expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+      });
+    });
+
+    it('no se cierra con Escape mientras se envía la reactivación', async () => {
+      const user = userEvent.setup();
+      const dialog = await openReactivation(user);
+      jest.mocked(apiPost).mockReturnValueOnce(new Promise<never>(() => undefined));
+      await user.click(dialog.getByRole('button', { name: 'Reactivar' }));
+      await user.keyboard('{Escape}');
+      expect(screen.getByRole('alertdialog', { name: 'Reactivar cliente' })).toBeInTheDocument();
+    });
+  });
+});

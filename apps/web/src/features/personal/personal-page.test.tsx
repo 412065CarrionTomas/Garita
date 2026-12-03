@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { ApiError, apiGet, apiPatch, apiPost } from '@/lib/api-client';
 import { useAuth } from '../auth/auth-context';
+import { fullDateTime } from '@/lib/format-date';
 import { PersonalPage } from './personal-page';
 
 jest.mock('@/lib/api-client', () => ({
@@ -659,5 +660,324 @@ describe('HU-41 mensajes del cupo', () => {
       'href',
       '/suscripcion',
     );
+  });
+});
+
+/** Lista con personas a medida; el mock de guardias (rol=guard) sale de la misma lista. */
+function renderPeople(items: unknown[], role = 'admin') {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  jest
+    .mocked(useAuth)
+    .mockReturnValue({ user: { role }, loading: false } as ReturnType<typeof useAuth>);
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path: string) =>
+      path.endsWith('/turnos-futuros')
+        ? Promise.resolve(futureShiftRows as never)
+        : path.startsWith('/usuarios?')
+          ? Promise.resolve({ ...page, total: items.length, items } as never)
+          : Promise.resolve([] as never),
+    );
+  return render(
+    <QueryClientProvider client={client}>
+      <PersonalPage />
+    </QueryClientProvider>,
+  );
+}
+const person = (overrides: Record<string, unknown> = {}) => ({ ...page.items[0], ...overrides });
+
+describe('PersonalPage, cobertura de ramas', () => {
+  beforeEach(() => {
+    futureShiftRows = [];
+    inProgressShiftMock = null;
+    listedStatus = 'active';
+    jest.clearAllMocks();
+    // mockReset: también vacía los "una vez" que un test dejó sin consumir.
+    jest.mocked(apiPost).mockReset();
+    jest.mocked(apiPost).mockResolvedValue({ ok: true });
+  });
+
+  async function fillInvitation(user: ReturnType<typeof userEvent.setup>) {
+    await user.type(input('firstName'), 'Ana');
+    await user.type(input('lastName'), 'Pérez');
+    await user.type(input('email'), 'ana@example.com');
+    await user.type(input('phone'), '+5491112345678');
+  }
+
+  it('ordena por columna pidiéndole el orden a la API, ascendente y después descendente', async () => {
+    setup();
+    await userEvent.click(await screen.findByRole('button', { name: 'Nombre' }));
+    await waitFor(() => {
+      expect(apiGet).toHaveBeenCalledWith(
+        expect.stringContaining('orden=nombre&sentido=asc'),
+        expect.anything(),
+      );
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Nombre' }));
+    await waitFor(() => {
+      expect(apiGet).toHaveBeenCalledWith(
+        expect.stringContaining('orden=nombre&sentido=desc'),
+        expect.anything(),
+      );
+    });
+  });
+
+  it('un contador se destilda con otro clic, y "Limpiar filtros" quita rol y estado', async () => {
+    setup();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Vigiladores' }));
+    await user.click(screen.getByRole('button', { name: /Activos/ }));
+    await waitFor(() => {
+      expect(jest.mocked(apiGet).mock.lastCall?.[0]).toContain('estado=active');
+    });
+    await user.click(screen.getByRole('button', { name: /Activos/ }));
+    await waitFor(() => {
+      expect(jest.mocked(apiGet).mock.lastCall?.[0]).not.toContain('estado=');
+    });
+    await user.click(screen.getByRole('button', { name: 'Limpiar filtros' }));
+    await waitFor(() => {
+      expect(jest.mocked(apiGet).mock.lastCall?.[0]).toBe('/usuarios?pagina=1&porPagina=10');
+    });
+  });
+
+  it('sin personal, el admin invita desde el estado vacío; el supervisor no tiene ese botón', async () => {
+    const admin = renderPeople([], 'admin');
+    const user = userEvent.setup();
+    const invitar = await screen.findAllByRole('button', { name: 'Invitar usuario' });
+    const fromEmptyState = invitar.at(-1);
+    if (!fromEmptyState) throw new Error('Falta el botón del estado vacío');
+    await user.click(fromEmptyState);
+    expect(await screen.findByRole('dialog', { name: 'Invitar usuario' })).toBeInTheDocument();
+    admin.unmount();
+
+    renderPeople([], 'supervisor');
+    expect(await screen.findByText('No hay personal para mostrar')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Invitar usuario' })).not.toBeInTheDocument();
+  });
+
+  it('el alta válida cierra el diálogo; si falla por otra causa que el correo, lo dice', async () => {
+    setup();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Invitar usuario' }));
+    await fillInvitation(user);
+    await user.click(screen.getByRole('button', { name: 'Enviar invitación' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Invitar usuario' })).not.toBeInTheDocument();
+    });
+    expect(apiPost).toHaveBeenCalledWith(
+      '/usuarios',
+      expect.objectContaining({ email: 'ana@example.com' }),
+      expect.anything(),
+      expect.anything(),
+    );
+
+    jest.mocked(apiPost).mockRejectedValueOnce(new Error('Sin conexión'));
+    await user.click(screen.getByRole('button', { name: 'Invitar usuario' }));
+    await fillInvitation(user);
+    await user.click(screen.getByRole('button', { name: 'Enviar invitación' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo crear la invitación.');
+  });
+
+  it('el diálogo de edición se cierra con Escape o Cancelar, y no guarda un nombre vacío', async () => {
+    renderPeople([person({ phone: null, employeeNumber: null })]);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Más acciones de Ana Pérez' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Editar' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Editar personal' });
+    expect(within(dialog).getByLabelText('Teléfono celular')).toHaveValue('');
+    await user.clear(within(dialog).getByLabelText('Nombre'));
+    await user.click(within(dialog).getByRole('button', { name: 'Guardar cambios' }));
+    await waitFor(() => {
+      expect(input('firstName')).toHaveAttribute('aria-invalid', 'true');
+    });
+    expect(apiPatch).not.toHaveBeenCalled();
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Editar personal' })).not.toBeInTheDocument();
+    });
+    await user.click(screen.getByRole('button', { name: 'Más acciones de Ana Pérez' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Editar' }));
+    await user.click(await screen.findByRole('button', { name: 'Cancelar' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Editar personal' })).not.toBeInTheDocument();
+    });
+  });
+
+  it('el diálogo de desactivar se cierra con Escape sin llamar a la API', async () => {
+    setup();
+    const user = userEvent.setup();
+    await screen.findByText(/Ana Pérez/);
+    await rowAction('Desactivar');
+    expect(screen.getByRole('dialog', { name: 'Desactivar usuario' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Desactivar usuario' })).not.toBeInTheDocument();
+    });
+    expect(apiPost).not.toHaveBeenCalled();
+  });
+
+  it('un turno en curso sin datos de horario muestra el predio y deja las fechas vacías', async () => {
+    jest.mocked(apiPost).mockRejectedValueOnce(
+      new ApiError('Turno en curso', 409, {
+        code: 'GUARD_HAS_SHIFT_IN_PROGRESS',
+        shift: { startsAt: 'no-es-fecha', endsAt: '', site: { name: 'Predio Sur' } },
+      }),
+    );
+    setup();
+    const user = userEvent.setup();
+    await screen.findByText(/Ana Pérez/);
+    await rowAction('Desactivar');
+    await user.click(screen.getByRole('button', { name: 'Confirmar desactivación' }));
+    const region = await screen.findByRole('region', { name: 'Turno en curso' });
+    expect(within(region).getByText('Predio Sur')).toBeInTheDocument();
+    // Una fecha que no se entiende se muestra tal cual; una vacía no se muestra.
+    expect(region).toHaveTextContent('no-es-fecha');
+  });
+
+  it('sin turno en el aviso, usa el predio asignado y "Desactivar igual" sigue disponible', async () => {
+    jest
+      .mocked(apiPost)
+      .mockRejectedValueOnce(
+        new ApiError('Turno en curso', 409, { code: 'GUARD_HAS_SHIFT_IN_PROGRESS' }),
+      );
+    setup();
+    const user = userEvent.setup();
+    await screen.findByText(/Ana Pérez/);
+    await rowAction('Desactivar');
+    await user.click(screen.getByRole('button', { name: 'Confirmar desactivación' }));
+    const region = await screen.findByRole('region', { name: 'Turno en curso' });
+    expect(region).toHaveTextContent('Predio: Predio asignado');
+    expect(screen.getByRole('button', { name: 'Desactivar igual' })).toBeInTheDocument();
+  });
+
+  it('con la zona horaria del turno (sin la de la empresa) muestra la hora en esa zona', async () => {
+    const startsAt = '2026-10-14T10:00:00.000Z';
+    jest.mocked(apiPost).mockRejectedValueOnce(
+      new ApiError('Turno en curso', 409, {
+        code: 'GUARD_HAS_SHIFT_IN_PROGRESS',
+        shift: {
+          startsAt,
+          endsAt: '2026-10-14T18:00:00.000Z',
+          site: { name: 'Predio Oeste' },
+          timezone: 'America/Argentina/Mendoza',
+        },
+      }),
+    );
+    setup();
+    const user = userEvent.setup();
+    await screen.findByText(/Ana Pérez/);
+    await rowAction('Desactivar');
+    await user.click(screen.getByRole('button', { name: 'Confirmar desactivación' }));
+    const region = await screen.findByRole('region', { name: 'Turno en curso' });
+    expect(region).toHaveTextContent(fullDateTime(new Date(startsAt), 'America/Argentina/Mendoza'));
+  });
+
+  it('una respuesta de conflicto que no se entiende muestra el error genérico del diálogo', async () => {
+    jest.mocked(apiPost).mockRejectedValueOnce(new ApiError('raro', 409, { code: 'OTRO' }));
+    setup();
+    const user = userEvent.setup();
+    await screen.findByText(/Ana Pérez/);
+    await rowAction('Desactivar');
+    await user.click(screen.getByRole('button', { name: 'Confirmar desactivación' }));
+    const dialog = screen.getByRole('dialog', { name: 'Desactivar usuario' });
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'No se pudo desactivar el usuario.',
+    );
+  });
+
+  it('derivar con turnos que se superponen muestra cuáles quedaron sin derivar', async () => {
+    futureShiftRows = [
+      {
+        id: 's1',
+        startsAt: '2030-10-14T10:00:00.000Z',
+        endsAt: '2030-10-14T18:00:00.000Z',
+        site: { name: 'Depósito Norte' },
+      },
+    ];
+    setup();
+    const user = userEvent.setup();
+    await screen.findByText(/Ana Pérez/);
+    await rowAction('Desactivar');
+    await user.selectOptions(
+      await screen.findByRole('combobox', { name: /Derivar turnos a/ }),
+      'u2',
+    );
+    jest.mocked(apiPost).mockResolvedValueOnce({
+      notDerived: [{ id: 's1', site: { name: 'Depósito Norte' } }],
+    });
+    await user.click(screen.getByRole('button', { name: 'Derivar y desactivar' }));
+    const note = await screen.findByText(/no se pudieron derivar por superposición/);
+    expect(note).toHaveTextContent('1 turnos no se pudieron derivar por superposición:');
+    const status = note.closest<HTMLElement>('[role="status"]');
+    if (!status) throw new Error('La nota no está dentro de un role="status"');
+    expect(within(status).getByText('Depósito Norte')).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Desactivar usuario' })).toBeInTheDocument();
+  });
+
+  it('derivar sin turnos que queden afuera cierra el diálogo', async () => {
+    futureShiftRows = [
+      {
+        id: 's1',
+        startsAt: '2030-10-14T10:00:00.000Z',
+        endsAt: '2030-10-14T18:00:00.000Z',
+        site: { name: 'Depósito Norte' },
+      },
+    ];
+    setup();
+    const user = userEvent.setup();
+    await screen.findByText(/Ana Pérez/);
+    await rowAction('Desactivar');
+    await user.selectOptions(
+      await screen.findByRole('combobox', { name: /Derivar turnos a/ }),
+      'u2',
+    );
+    jest.mocked(apiPost).mockResolvedValueOnce({ notDerived: [] });
+    await user.click(screen.getByRole('button', { name: 'Derivar y desactivar' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Desactivar usuario' })).not.toBeInTheDocument();
+    });
+  });
+
+  it('si reactivar falla por otra causa, el aviso de la página lo dice', async () => {
+    renderPeople([person({ status: 'deactivated' })]);
+    jest.mocked(apiPost).mockRejectedValueOnce(new Error('Sin conexión'));
+    await rowAction('Reactivar');
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo reactivar el usuario.');
+  });
+
+  it('muestra el estado de cada invitación, el rol, y "—" donde falta el teléfono o el legajo', async () => {
+    renderPeople([
+      person({
+        id: 'u3',
+        firstName: 'Luz',
+        lastName: 'Sosa',
+        status: 'invitation_pending',
+        invitationStatus: 'failed',
+      }),
+      person({
+        id: 'u4',
+        firstName: 'Iván',
+        lastName: 'Ruiz',
+        status: 'invitation_pending',
+        invitationStatus: null,
+      }),
+      person({
+        id: 'u5',
+        firstName: 'Sol',
+        lastName: 'Gil',
+        role: 'supervisor',
+        phone: null,
+        employeeNumber: null,
+      }),
+    ]);
+    // La tabla carga después: se espera a una fila (el filtro de estado también dice "Envío fallido").
+    const table = await screen.findByRole('table', { name: 'Personal' });
+    expect(await within(table).findByText('Luz Sosa')).toBeInTheDocument();
+    expect(within(table).getByText('Envío fallido')).toBeInTheDocument();
+    expect(within(table).getByText('Invitación enviada')).toBeInTheDocument();
+    const sol = within(table).getByText('Sol Gil').closest('tr');
+    if (!sol) throw new Error('Falta la fila de Sol');
+    expect(within(sol).getByText('Supervisor')).toBeInTheDocument();
+    expect(within(sol).getAllByText('—')).toHaveLength(2);
   });
 });
