@@ -38,9 +38,9 @@ function createFakeMap(): FakeMap {
   return map;
 }
 
-const mockMap = createFakeMap();
-// Compartido con el mock de useMap: un test puede quitar el mapa y lo restaura en afterEach.
-const mockMapRef: { current: FakeMap | undefined } = { current: mockMap };
+let mockMap: FakeMap;
+// Compartido con el mock de useMap: un test puede quitar el mapa y se restaura en el siguiente.
+const mockMapRef: { current: FakeMap | undefined } = { current: undefined };
 
 jest.mock('../mapa/base-map', () => ({
   BaseMap: jest.fn(({ children }: { children?: ReactNode }) => (
@@ -58,9 +58,28 @@ jest.mock('react-map-gl/maplibre', () => ({
   Layer: jest.fn(() => null),
 }));
 
-/** Evento de MapLibre o de react-map-gl armado a mano: no hay mapa real que lo emita. */
-function fakeEvent(value: unknown): never {
-  return value as never;
+type MapFeature = NonNullable<MapLayerMouseEvent['features']>[number];
+type MarkerClick = Parameters<NonNullable<MarkerProps['onClick']>>[0];
+type MarkerDrag = Parameters<NonNullable<MarkerProps['onDragEnd']>>[0];
+
+/** Clic o puntero sobre el mapa, con las líneas bajo el puntero: lo que el editor lee del evento. */
+function mapEvent(
+  lng: number,
+  lat: number,
+  features: Partial<MapFeature>[] = [],
+): MapLayerMouseEvent {
+  // MapLibre no emite eventos en jsdom: se arma solo la parte que el editor usa.
+  return { lngLat: { lng, lat }, features } as MapLayerMouseEvent;
+}
+
+/** Clic sobre un marcador: el editor frena su propagación y usa el evento original. */
+function markerClick(originalEvent: MouseEvent): MarkerClick {
+  return { originalEvent } as MarkerClick;
+}
+
+/** Fin de arrastre de un marcador: el editor toma la posición donde se soltó. */
+function markerDrag(lng: number, lat: number): MarkerDrag {
+  return { lngLat: { lng, lat } } as MarkerDrag;
 }
 
 const points: RouteEditorPoint[] = [
@@ -141,29 +160,47 @@ function markerAt(latitude: number, longitude: number): MarkerProps {
   return found[0];
 }
 
-const lineFeature = (leg: number, section: number) => [{ properties: { leg, section } }];
+const lineFeature = (leg: number, section: number): Partial<MapFeature>[] => [
+  { properties: { leg, section } },
+];
 
 class ResizeObserverStub {
   static instances: ResizeObserverStub[] = [];
   readonly observe = jest.fn();
   readonly disconnect = jest.fn();
-  constructor(readonly callback: () => void) {
+  readonly callback: () => void;
+  constructor(callback: () => void) {
+    this.callback = callback;
     ResizeObserverStub.instances.push(this);
   }
 }
 
+// Globales que un test reemplaza: al terminar vuelven a su valor (o desaparecen si no existían).
+const restores: (() => void)[] = [];
+function stubGlobal(target: object, key: string, value: unknown) {
+  const original = Object.getOwnPropertyDescriptor(target, key);
+  Object.defineProperty(target, key, { configurable: true, writable: true, value });
+  restores.push(() => {
+    if (original) Object.defineProperty(target, key, original);
+    else Reflect.deleteProperty(target, key);
+  });
+}
+
+beforeEach(() => {
+  mockMap = createFakeMap();
+  mockMapRef.current = mockMap;
+});
+
 afterEach(() => {
   jest.clearAllMocks();
-  mockMapRef.current = mockMap;
+  for (const restore of restores.splice(0).reverse()) restore();
   ResizeObserverStub.instances = [];
-  delete (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
-  delete (window as { matchMedia?: unknown }).matchMedia;
 });
 
 describe('RouteEditorView', () => {
   describe('encuadre', () => {
     it('en vista previa encuadra la ronda y la vuelve a encuadrar al cambiar de alto, hasta que alguien mueve el mapa', () => {
-      (globalThis as { ResizeObserver?: unknown }).ResizeObserver = ResizeObserverStub;
+      stubGlobal(globalThis, 'ResizeObserver', ResizeObserverStub);
       renderView();
       expect(mockMap.fitBounds).toHaveBeenCalledTimes(1);
       expect(mockMap.resize).toHaveBeenCalled();
@@ -258,15 +295,21 @@ describe('RouteEditorView', () => {
     });
 
     it('con movimiento reducido el mapa salta sin animar', () => {
-      window.matchMedia = jest.fn(() => ({ matches: true })) as unknown as typeof window.matchMedia;
+      stubGlobal(
+        window,
+        'matchMedia',
+        jest.fn(() => ({ matches: true })),
+      );
       renderView({ selection: { kind: 'point', id: 'b' }, onRouteChange: jest.fn() });
       expect(mockMap.easeTo).toHaveBeenCalledWith({ center: [-64.21, -31.41], duration: 0 });
     });
 
     it('si la preferencia no coincide, anima igual', () => {
-      window.matchMedia = jest.fn(() => ({
-        matches: false,
-      })) as unknown as typeof window.matchMedia;
+      stubGlobal(
+        window,
+        'matchMedia',
+        jest.fn(() => ({ matches: false })),
+      );
       renderView({ selection: { kind: 'point', id: 'b' }, onRouteChange: jest.fn() });
       expect(mockMap.easeTo).toHaveBeenCalledWith({ center: [-64.21, -31.41], duration: 300 });
     });
@@ -309,7 +352,7 @@ describe('RouteEditorView', () => {
       const event = new MouseEvent('click');
       const stop = jest.spyOn(event, 'stopPropagation');
       act(() => {
-        markerAt(-31.4, -64.2).onClick?.(fakeEvent({ originalEvent: event }));
+        markerAt(-31.4, -64.2).onClick?.(markerClick(event));
       });
       expect(stop).toHaveBeenCalled();
       expect(onPointClick).toHaveBeenCalledWith('a');
@@ -321,12 +364,7 @@ describe('RouteEditorView', () => {
       const onSelect = jest.fn();
       renderView({ onRouteChange: jest.fn(), onSelect });
       act(() => {
-        mapProps().onClick?.(
-          fakeEvent({
-            lngLat: { lng: -64.3, lat: -31.5 },
-            features: lineFeature(0, 0),
-          }),
-        );
+        mapProps().onClick?.(mapEvent(-64.3, -31.5, lineFeature(0, 0)));
       });
       expect(onSelect).toHaveBeenCalledWith({ kind: 'part', l: 0, s: 0 });
     });
@@ -340,12 +378,7 @@ describe('RouteEditorView', () => {
         selection: { kind: 'part', l: 0, s: 1 },
       });
       act(() => {
-        mapProps().onClick?.(
-          fakeEvent({
-            lngLat: { lng: -64.3, lat: -31.5 },
-            features: lineFeature(0, 1),
-          }),
-        );
+        mapProps().onClick?.(mapEvent(-64.3, -31.5, lineFeature(0, 1)));
       });
       expect(onAddVia).toHaveBeenCalledWith(0, 1, [-64.3, -31.5]);
     });
@@ -355,12 +388,7 @@ describe('RouteEditorView', () => {
       const onAddVia = jest.fn();
       renderView({ onSelect, onAddVia, selection: { kind: 'part', l: 0, s: 1 } });
       act(() => {
-        mapProps().onClick?.(
-          fakeEvent({
-            lngLat: { lng: -64.3, lat: -31.5 },
-            features: lineFeature(0, 1),
-          }),
-        );
+        mapProps().onClick?.(mapEvent(-64.3, -31.5, lineFeature(0, 1)));
       });
       expect(onAddVia).not.toHaveBeenCalled();
       expect(onSelect).toHaveBeenCalledWith({ kind: 'part', l: 0, s: 1 });
@@ -370,7 +398,7 @@ describe('RouteEditorView', () => {
       const onSelect = jest.fn();
       renderView({ onRouteChange: jest.fn(), onSelect });
       act(() => {
-        mapProps().onClick?.(fakeEvent({ lngLat: { lng: -64.3, lat: -31.5 }, features: [] }));
+        mapProps().onClick?.(mapEvent(-64.3, -31.5));
       });
       expect(onSelect).toHaveBeenCalledWith(null);
     });
@@ -378,10 +406,9 @@ describe('RouteEditorView', () => {
     it('una capa sin leg ni section cuenta como mapa vacío', () => {
       const onSelect = jest.fn();
       renderView({ onRouteChange: jest.fn(), onSelect });
-      const at = { lngLat: { lng: -64.3, lat: -31.5 } };
       act(() => {
-        mapProps().onClick?.(fakeEvent({ ...at, features: [{ properties: { leg: 0 } }] }));
-        mapProps().onClick?.(fakeEvent({ ...at, features: [{}] }));
+        mapProps().onClick?.(mapEvent(-64.3, -31.5, [{ properties: { leg: 0 } }]));
+        mapProps().onClick?.(mapEvent(-64.3, -31.5, [{}]));
       });
       expect(onSelect).toHaveBeenNthCalledWith(1, null);
       expect(onSelect).toHaveBeenNthCalledWith(2, null);
@@ -391,12 +418,7 @@ describe('RouteEditorView', () => {
       const onSelect = jest.fn();
       renderView({ onRouteChange: jest.fn(), onSelect, tool: 'chain' });
       act(() => {
-        mapProps().onClick?.(
-          fakeEvent({
-            lngLat: { lng: -64.3, lat: -31.5 },
-            features: lineFeature(0, 0),
-          }),
-        );
+        mapProps().onClick?.(mapEvent(-64.3, -31.5, lineFeature(0, 0)));
       });
       expect(onSelect).not.toHaveBeenCalled();
       expect(mapProps().interactiveLayerIds).toEqual([]);
@@ -405,14 +427,6 @@ describe('RouteEditorView', () => {
 
     it('en la vista previa el mapa no escucha el mouse', () => {
       renderView();
-      act(() => {
-        mapProps().onClick?.(
-          fakeEvent({
-            lngLat: { lng: -64.3, lat: -31.5 },
-            features: lineFeature(0, 0),
-          }),
-        );
-      });
       expect(mapProps().interactiveLayerIds).toEqual([]);
       expect(mapProps().cursor).toBeUndefined();
     });
@@ -421,11 +435,11 @@ describe('RouteEditorView', () => {
       renderView({ onRouteChange: jest.fn(), onSelect: jest.fn() });
       expect(mapProps().cursor).toBeUndefined();
       act(() => {
-        mapProps().onMouseEnter?.(fakeEvent({}));
+        mapProps().onMouseEnter?.(mapEvent(-64.3, -31.5));
       });
       expect(mapProps().cursor).toBe('pointer');
       act(() => {
-        mapProps().onMouseLeave?.(fakeEvent({}));
+        mapProps().onMouseLeave?.(mapEvent(-64.3, -31.5));
       });
       expect(mapProps().cursor).toBeUndefined();
     });
@@ -446,41 +460,24 @@ describe('RouteEditorView', () => {
       expect(ghost()).toBeNull();
 
       act(() => {
-        (move as (event: MapLayerMouseEvent) => void)(
-          fakeEvent({
-            lngLat: { lng: -64.3, lat: -31.5 },
-            features: lineFeature(0, 0),
-          }),
-        );
+        (move as (event: MapLayerMouseEvent) => void)(mapEvent(-64.3, -31.5, lineFeature(0, 0)));
       });
       expect(ghost()).not.toBeNull();
       expect(jest.mocked(Marker).mock.calls.some(([p]) => p.latitude === -31.5)).toBe(true);
 
       // Sobre otra parte, el punto fantasma se borra.
       act(() => {
-        (move as (event: MapLayerMouseEvent) => void)(
-          fakeEvent({
-            lngLat: { lng: -64.3, lat: -31.5 },
-            features: lineFeature(0, 1),
-          }),
-        );
+        (move as (event: MapLayerMouseEvent) => void)(mapEvent(-64.3, -31.5, lineFeature(0, 1)));
       });
       expect(ghost()).toBeNull();
 
       act(() => {
-        (move as (event: MapLayerMouseEvent) => void)(
-          fakeEvent({ lngLat: { lng: -64.3, lat: -31.5 }, features: [] }),
-        );
+        (move as (event: MapLayerMouseEvent) => void)(mapEvent(-64.3, -31.5));
       });
       expect(ghost()).toBeNull();
 
       act(() => {
-        (move as (event: MapLayerMouseEvent) => void)(
-          fakeEvent({
-            lngLat: { lng: -64.3, lat: -31.5 },
-            features: lineFeature(0, 0),
-          }),
-        );
+        (move as (event: MapLayerMouseEvent) => void)(mapEvent(-64.3, -31.5, lineFeature(0, 0)));
         (leave as () => void)();
       });
       expect(ghost()).toBeNull();
@@ -536,7 +533,7 @@ describe('RouteEditorView', () => {
       renderView({ onRouteChange: jest.fn(), onSelect });
       const event = new MouseEvent('click');
       act(() => {
-        markerAt(-31.405, -64.205).onClick?.(fakeEvent({ originalEvent: event }));
+        markerAt(-31.405, -64.205).onClick?.(markerClick(event));
       });
       expect(onSelect).toHaveBeenCalledWith({ kind: 'waypoint', l: 0, k: 0 });
     });
@@ -545,7 +542,7 @@ describe('RouteEditorView', () => {
       const onRouteChange = jest.fn();
       renderView({ onRouteChange });
       act(() => {
-        markerAt(-31.405, -64.205).onDragEnd?.(fakeEvent({ lngLat: { lng: -64.3, lat: -31.5 } }));
+        markerAt(-31.405, -64.205).onDragEnd?.(markerDrag(-64.3, -31.5));
       });
       expect(onRouteChange).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -591,12 +588,11 @@ describe('RouteEditorView', () => {
     });
 
     it('en la vista previa se ve como cambio de modo y no responde al arrastre', () => {
-      const onRouteChange = jest.fn();
       renderView();
       const mark = screen.getByTitle('Cambio de modo');
       expect(mark).not.toHaveClass('cursor-grab');
-      fireEvent.contextMenu(mark);
-      expect(onRouteChange).not.toHaveBeenCalled();
+      // Sin edición el clic derecho no quita nada: solo se suprime el menú del navegador.
+      expect(fireEvent.contextMenu(mark)).toBe(false);
       expect(markerAt(-31.405, -64.205).draggable).toBe(false);
     });
 
@@ -619,7 +615,7 @@ describe('RouteEditorView', () => {
       renderView({ onRouteChange: jest.fn(), onSelect });
       const event = new MouseEvent('click');
       act(() => {
-        markerAt(-31.407, -64.207).onClick?.(fakeEvent({ originalEvent: event }));
+        markerAt(-31.407, -64.207).onClick?.(markerClick(event));
       });
       expect(onSelect).toHaveBeenCalledWith({ kind: 'via', l: 0, s: 1, i: 0 });
     });
@@ -628,7 +624,7 @@ describe('RouteEditorView', () => {
       const onRouteChange = jest.fn();
       renderView({ onRouteChange });
       act(() => {
-        markerAt(-31.407, -64.207).onDragEnd?.(fakeEvent({ lngLat: { lng: -64.3, lat: -31.5 } }));
+        markerAt(-31.407, -64.207).onDragEnd?.(markerDrag(-64.3, -31.5));
       });
       expect(onRouteChange).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -655,7 +651,7 @@ describe('RouteEditorView', () => {
       renderView();
       const via = screen.getByTitle('Punto de guía');
       expect(via).not.toHaveClass('cursor-grab');
-      fireEvent.contextMenu(via);
+      expect(fireEvent.contextMenu(via)).toBe(false);
       expect(markerAt(-31.407, -64.207).draggable).toBe(false);
     });
 

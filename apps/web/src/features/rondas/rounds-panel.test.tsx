@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { UserRole } from '@garita/shared';
 import { renderWithQueryClient } from '@/test/render';
 import { ApiError, apiGet, apiPatch, apiPost } from '@/lib/api-client';
 import { useAuth } from '../auth/auth-context';
@@ -24,9 +25,7 @@ function setup() {
     .mockReturnValue({ user: { role: 'admin' }, loading: false } as ReturnType<typeof useAuth>);
   jest
     .mocked(apiGet)
-    .mockImplementation((path: string) =>
-      Promise.resolve((path.includes('puntos') ? points : []) as never),
-    );
+    .mockImplementation((path: string) => Promise.resolve(path.includes('puntos') ? points : []));
   return renderWithQueryClient(<RoundsPanel site={site} />);
 }
 /** Abre el editor de una ronda nueva. */
@@ -37,12 +36,15 @@ async function openNew() {
   return view;
 }
 
-describe('RoundsPanel', () => {
-  // Las llamadas de un test no cuentan en el siguiente, aunque un expect falle a mitad.
-  afterEach(() => {
-    jest.clearAllMocks();
-  });
+// Las llamadas de un test no cuentan en el siguiente, aunque un expect falle a mitad.
+afterEach(() => {
+  jest.clearAllMocks();
+  // Un *Once sin consumir no pasa al siguiente test; la API vuelve a su respuesta por defecto.
+  jest.mocked(apiPost).mockReset().mockResolvedValue({ id: 'round-1' });
+  jest.mocked(apiPatch).mockReset().mockResolvedValue({ id: 'round-1' });
+});
 
+describe('RoundsPanel', () => {
   it('elige la ronda del mapa y la da de baja desde su menú con confirmación', async () => {
     const version = (ids: string[]) => ({
       frequencyMinutes: 120,
@@ -62,7 +64,7 @@ describe('RoundsPanel', () => {
     jest
       .mocked(apiGet)
       .mockImplementation((path: string) =>
-        Promise.resolve((path.includes('puntos') ? points : rounds) as never),
+        Promise.resolve(path.includes('puntos') ? points : rounds),
       );
     renderWithQueryClient(<RoundsPanel site={site} />);
     const user = userEvent.setup();
@@ -402,7 +404,7 @@ describe('RoundsPanel', () => {
     jest
       .mocked(apiGet)
       .mockImplementation((path: string) =>
-        Promise.resolve((path.includes('puntos') ? points : rounds) as never),
+        Promise.resolve(path.includes('puntos') ? points : rounds),
       );
     renderWithQueryClient(<RoundsPanel site={site} />);
     const user = userEvent.setup();
@@ -476,7 +478,7 @@ describe('RoundsPanel', () => {
     jest
       .mocked(apiGet)
       .mockImplementation((path: string) =>
-        Promise.resolve((path.includes('puntos') ? points : rounds) as never),
+        Promise.resolve(path.includes('puntos') ? points : rounds),
       );
     renderWithQueryClient(<RoundsPanel site={site} />);
     const user = userEvent.setup();
@@ -514,7 +516,7 @@ describe('RoundsPanel', () => {
     jest
       .mocked(apiGet)
       .mockImplementation((path: string) =>
-        Promise.resolve((path.includes('puntos') ? points : rounds) as never),
+        Promise.resolve(path.includes('puntos') ? points : rounds),
       );
     jest
       .mocked(apiPatch)
@@ -569,7 +571,7 @@ describe('RoundsPanel', () => {
     jest
       .mocked(apiGet)
       .mockImplementation((path: string) =>
-        Promise.resolve((path.includes('puntos') ? points : rounds) as never),
+        Promise.resolve(path.includes('puntos') ? points : rounds),
       );
     jest
       .mocked(apiPatch)
@@ -632,7 +634,7 @@ describe('RoundsPanel', () => {
     jest
       .mocked(apiGet)
       .mockImplementation((path: string) =>
-        Promise.resolve((path.includes('puntos') ? points : rounds) as never),
+        Promise.resolve(path.includes('puntos') ? points : rounds),
       );
     jest.mocked(apiPatch).mockRejectedValueOnce(
       new ApiError('422', 422, {
@@ -677,7 +679,7 @@ describe('RoundsPanel', () => {
     jest
       .mocked(apiGet)
       .mockImplementation((path: string) =>
-        Promise.resolve((path.includes('puntos') ? points : rounds) as never),
+        Promise.resolve(path.includes('puntos') ? points : rounds),
       );
     renderWithQueryClient(<RoundsPanel site={site} />);
     const user = userEvent.setup();
@@ -721,7 +723,7 @@ describe('RoundsPanel', () => {
     jest
       .mocked(apiGet)
       .mockImplementation((path: string) =>
-        Promise.resolve((path.includes('puntos') ? points : rounds) as never),
+        Promise.resolve(path.includes('puntos') ? points : rounds),
       );
     renderWithQueryClient(<RoundsPanel site={site} />);
     const user = userEvent.setup();
@@ -810,7 +812,7 @@ describe('RoundsPanel', () => {
     jest
       .mocked(apiGet)
       .mockImplementation((path: string) =>
-        Promise.resolve((path.includes('puntos') ? points : rounds) as never),
+        Promise.resolve(path.includes('puntos') ? points : rounds),
       );
     renderWithQueryClient(<RoundsPanel site={site} />);
     const user = userEvent.setup();
@@ -845,7 +847,7 @@ describe('RoundsPanel: permisos, carga y casos sin recorrido', () => {
   };
 
   function mount(options: {
-    role?: string;
+    role?: UserRole;
     status?: 'active' | 'inactive';
     rounds?: unknown;
     roundsError?: boolean;
@@ -860,9 +862,9 @@ describe('RoundsPanel: permisos, carga y casos sin recorrido', () => {
       if (path.includes('puntos'))
         return options.points === undefined
           ? Promise.resolve(points)
-          : Promise.resolve(options.points as never);
+          : Promise.resolve(options.points);
       if (options.roundsError) return Promise.reject(new ApiError('falla', 500));
-      return Promise.resolve((options.rounds ?? []) as never);
+      return Promise.resolve(options.rounds ?? []);
     });
     return renderWithQueryClient(
       <RoundsPanel site={{ id: 'site-1', status: options.status ?? 'active' }} />,
@@ -870,7 +872,7 @@ describe('RoundsPanel: permisos, carga y casos sin recorrido', () => {
   }
 
   it('sin permiso de escritura no ofrece crear rondas', async () => {
-    mount({ role: 'cliente', rounds: [] });
+    mount({ role: 'client', rounds: [] });
     expect(await screen.findByText('Todavía no hay rondas')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Nueva ronda' })).not.toBeInTheDocument();
   });
@@ -921,7 +923,17 @@ describe('RoundsPanel: permisos, carga y casos sin recorrido', () => {
     );
   });
 
-  it('ronda con varias ventanas dice el plural y con un punto, el singular', async () => {
+  it('con un solo punto, la ronda dice el singular', async () => {
+    mount({
+      rounds: [{ id: 'r1', name: 'Perimetral', status: 'active', currentVersion: version }],
+    });
+    const list = await screen.findByRole('list', { name: 'Rondas del predio' });
+    expect(within(list).getByRole('button', { name: /^Perimetral/ })).toHaveTextContent(
+      '1 punto · Sin recorrido',
+    );
+  });
+
+  it('ronda con varias ventanas y dos puntos dice ambos en plural', async () => {
     mount({
       rounds: [
         {
@@ -986,5 +998,10 @@ describe('RoundsPanel: permisos, carga y casos sin recorrido', () => {
     expect(
       await screen.findByText('No se pudo dar de baja la ronda. Intentá de nuevo.'),
     ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('list', { name: 'Rondas del predio' })).getByRole('button', {
+        name: /^Perimetral/,
+      }),
+    ).not.toHaveTextContent('Inactiva');
   });
 });

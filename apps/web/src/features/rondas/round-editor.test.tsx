@@ -115,6 +115,10 @@ async function sumar(user: ReturnType<typeof userEvent.setup>, ...names: string[
 
 afterEach(() => {
   jest.clearAllMocks();
+  // Un *Once sin consumir no pasa al siguiente test; la API vuelve a su respuesta por defecto.
+  jest.mocked(apiPost).mockReset().mockResolvedValue({ id: 'round-1' });
+  jest.mocked(apiPatch).mockReset().mockResolvedValue({ id: 'round-1' });
+  jest.restoreAllMocks();
 });
 
 describe('RoundEditor', () => {
@@ -159,7 +163,7 @@ describe('RoundEditor', () => {
   });
 
   describe('edición', () => {
-    it('edita una ronda con su recorrido guardado y avisa los turnos que alcanza', () => {
+    it('edita una ronda con su recorrido guardado', () => {
       renderEditor({
         round: editRound({ route: savedRoute() }),
       });
@@ -192,7 +196,9 @@ describe('RoundEditor', () => {
 
     it('si el recorrido guardado coincide, no hay avisos de movimiento', () => {
       renderEditor({ round: editRound({ route: savedRoute() }) });
-      expect(screen.queryByText(/Se movió un punto de control/)).not.toBeInTheDocument();
+      expect(screen.getByRole('list', { name: 'Orden de puntos' })).not.toHaveTextContent(
+        'se movió un punto',
+      );
     });
 
     it('si el recorrido guardado no es válido se arma de nuevo por defecto', () => {
@@ -200,10 +206,20 @@ describe('RoundEditor', () => {
       expect(mapProps().route.legs).toHaveLength(2);
     });
 
-    it('si el recorrido es de otra cantidad de puntos, no se reutiliza', () => {
+    it('si el recorrido guardado es de otra cantidad de puntos, el primer tramo conserva lo guardado', () => {
+      // Primer tramo por trazo libre: si se descartara el recorrido guardado, volvería a «streets».
+      const saved = savedRoute();
+      const manualFirst: RoundRoute = {
+        ...saved,
+        legs: saved.legs.map((leg, l) =>
+          l === 0
+            ? { ...leg, sections: leg.sections.map((s) => ({ ...s, mode: 'manual' as const })) }
+            : leg,
+        ),
+      };
       renderEditor({
         round: editRound({
-          route: savedRoute(),
+          route: manualFirst,
           checkpoints: [
             { checkpoint: { id: 'p1', name: 'Portón' } },
             { checkpoint: { id: 'p2', name: 'Depósito' } },
@@ -212,6 +228,7 @@ describe('RoundEditor', () => {
         }),
       });
       expect(mapProps().route.legs).toHaveLength(3);
+      expect(mapProps().route.legs[0]?.sections[0]?.mode).toBe('manual');
     });
 
     it('la velocidad guardada se muestra en el campo', () => {
@@ -310,8 +327,11 @@ describe('RoundEditor', () => {
       const dialog = document.createElement('div');
       dialog.setAttribute('role', 'dialog');
       document.body.append(dialog);
-      fireEvent.keyDown(document.body, { key: 'e' });
-      dialog.remove();
+      try {
+        fireEvent.keyDown(document.body, { key: 'e' });
+      } finally {
+        dialog.remove();
+      }
       expect(mapProps().tool).toBe('select');
     });
 
@@ -433,15 +453,18 @@ describe('RoundEditor', () => {
       );
     });
 
-    it('elegir un punto de guía desde el mapa abre su tramo en la lista', () => {
+    it('elegir un punto de guía desde el mapa despliega su tramo en la lista', async () => {
       renderEditor({ round: editRound() });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: 'Tramos' }));
+      const leg = screen.getByRole('button', { name: /^Tramo 1 → 2/ });
+      await user.click(leg);
+      expect(leg).toHaveAttribute('aria-expanded', 'false');
       onMap((props) => {
         props.onAddVia?.(0, 0, [-64.2005, -31.4005]);
       });
-      onMap((props) => {
-        props.onSelect?.(null);
-      });
-      expect(mapProps().selection).toBeNull();
+      expect(leg).toHaveAttribute('aria-expanded', 'true');
+      expect(mapProps().selection).toEqual({ kind: 'via', l: 0, s: 0, i: 0 });
     });
   });
 
@@ -494,10 +517,12 @@ describe('RoundEditor', () => {
       const user = userEvent.setup();
       await user.click(screen.getByRole('button', { name: 'Calcular por calles' }));
       await user.selectOptions(screen.getByRole('combobox', { name: 'Velocidad' }), 'vehicle');
-      await act(async () => {
+      expect(screen.getByRole('button', { name: 'Calculando…' })).toBeInTheDocument();
+      act(() => {
         resolve(previewResponse());
-        await Promise.resolve();
       });
+      // El botón vuelve a su texto cuando la mutación ya corrió sus callbacks.
+      await screen.findByRole('button', { name: 'Calcular por calles' });
       expect(screen.queryByText(/Se calcularon las/)).not.toBeInTheDocument();
     });
 
@@ -512,10 +537,11 @@ describe('RoundEditor', () => {
       const user = userEvent.setup();
       await user.click(screen.getByRole('button', { name: 'Calcular por calles' }));
       await user.selectOptions(screen.getByRole('combobox', { name: 'Velocidad' }), 'bicycle');
-      await act(async () => {
+      expect(screen.getByRole('button', { name: 'Calculando…' })).toBeInTheDocument();
+      act(() => {
         reject(new Error('caído'));
-        await Promise.resolve();
       });
+      await screen.findByRole('button', { name: 'Calcular por calles' });
       expect(screen.queryByText(/No se pudo calcular el recorrido/)).not.toBeInTheDocument();
     });
 
@@ -613,7 +639,7 @@ describe('RoundEditor', () => {
       );
     });
 
-    it('turnos sin ventanas singulares: el aviso con un solo turno que no tiene lista extra', async () => {
+    it('turnos que cortan una vuelta en singular: el aviso con un solo turno no lista más', async () => {
       jest.mocked(apiPatch).mockRejectedValueOnce(
         new ApiError('422', 422, {
           code: 'SHIFTS_MISALIGNED',
@@ -639,7 +665,8 @@ describe('RoundEditor', () => {
       await userEvent.setup().click(screen.getByRole('button', { name: 'Guardar' }));
       const alert = await screen.findByRole('alert', { name: 'Errores del formulario' });
       expect(within(alert).getByText('Sumá al menos un punto a la ronda.')).toBeInTheDocument();
-      expect(alert.querySelectorAll('p')).toHaveLength(2);
+      // Dos errores: los dos se listan (el del nombre lo pone zod, por eso se cuentan los párrafos).
+      expect(within(alert).getAllByText(/./, { selector: 'p' })).toHaveLength(2);
     });
 
     it('un error de puntos se muestra junto al listado de Orden', async () => {

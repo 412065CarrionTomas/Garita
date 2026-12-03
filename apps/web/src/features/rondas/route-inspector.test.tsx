@@ -166,9 +166,10 @@ describe('RouteInspector', () => {
         ],
       },
     );
-    expect(
-      screen.getByText(/Falló: No hay camino por calles entre esos puntos/),
-    ).toBeInTheDocument();
+    const status = screen.getByText(/Falló: No hay camino por calles entre esos puntos/);
+    expect(status).toBeInTheDocument();
+    // La alerta visual es el color de advertencia del estado (el icono es decorativo).
+    expect(status).toHaveClass('text-warning');
   });
 
   it('una parte guardada recta avisa que se movió un punto desde que se trazó', () => {
@@ -198,7 +199,7 @@ describe('RouteInspector', () => {
         meters: [[80]],
       },
     );
-    expect(screen.getByText(/Tramo 1 → 2 · 80 m/)).toBeInTheDocument();
+    expect(screen.getByText(/^Tramo 1 → 2 · 80 m$/)).toBeInTheDocument();
     expect(screen.getByText('Sin calcular.')).toBeInTheDocument();
   });
 
