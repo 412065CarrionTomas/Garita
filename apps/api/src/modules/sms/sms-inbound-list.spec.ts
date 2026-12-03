@@ -91,4 +91,50 @@ describe('SmsInboundService.list', () => {
       resumen: { valid: 4, unverified: 2, unknown: 1 },
     });
   });
+
+  it('ordena por estado, cuenta solo el estado pedido y resuelve remitentes sin alerta', async () => {
+    db.smsInbound.findMany.mockResolvedValue([
+      row('sin-turno', null, '2026-11-20T10:00:00Z'),
+      row('turno-tardio', 'shift-2', '2026-11-20T09:00:00Z'),
+      row('sin-guardia', 'shift-3', '2026-11-20T12:00:00Z'),
+      row('turno-borrado', 'shift-gone', '2026-11-20T12:30:00Z'),
+    ]);
+    for (const n of [4, 2, 2]) db.smsInbound.count.mockResolvedValueOnce(n);
+    db.shift.findMany.mockResolvedValue([
+      {
+        id: 'shift-2',
+        site: { name: 'Predio Sur' },
+        // La asignación llegó después del SMS: vale la primera del turno.
+        assignments: [{ guardId: 'g-late', createdAt: at('2026-11-21T08:00:00Z') }],
+      },
+      {
+        id: 'shift-3',
+        site: { name: 'Predio Oeste' },
+        assignments: [{ guardId: null, createdAt: at('2026-11-19T08:00:00Z') }],
+      },
+    ]);
+    db.user.findMany.mockResolvedValue([{ id: 'g-late', firstName: 'Caro', lastName: 'Ruiz' }]);
+
+    const page = await service.list({
+      estado: 'unknown',
+      orden: 'estado',
+      sentido: 'asc',
+      pagina: 1,
+      porPagina: 10,
+    });
+
+    const args = (db.smsInbound.findMany.mock.calls as unknown[][]).at(-1)?.[0] as {
+      where: { result: string };
+      orderBy: object[];
+    };
+    expect(args.where.result).toBe('unknown');
+    expect(args.orderBy[0]).toEqual({ result: 'asc' });
+    expect(page.total).toBe(2);
+    expect(page.items.map((item) => item.sender)).toEqual([
+      null,
+      { guardName: 'Caro Ruiz', siteName: 'Predio Sur' },
+      { guardName: null, siteName: 'Predio Oeste' },
+      null,
+    ]);
+  });
 });

@@ -115,3 +115,80 @@ describe('NotificationsProcessor', () => {
     expect(JSON.stringify(send.mock.calls[0])).not.toMatch(/Predio|Calle|Pedro/);
   });
 });
+
+describe('NotificationsProcessor, entrega y errores de FCM', () => {
+  const activeUsers = jest.fn();
+  const findDevices = jest.fn();
+  const deleteDevices = jest.fn();
+  const send = jest.fn();
+  const processor = new NotificationsProcessor(
+    {
+      systemPrisma: {
+        user: { findMany: activeUsers },
+        notificationDevice: { findMany: findDevices, deleteMany: deleteDevices },
+      },
+    } as never,
+    { sendEachForMulticast: send },
+    { get: () => 'https://panel.garita.example' } as never,
+  );
+  const jobWith = (payload: Record<string, unknown>) =>
+    ({
+      data: { companyId: 'company-1', userIds: ['supervisor-1'], payload },
+    }) as Parameters<typeof processor.process>[0];
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    activeUsers.mockResolvedValue([{ id: 'supervisor-1' }]);
+    findDevices.mockResolvedValue([{ token: 'token-1', kind: 'web' }]);
+    deleteDevices.mockResolvedValue({ count: 1 });
+  });
+
+  it('quita el token que FCM marca como argumento inválido', async () => {
+    send.mockResolvedValue({
+      successCount: 0,
+      failureCount: 1,
+      responses: [{ success: false, error: { code: 'messaging/invalid-argument' } }],
+    });
+
+    await processor.process(jobWith({ kind: 'round_missed', link: '/rondas/1' }));
+
+    expect(deleteDevices).toHaveBeenCalledWith({ where: { token: { in: ['token-1'] } } });
+  });
+
+  it('un fallo transitorio de FCM reintenta el trabajo con el código de error', async () => {
+    send.mockResolvedValue({
+      successCount: 0,
+      failureCount: 2,
+      responses: [
+        { success: false, error: { code: 'messaging/internal-error' } },
+        { success: false },
+      ],
+    });
+    findDevices.mockResolvedValue([
+      { token: 'token-1', kind: 'web' },
+      { token: 'token-2', kind: 'web' },
+    ]);
+
+    await expect(
+      processor.process(jobWith({ kind: 'round_missed', link: '/rondas/1' })),
+    ).rejects.toThrow('FCM transient delivery failure: messaging/internal-error,unknown');
+    expect(deleteDevices).not.toHaveBeenCalled();
+  });
+
+  it('no envía un enlace que salga del origen del panel', async () => {
+    await expect(
+      processor.process(jobWith({ kind: 'round_missed', link: '//otro.example/rondas/1' })),
+    ).rejects.toThrow('Notification link must stay on the panel origin');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('sin cuerpo ni nombre de predio el aviso sale solo con título', async () => {
+    send.mockResolvedValue({ successCount: 1, failureCount: 0, responses: [{ success: true }] });
+
+    await processor.process(jobWith({ kind: 'round_missed', link: '/rondas/2' }));
+
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ notification: { title: 'Ronda incumplida' } }),
+    );
+  });
+});

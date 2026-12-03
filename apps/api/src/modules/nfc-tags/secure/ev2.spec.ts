@@ -1,6 +1,7 @@
 import { aesBlock, aesCbc } from './crypto';
 import {
   FACTORY_KEY,
+  apdu,
   changeKey,
   authContinue,
   authFirst,
@@ -83,3 +84,66 @@ it.each([Buffer.alloc(16), Buffer.from('F3847D627727ED3BC9C4CC050489B966', 'hex'
     expect(plain.subarray(16, 21).toString('hex').toUpperCase()).toBe('01789DFADC');
   },
 );
+
+describe('EV2 ramas de validación y de sesión', () => {
+  const state = { rndA: '00'.repeat(16), rndB: '11'.repeat(16), ti: '01020304' };
+
+  it('rechaza datos de APDU que no caben en un solo comando', () => {
+    expect(() => apdu(0xaf, Buffer.alloc(256))).toThrow('APDU demasiado largo');
+  });
+
+  it('rechaza una respuesta de primera autenticación con otra longitud o sin el estado 91AF', () => {
+    expect(() => authContinue(Buffer.alloc(10), FACTORY_KEY)).toThrow(
+      'Respuesta de autenticación inválida',
+    );
+    expect(() => authContinue(Buffer.alloc(18), FACTORY_KEY)).toThrow(
+      'Respuesta de autenticación inválida',
+    );
+  });
+
+  it('rechaza la respuesta final con otra longitud o sin el estado 9100', () => {
+    expect(() => finishAuth(Buffer.alloc(10), FACTORY_KEY, state)).toThrow(
+      'Respuesta final de autenticación inválida',
+    );
+    expect(() => finishAuth(Buffer.alloc(34), FACTORY_KEY, state)).toThrow(
+      'Respuesta final de autenticación inválida',
+    );
+  });
+
+  it('rellena con ceros cuando los nonces de sesión son más cortos', () => {
+    const keys = sessionKeys(FACTORY_KEY, { rndA: 'aa', rndB: 'bb', ti: undefined });
+    expect(keys.enc).toHaveLength(16);
+    expect(keys.mac).toHaveLength(16);
+  });
+
+  it('no envía un comando seguro sin sesión autenticada', () => {
+    expect(() =>
+      fullCommand(
+        0x0f,
+        Buffer.from([0]),
+        Buffer.alloc(0),
+        0,
+        { rndA: state.rndA, rndB: state.rndB },
+        FACTORY_KEY,
+      ),
+    ).toThrow('Sesión no autenticada');
+  });
+
+  it('rechaza una respuesta segura sin sesión, con otra longitud o con estado distinto de 9100', () => {
+    const response = Buffer.alloc(10);
+    expect(() => {
+      checkFullResponse(response, 0, { rndA: state.rndA, rndB: state.rndB }, FACTORY_KEY);
+    }).toThrow('Respuesta segura inválida');
+    expect(() => {
+      checkFullResponse(Buffer.alloc(8), 0, state, FACTORY_KEY);
+    }).toThrow('Respuesta segura inválida');
+    expect(() => {
+      checkFullResponse(Buffer.alloc(10), 0, state, FACTORY_KEY);
+    }).toThrow('Respuesta segura inválida');
+  });
+
+  it('cambia la clave de aplicación sin enmascarar, usando la clave anterior en cero', () => {
+    const command = changeKey(0, Buffer.alloc(16, 1), 1, 0, state, FACTORY_KEY, Buffer.alloc(0));
+    expect(command.startsWith('90C4')).toBe(true);
+  });
+});

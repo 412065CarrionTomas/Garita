@@ -1,4 +1,5 @@
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, Logger } from '@nestjs/common';
+import { Prisma } from '../../generated/prisma/client';
 import { UsersService } from './users.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { TenantResourceService } from '../auth/tenant-resource.service';
@@ -177,4 +178,340 @@ describe('UsersService invitation lifecycle', () => {
       expect(db.invitation.create).not.toHaveBeenCalled();
     },
   );
+});
+
+describe('UsersService ramas de alta, baja, reactivación y canje', () => {
+  const now = new Date('2026-12-02T12:00:00Z');
+  const guard = {
+    id: 'user',
+    firebaseUid: 'uid',
+    companyId: 'company',
+    role: 'guard',
+    status: 'active',
+    clientId: null,
+    email: 'ana@example.com',
+    firstName: 'Ana',
+    lastName: 'Ruiz',
+  };
+  // Sin teléfono a propósito: el servicio solo lo guarda si viene en el input.
+  const baseInput = {
+    role: 'guard' as const,
+    email: 'nuevo@example.com',
+    firstName: 'Lucas',
+    lastName: 'Fernández',
+  } as unknown as Parameters<UsersService['create']>[0];
+
+  function dbFactory() {
+    return {
+      user: {
+        findUniqueOrThrow: jest.fn().mockResolvedValue(guard),
+        findFirst: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([]),
+        count: jest.fn().mockResolvedValue(0),
+        update: jest.fn().mockResolvedValue(guard),
+        create: jest.fn().mockResolvedValue({ id: 'new', invitations: [{ id: 'inv-1' }] }),
+      },
+      invitation: {
+        count: jest.fn().mockResolvedValue(0),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+        create: jest.fn().mockResolvedValue({ id: 'inv-2' }),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      client: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findUniqueOrThrow: jest.fn().mockResolvedValue({ status: 'active' }),
+      },
+      shift: { findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },
+      shiftAssignment: {
+        findMany: jest.fn().mockResolvedValue([]),
+        updateMany: jest.fn(),
+        create: jest.fn(),
+      },
+      notificationDevice: { deleteMany: jest.fn() },
+    };
+  }
+
+  function build(db = dbFactory()) {
+    const tx = { ...db };
+    const systemDb = {
+      user: { findFirst: jest.fn().mockResolvedValue(null), update: jest.fn() },
+      invitation: { findUnique: jest.fn() },
+    };
+    const firebase = {
+      setDisabled: jest.fn().mockResolvedValue(undefined),
+      revokeRefreshTokens: jest.fn().mockResolvedValue(undefined),
+      createDisabledUser: jest.fn().mockResolvedValue({ uid: 'new-uid' }),
+      deleteUser: jest.fn().mockResolvedValue(undefined),
+      generatePasswordResetLink: jest.fn().mockResolvedValue('https://reset.example'),
+    };
+    const mailer = { sendInvitation: jest.fn().mockResolvedValue({ id: 'msg-1' }) };
+    const shiftExecution = { findInProgressForGuard: jest.fn().mockResolvedValue(null) };
+    const account = { assertGuardSlot: jest.fn().mockResolvedValue(undefined) };
+    const weekly = { deriveForGuard: jest.fn().mockResolvedValue(undefined) };
+    const service = new UsersService(
+      {
+        tenantPrisma: { ...tx, $transaction: (run: (t: typeof tx) => Promise<unknown>) => run(tx) },
+        systemPrisma: systemDb,
+      } as unknown as PrismaService,
+      {
+        findOwnedOrThrow: jest.fn().mockResolvedValue(undefined),
+      } as unknown as TenantResourceService,
+      firebase as unknown as FirebaseIdentityProvider,
+      mailer as unknown as ResendInvitationMailer,
+      { get: () => 'https://app.example' } as unknown as ConfigService<Env, true>,
+      { now: () => now },
+      weekly,
+      shiftExecution as unknown as ShiftExecutionService,
+      account as never,
+    );
+    const detail = jest.spyOn(service, 'detail').mockResolvedValue({} as never);
+    return { service, db, systemDb, firebase, mailer, shiftExecution, weekly, detail };
+  }
+
+  it('ordena el listado por legajo y por rol', async () => {
+    const { service, db } = build();
+
+    await service.list({ orden: 'legajo', sentido: 'asc', pagina: 1, porPagina: 10 });
+    await service.list({ orden: 'rol', sentido: 'desc', pagina: 1, porPagina: 10 });
+
+    const orderBy = (call: number) =>
+      ((db.user.findMany.mock.calls as unknown[][])[call]?.[0] as { orderBy: object[] }).orderBy;
+    expect(orderBy(0)[0]).toEqual({ employeeNumber: { sort: 'asc', nulls: 'last' } });
+    expect(orderBy(1)[0]).toEqual({ role: 'desc' });
+  });
+
+  it('crea un vigilador aunque el alta llegue con el cliente vacío', async () => {
+    const { service, firebase, detail } = build();
+
+    await service.create({ ...baseInput, clientId: undefined } as never, 'admin', 'company');
+
+    expect(firebase.createDisabledUser).toHaveBeenCalledWith('nuevo@example.com');
+    expect(detail).toHaveBeenCalledWith('new');
+  });
+
+  it('un correo ya usado en otra empresa no se da de alta', async () => {
+    const { service, systemDb, firebase } = build();
+    systemDb.user.findFirst.mockResolvedValueOnce({ id: 'otro' });
+
+    await expect(service.create(baseInput, 'admin', 'company')).rejects.toThrow(
+      'Ese correo ya está en uso',
+    );
+    expect(firebase.createDisabledUser).not.toHaveBeenCalled();
+  });
+
+  it('si Firebase ya tiene el correo, responde conflicto', async () => {
+    const { service, firebase } = build();
+    firebase.createDisabledUser.mockRejectedValueOnce({ code: 'auth/email-already-exists' });
+
+    await expect(service.create(baseInput, 'admin', 'company')).rejects.toThrow(
+      'Ese correo ya está en uso',
+    );
+  });
+
+  it('otro error de Firebase se propaga', async () => {
+    const { service, firebase } = build();
+    firebase.createDisabledUser.mockRejectedValueOnce(new Error('firebase caído'));
+
+    await expect(service.create(baseInput, 'admin', 'company')).rejects.toThrow('firebase caído');
+  });
+
+  it('un cliente dado de baja no admite nuevos usuarios y se borra la cuenta de Firebase', async () => {
+    const db = dbFactory();
+    db.client.updateMany.mockResolvedValueOnce({ count: 0 });
+    const { service, firebase } = build(db);
+
+    await expect(
+      service.create({ ...baseInput, role: 'client', clientId: 'c1' } as never, 'admin', 'company'),
+    ).rejects.toThrow('El cliente está dado de baja');
+    expect(firebase.deleteUser).toHaveBeenCalledWith('new-uid');
+  });
+
+  it('un correo repetido al guardar responde conflicto aunque la limpieza de Firebase falle con un error', async () => {
+    const db = dbFactory();
+    db.user.create.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('duplicado', {
+        code: 'P2002',
+        clientVersion: '7.0.0',
+      }),
+    );
+    const { service, firebase } = build(db);
+    firebase.deleteUser.mockRejectedValueOnce(new Error('borrado fallido'));
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+    await expect(service.create(baseInput, 'admin', 'company')).rejects.toThrow(
+      'Ese correo ya está en uso',
+    );
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'personnel_firebase_cleanup_failed',
+        error: 'borrado fallido',
+      }),
+    );
+    error.mockRestore();
+  });
+
+  it('la limpieza de Firebase que falla sin un Error se registra como desconocida', async () => {
+    const db = dbFactory();
+    db.user.create.mockRejectedValueOnce(new Error('disco lleno'));
+    const { service, firebase } = build(db);
+    firebase.deleteUser.mockRejectedValueOnce('raro');
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+    await expect(service.create(baseInput, 'admin', 'company')).rejects.toThrow('disco lleno');
+    expect(error).toHaveBeenCalledWith(expect.objectContaining({ error: 'unknown' }));
+    error.mockRestore();
+  });
+
+  it('si la invitación no quedó creada, el alta falla explícitamente', async () => {
+    const db = dbFactory();
+    db.user.create.mockResolvedValueOnce({ id: 'new', invitations: [] });
+    const { service } = build(db);
+
+    await expect(service.create(baseInput, 'admin', 'company')).rejects.toThrow(
+      'No se pudo crear la invitación del usuario',
+    );
+  });
+
+  it('el envío de la invitación que falla con algo que no es Error queda registrado como desconocido', async () => {
+    const { service, mailer } = build();
+    mailer.sendInvitation.mockRejectedValueOnce('smtp caído');
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+    await service.create(baseInput, 'admin', 'company');
+
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'invitation_email', error: 'unknown' }),
+    );
+    error.mockRestore();
+  });
+
+  it('dar de baja sin elegir destino usa el valor por defecto y no mueve turnos', async () => {
+    const { service, db } = build();
+
+    await expect(service.deactivate('user', 'admin')).resolves.toBeDefined();
+    expect(db.shiftAssignment.create).not.toHaveBeenCalled();
+  });
+
+  it('dar de baja con derivación y sin vigilador a la vez se rechaza', async () => {
+    const { service } = build();
+
+    await expect(
+      service.deactivate('user', 'admin', { deriveToUserId: 'otro', leaveUnassigned: true }),
+    ).rejects.toThrow('Elegí derivar o dejar sin vigilador, no ambas opciones');
+  });
+
+  it('dar de baja con turnos futuros exige decidir qué pasa con ellos', async () => {
+    const { service, db } = build();
+    db.shift.findMany.mockResolvedValueOnce([
+      { id: 's1', assignments: [{ startsAt: new Date(), endsAt: new Date() }] },
+    ]);
+
+    await expect(service.deactivate('user', 'admin')).rejects.toMatchObject({
+      response: { code: 'SHIFT_DECISION_REQUIRED' },
+    });
+  });
+
+  it('derivar los turnos solo es posible desde un vigilador', async () => {
+    const { service, db } = build();
+    db.user.findUniqueOrThrow.mockResolvedValueOnce({ ...guard, role: 'client' });
+
+    await expect(service.deactivate('user', 'admin', { deriveToUserId: 'otro' })).rejects.toThrow(
+      'Vigilador no encontrado',
+    );
+  });
+
+  it('derivar a un vigilador inexistente o dado de baja responde no encontrado', async () => {
+    const { service } = build();
+
+    await expect(
+      service.deactivate('user', 'admin', { deriveToUserId: 'ninguno' }),
+    ).rejects.toThrow('Vigilador destino no encontrado');
+  });
+
+  it('dejar sin vigilador exige confirmar la cantidad exacta de turnos', async () => {
+    const { service, db } = build();
+    db.shift.findMany.mockResolvedValueOnce([
+      { id: 's1', assignments: [{ startsAt: new Date(), endsAt: new Date() }] },
+    ]);
+
+    await expect(
+      service.deactivate('user', 'admin', { leaveUnassigned: true, confirmUnassignedCount: 2 }),
+    ).rejects.toMatchObject({
+      response: { code: 'UNASSIGNED_COUNT_MISMATCH', unassignedCount: 1 },
+    });
+  });
+
+  it('un turno futuro sin asignación vigente se salta al dejarlo sin vigilador', async () => {
+    const { service, db } = build();
+    db.shift.findMany.mockResolvedValueOnce([{ id: 's1', assignments: [] }]);
+
+    await service.deactivate('user', 'admin', { leaveUnassigned: true, confirmUnassignedCount: 1 });
+
+    expect(db.shiftAssignment.create).not.toHaveBeenCalled();
+  });
+
+  it('un usuario que no es vigilador ni supervisor ni cliente no se reactiva', async () => {
+    const { service, db } = build();
+    db.user.findUniqueOrThrow.mockResolvedValueOnce({ ...guard, role: 'admin' });
+
+    await expect(service.deactivate('user', 'admin')).rejects.toThrow('Recurso no encontrado');
+  });
+
+  it('reactivar un cliente dado de baja responde conflicto y deja la cuenta desactivada en Firebase', async () => {
+    const db = dbFactory();
+    db.user.findUniqueOrThrow.mockResolvedValue({
+      ...guard,
+      role: 'client',
+      clientId: 'c1',
+      status: 'deactivated',
+    });
+    db.client.updateMany.mockResolvedValueOnce({ count: 0 });
+    const { service, firebase } = build(db);
+
+    await expect(service.reactivate('user', 'admin')).rejects.toThrow(
+      'El cliente está dado de baja',
+    );
+    expect(firebase.setDisabled).toHaveBeenLastCalledWith('uid', true);
+  });
+
+  it('reactivar sin datos de limpieza que se puedan leer lo registra como desconocido', async () => {
+    const db = dbFactory();
+    db.user.findUniqueOrThrow.mockResolvedValue({
+      ...guard,
+      role: 'client',
+      clientId: 'c1',
+      status: 'deactivated',
+    });
+    db.client.updateMany.mockResolvedValueOnce({ count: 0 });
+    const { service, firebase } = build(db);
+    firebase.setDisabled.mockResolvedValueOnce(undefined).mockRejectedValueOnce('sin detalle');
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+    await expect(service.reactivate('user', 'admin')).rejects.toThrow(
+      'El cliente está dado de baja',
+    );
+    expect(error).toHaveBeenCalledWith(expect.objectContaining({ error: 'unknown' }));
+    error.mockRestore();
+  });
+
+  it('canjear una invitación de un usuario dado de baja la rechaza', async () => {
+    const { service, systemDb } = build();
+    systemDb.invitation.findUnique.mockResolvedValueOnce({
+      id: 'inv',
+      replacedAt: null,
+      usedAt: null,
+      expiresAt: new Date('2030-01-01T00:00:00Z'),
+      user: {
+        id: 'user',
+        firebaseUid: 'uid',
+        email: 'ana@example.com',
+        role: 'guard',
+        status: 'deactivated',
+      },
+    });
+
+    await expect(service.redeem('token-desactivado', '10.0.0.99')).rejects.toThrow(
+      'Invitación inválida',
+    );
+  });
 });

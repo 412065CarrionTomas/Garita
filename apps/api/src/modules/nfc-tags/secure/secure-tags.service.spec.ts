@@ -263,3 +263,156 @@ describe('confirm SUN counter', () => {
     });
   });
 });
+
+describe('SecureTagsService ramas de configuración, sesiones y confirmación', () => {
+  const ntag = '0404' + '00'.repeat(5) + '0404' + '00'.repeat(5) + '04' + '00'.repeat(13);
+  const goodConfig = { NFC_MASTER_KEY: master.toString('hex'), NFC_MASTER_KEY_VERSION: 1 };
+  function build(
+    step = 'auth_1',
+    sessionState: object = {},
+    values: Record<string, unknown> = goodConfig,
+  ) {
+    const ctx = setup(step, sessionState);
+    const service = new SecureTagsService(
+      {
+        tenantPrisma: {
+          ...ctx.db,
+          $transaction: (action: (tx: typeof ctx.db) => unknown) => action(ctx.db),
+        },
+        systemPrisma: ctx.db,
+      } as unknown as PrismaService,
+      { get: (name: string) => values[name] } as unknown as ConfigService<Env, true>,
+    );
+    return { ...ctx, service };
+  }
+
+  it('sin clave maestra la configuración segura no está disponible', async () => {
+    const { service } = build('auth_1', {}, { NFC_MASTER_KEY_VERSION: 1 });
+    await expect(service.start('point', { uid, version: ntag }, user)).rejects.toMatchObject({
+      status: 503,
+    });
+  });
+
+  it('sin versión de clave maestra tampoco está disponible', async () => {
+    const { service } = build('auth_1', {}, { NFC_MASTER_KEY: master.toString('hex') });
+    await expect(service.start('point', { uid, version: ntag }, user)).rejects.toMatchObject({
+      status: 503,
+    });
+  });
+
+  it('una versión de clave guardada como texto se interpreta como número', async () => {
+    const { service } = build('auth_1', {}, { ...goodConfig, NFC_MASTER_KEY_VERSION: '1' });
+    await expect(service.start('point', { uid, version: ntag }, user)).resolves.toMatchObject({
+      complete: true,
+    });
+  });
+
+  it('una versión de clave que no es número ni texto no está disponible', async () => {
+    const { service } = build('auth_1', {}, { ...goodConfig, NFC_MASTER_KEY_VERSION: true });
+    await expect(service.start('point', { uid, version: ntag }, user)).rejects.toMatchObject({
+      status: 503,
+    });
+  });
+
+  it('un modelo de etiqueta no compatible se rechaza', async () => {
+    const { service } = build();
+    await expect(service.start('point', { uid, version: '00'.repeat(16) }, user)).rejects.toThrow(
+      'Modelo NFC no compatible',
+    );
+  });
+
+  it('una etiqueta activa en otro punto no se puede reconfigurar', async () => {
+    const { service, db } = build();
+    db.nfcTag.findFirst.mockResolvedValueOnce({
+      id: 'global',
+      uid,
+      companyId: 'c',
+      checkpointId: 'other',
+      kind: 'basic',
+      status: 'active',
+      configurationStatus: 'configured',
+      masterKeyVersion: 1,
+    });
+    await expect(service.start('point', { uid, version: ntag }, user)).rejects.toThrow(
+      'La etiqueta está asociada a otro punto',
+    );
+  });
+
+  it('una sesión de otro usuario no se muestra', async () => {
+    const { service } = build();
+    await expect(service.command('session', '00', { ...user, userId: 'otro' })).rejects.toThrow(
+      'Sesión no encontrada',
+    );
+  });
+
+  it('una sesión inexistente no se encuentra', async () => {
+    const { service, db } = build();
+    db.secureTagSession.findFirst.mockResolvedValueOnce(null);
+    await expect(service.command('session', '00', user)).rejects.toThrow('Sesión no encontrada');
+  });
+
+  it('una sesión vencida pide volver a acercar el celular', async () => {
+    const { service, session } = build();
+    session.expiresAt = new Date(0);
+    await expect(service.command('session', '00', user)).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('una sesión lista no acepta respuestas de la etiqueta', async () => {
+    const { service } = build('ready');
+    await expect(service.command('session', '00', user)).rejects.toThrow(
+      'La configuración ya espera la lectura de prueba',
+    );
+  });
+
+  it('una sesión sin estado guardado parte de los valores por defecto', async () => {
+    const { service } = build('auth_1', null as never);
+    await expect(service.command('session', '', user)).rejects.toThrow(
+      'La etiqueta no respondió correctamente',
+    );
+  });
+
+  it('un segundo paso sin estado completo falla como respuesta inválida', async () => {
+    const { service } = build('auth_2', { authKind: 'factory' });
+    await expect(service.command('session', '00', user)).rejects.toThrow(
+      'La etiqueta no respondió correctamente',
+    );
+  });
+
+  it('un paso desconocido de la sesión se rechaza', async () => {
+    const { service } = build('paso_raro', state);
+    await expect(service.command('session', '00', user)).rejects.toThrow(
+      'La etiqueta no respondió correctamente',
+    );
+  });
+
+  it('confirmar exige que la configuración esté completa', async () => {
+    const { service } = build('auth_1');
+    await expect(service.confirm('session', { sdmMessage: sun(61) }, user)).rejects.toThrow(
+      'La configuración no se completó',
+    );
+  });
+
+  it('confirmar sin etiqueta registrada responde no encontrada', async () => {
+    const { service, db } = build('ready');
+    db.nfcTag.findFirst.mockResolvedValueOnce(null);
+    await expect(service.confirm('session', { sdmMessage: sun(61) }, user)).rejects.toThrow(
+      'Etiqueta no encontrada',
+    );
+  });
+
+  it('confirmar reemplaza la etiqueta activa anterior del punto', async () => {
+    const { service, db, tag } = build('ready');
+    db.nfcTag.findFirst
+      .mockResolvedValueOnce(tag)
+      .mockResolvedValueOnce({ id: 'old', uid: '04AAAAAAAAAAAA' });
+
+    await service.confirm('session', { sdmMessage: sun(61) }, user);
+
+    expect(db.nfcTag.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'old' },
+        data: expect.objectContaining({ status: 'replaced' }) as unknown,
+      }),
+    );
+  });
+});

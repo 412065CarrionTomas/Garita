@@ -333,3 +333,244 @@ describe('HU-30 gracia', () => {
     expect(f.company.graceRemindersSent).toEqual([0, 3]);
   });
 });
+
+describe('HU-30 ramas de rechazo, pagos únicos, reintento y barrido', () => {
+  const graceEndsAt = new Date('2030-12-05T02:59:59.000Z');
+  const futureExpiry = '2030-12-02T12:00:00.000Z';
+  const oneTime = (overrides: Partial<MercadoPagoPayment> = {}): MercadoPagoPayment => ({
+    id: 'one-time',
+    external_reference: 'grace:charge',
+    status: 'approved',
+    transaction_amount: '45000.00',
+    currency_id: 'ARS',
+    ...overrides,
+  });
+  const inGrace = (f: ReturnType<typeof fixture>) => {
+    f.company.accountStatus = 'grace';
+    f.company.graceEndsAt = graceEndsAt;
+    f.company.graceChargeId = 'charge';
+    f.charge.status = 'rejected';
+  };
+
+  it('un cobro que ya no está rechazado, pagado o de una suscripción cerrada no abre la gracia', async () => {
+    const f = fixture();
+    f.charge.status = 'approved';
+    await f.reject();
+    f.charge.status = 'rejected';
+    f.charge.gracePaidPaymentId = 'paid';
+    await f.reject();
+    f.charge.gracePaidPaymentId = null;
+    Object.assign(f.db.subscription, {
+      findUniqueOrThrow: jest.fn().mockResolvedValue({ status: 'cancelled' }),
+    });
+    await f.reject();
+
+    expect(f.db.company.update).not.toHaveBeenCalled();
+    expect(f.account.transition).not.toHaveBeenCalled();
+  });
+
+  it('una aprobación de un cobro que no está aprobado no activa la cuenta', async () => {
+    const f = fixture();
+    f.charge.status = 'rejected';
+    await f.approve();
+
+    expect(f.account.transition).not.toHaveBeenCalled();
+  });
+
+  it('un pago único de un cobro inexistente responde 404', async () => {
+    const f = fixture();
+    Object.assign(f.db.subscriptionCharge, { findUnique: jest.fn().mockResolvedValue(null) });
+
+    await expect(f.service.oneTimePayment(oneTime())).rejects.toThrow(
+      'El cobro de gracia no existe',
+    );
+  });
+
+  it('repetir el mismo pago ya aplicado no vuelve a activar una cuenta con el cobro aprobado', async () => {
+    const f = fixture();
+    f.charge.gracePreferenceId = 'pref';
+    f.charge.gracePaidPaymentId = 'one-time';
+    f.charge.status = 'approved';
+    Object.assign(f.db.subscriptionCharge, { findUnique: jest.fn().mockResolvedValue(f.charge) });
+
+    await f.service.oneTimePayment(oneTime());
+
+    expect(f.account.transition).not.toHaveBeenCalled();
+  });
+
+  it('un segundo pago distinto sobre un cobro ya pagado se registra como doble cobro', async () => {
+    const f = fixture();
+    f.charge.gracePreferenceId = 'pref';
+    f.charge.gracePaidPaymentId = 'first';
+    Object.assign(f.db.subscriptionCharge, { findUnique: jest.fn().mockResolvedValue(f.charge) });
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+    await f.service.oneTimePayment(oneTime());
+
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'subscription.double_charge' }),
+    );
+    expect(f.account.transition).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it('un pago aplicado a una cuenta suspendida por otra causa lo informa antes de activar', async () => {
+    const f = fixture();
+    f.company.accountStatus = 'suspended';
+    f.company.suspensionReason = 'cancelled';
+    f.charge.gracePreferenceId = 'pref';
+    Object.assign(f.db.subscriptionCharge, { findUnique: jest.fn().mockResolvedValue(f.charge) });
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+    await f.service.oneTimePayment(oneTime());
+
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'subscription.grace_payment_after_suspension' }),
+    );
+    error.mockRestore();
+  });
+
+  it('la consulta de método de pago solo responde con la suscripción de la empresa', async () => {
+    const f = fixture();
+    Object.assign(f.db.subscription, {
+      findFirst: jest.fn().mockResolvedValue({ companyId: 'company' }),
+    });
+
+    await expect(f.service.paymentMethod('company')).resolves.toEqual({
+      url: expect.any(String) as unknown,
+    });
+    Object.assign(f.db.subscription, {
+      findFirst: jest.fn().mockResolvedValue({ companyId: 'otra' }),
+    });
+    await expect(f.service.paymentMethod('company')).rejects.toThrow(
+      'No hay una suscripción abierta',
+    );
+  });
+
+  it('reintentar cuando Mercado Pago ya aprobó el cobro responde conflicto', async () => {
+    const f = fixture();
+    inGrace(f);
+    f.mp.getAuthorizedPayment.mockResolvedValueOnce({
+      id: 'invoice',
+      payment: { status: 'approved' },
+    });
+
+    await expect(f.service.retry('company')).rejects.toThrow('El cobro ya fue aprobado');
+  });
+
+  it('reintentar sin datos del pago en Mercado Pago lo trata como cobro en proceso', async () => {
+    const f = fixture();
+    inGrace(f);
+    f.mp.getAuthorizedPayment.mockResolvedValueOnce({ id: 'invoice' });
+
+    await expect(f.service.retry('company')).rejects.toThrow('está en proceso');
+  });
+
+  it('reintentar con un pago único ya aprobado lo aplica y responde conflicto', async () => {
+    const f = fixture();
+    inGrace(f);
+    f.charge.gracePreferenceId = 'pref';
+    f.mp.searchGracePayments.mockResolvedValueOnce([oneTime({ id: 'one-time' })]);
+
+    await expect(f.service.retry('company')).rejects.toThrow(
+      'ya fue aprobado; actualizá la cuenta',
+    );
+    expect(f.account.transition).toHaveBeenCalled();
+  });
+
+  it('reintentar con un pago único pendiente que todavía vence espera su resultado', async () => {
+    const f = fixture();
+    inGrace(f);
+    f.mp.searchGracePayments.mockResolvedValueOnce([
+      oneTime({ status: 'pending', date_of_expiration: futureExpiry }),
+    ]);
+
+    await expect(f.service.retry('company')).rejects.toThrow('pago único pendiente');
+  });
+
+  it('un pago único pendiente ya vencido no bloquea el reintento', async () => {
+    const f = fixture();
+    inGrace(f);
+    f.charge.gracePaidPaymentId = 'paid-elsewhere';
+    f.mp.searchGracePayments.mockResolvedValueOnce([
+      oneTime({ status: 'pending', date_of_expiration: '2030-11-01T00:00:00.000Z' }),
+    ]);
+
+    await expect(f.service.retry('company')).rejects.toThrow('ya fue regularizado');
+  });
+
+  it('reintentar un cobro ya regularizado responde conflicto', async () => {
+    const f = fixture();
+    inGrace(f);
+    f.charge.gracePaidPaymentId = 'paid';
+
+    await expect(f.service.retry('company')).rejects.toThrow('ya fue regularizado');
+  });
+
+  it('un enlace vigente sin identificador o sin enlace de pago avisa que se está confirmando', async () => {
+    const f = fixture();
+    inGrace(f);
+    f.charge.gracePreferenceExpiresAt = new Date('2030-12-02T12:00:00.000Z');
+    f.charge.gracePreferenceId = null;
+
+    await expect(f.service.retry('company')).rejects.toThrow('Se está confirmando');
+  });
+
+  it('el barrido de gracia suspende una cuenta cuyo plazo venció y omite las empresas que no están en gracia', async () => {
+    const f = fixture();
+    inGrace(f);
+    f.setNow('2030-12-06T12:00:00Z');
+
+    await f.service.sweep();
+
+    expect(f.account.transition).toHaveBeenCalledWith(
+      expect.objectContaining({ companyId: 'company', to: 'suspended', reason: 'grace_expired' }),
+    );
+  });
+
+  it('el barrido omite una empresa que ya no está en gracia', async () => {
+    const f = fixture();
+    f.company.accountStatus = 'active';
+
+    await f.service.sweep();
+
+    expect(f.account.transition).not.toHaveBeenCalled();
+  });
+
+  it('el barrido activa la cuenta cuando el cobro de gracia ya quedó aprobado', async () => {
+    const f = fixture();
+    inGrace(f);
+    f.charge.status = 'approved';
+
+    await f.service.sweep();
+
+    expect(f.account.transition).toHaveBeenCalled();
+  });
+
+  it('un día sin recordatorio programado no envía correo al administrador', async () => {
+    const f = fixture();
+    inGrace(f);
+    f.company.graceEndsAt = new Date('2030-12-20T02:59:59.000Z');
+
+    await f.service.sweep();
+
+    expect(f.mailer.sendGraceReminder).not.toHaveBeenCalledWith(
+      expect.objectContaining({ daysLeft: 19 }),
+    );
+  });
+
+  it('una falla del barrido que no es Error queda registrada y el barrido informa el fallo', async () => {
+    const f = fixture();
+    inGrace(f);
+    Object.assign(f.db.company, {
+      findUniqueOrThrow: jest.fn().mockRejectedValueOnce('base caída'),
+    });
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+    await expect(f.service.sweep()).rejects.toThrow('Falló el barrido de gracia');
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'subscription.grace.failed', error: 'unknown' }),
+    );
+    error.mockRestore();
+  });
+});

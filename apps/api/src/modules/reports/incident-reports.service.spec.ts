@@ -22,7 +22,7 @@ describe('IncidentReportsService.incidents, seguimientos abiertos', () => {
           findUniqueOrThrow: jest.fn().mockResolvedValue({ timezone: 'UTC' }),
         },
         site: { findMany: jest.fn().mockResolvedValue([]) },
-        incident: { findMany },
+        incident: { findMany, count: jest.fn().mockResolvedValue(0) },
       },
     };
     const service = new IncidentReportsService(
@@ -34,7 +34,7 @@ describe('IncidentReportsService.incidents, seguimientos abiertos', () => {
       ),
       { now: () => new Date('2026-11-01T00:00:00Z') },
     );
-    return { service, detailWheres };
+    return { service, detailWheres, findMany };
   }
 
   it('no pide el detalle cuando no hay seguimientos abiertos', async () => {
@@ -42,6 +42,16 @@ describe('IncidentReportsService.incidents, seguimientos abiertos', () => {
     const report = await service.incidents({ desde: '2026-10-01', hasta: '2026-11-01' }, user);
     expect(report.openFollowUps).toEqual([]);
     expect(detailWheres).toEqual([]);
+  });
+
+  it('ordena seguimientos con la misma antigüedad por identificador', async () => {
+    const sameDay = new Date('2026-10-20T00:00:00Z');
+    const { service, detailWheres } = setup([
+      { id: 'i2', createdAt: sameDay, classifications: [] },
+      { id: 'i1', createdAt: sameDay, classifications: [] },
+    ]);
+    await service.incidents({ desde: '2026-10-01', hasta: '2026-11-01' }, user);
+    expect(detailWheres).toEqual([{ id: { in: ['i1', 'i2'] }, followUpStatus: 'open' }]);
   });
 
   it('pide el detalle solo de los seguimientos que siguen abiertos', async () => {
@@ -52,3 +62,121 @@ describe('IncidentReportsService.incidents, seguimientos abiertos', () => {
     expect(detailWheres).toEqual([{ id: { in: ['i1'] }, followUpStatus: 'open' }]);
   });
 });
+
+describe('IncidentReportsService.incidentDetail, filtros de franja, día y clasificación', () => {
+  const user = { userId: 'u1', companyId: 'c1', role: 'admin' as const, status: 'active' as const };
+  const lastWhere = (findMany: jest.Mock) =>
+    (findMany.mock.calls.at(-1) as [{ where: Record<string, unknown> }])[0].where;
+
+  it('la franja de 8 a 10 cubre cada día del período en la hora local', async () => {
+    const { service, findMany } = setupDetail();
+
+    await service.incidentDetail(
+      { desde: '2026-10-01', hasta: '2026-11-01', franja: 8, page: 1, pageSize: 10 },
+      user,
+    );
+
+    expect(lastWhere(findMany).OR).toEqual(
+      expect.arrayContaining([
+        {
+          trustedAt: {
+            gte: new Date('2026-10-01T08:00:00Z'),
+            lt: new Date('2026-10-01T10:00:00Z'),
+          },
+        },
+      ]),
+    );
+  });
+
+  it('la franja nocturna de 22 termina a medianoche del día siguiente', async () => {
+    const { service, findMany } = setupDetail();
+
+    await service.incidentDetail(
+      { desde: '2026-10-01', hasta: '2026-10-02', franja: 22, page: 1, pageSize: 10 },
+      user,
+    );
+
+    expect(lastWhere(findMany).OR).toEqual([
+      {
+        trustedAt: { gte: new Date('2026-10-01T22:00:00Z'), lt: new Date('2026-10-02T00:00:00Z') },
+      },
+      {
+        trustedAt: null,
+        occurredAtDevice: {
+          gte: new Date('2026-10-01T22:00:00Z'),
+          lt: new Date('2026-10-02T00:00:00Z'),
+        },
+      },
+    ]);
+  });
+
+  it('el día de la semana elige solo sus fechas dentro del período', async () => {
+    const { service, findMany } = setupDetail();
+
+    // 0 = lunes: en octubre de 2026 caen el 5, 12, 19 y 26.
+    await service.incidentDetail(
+      { desde: '2026-10-01', hasta: '2026-11-01', dia: 0, page: 1, pageSize: 10 },
+      user,
+    );
+
+    expect(lastWhere(findMany).OR).toHaveLength(8);
+  });
+
+  it('un día de la semana sin fechas en el período no devuelve incidentes', async () => {
+    const { service, findMany } = setupDetail();
+
+    // Único día del período: lunes 5 de octubre. Pedimos miércoles (2).
+    await service.incidentDetail(
+      { desde: '2026-10-05', hasta: '2026-10-06', dia: 2, page: 1, pageSize: 10 },
+      user,
+    );
+
+    const start = new Date('2026-10-05T00:00:00Z');
+    expect(lastWhere(findMany).OR).toEqual([
+      { trustedAt: { gte: start, lt: start } },
+      { trustedAt: null, occurredAtDevice: { gte: start, lt: start } },
+    ]);
+  });
+
+  it('filtra por gravedad (incluida la pendiente), tipo, seguimiento y clasificación', async () => {
+    const { service, findMany } = setupDetail();
+    const base = { desde: '2026-10-01', hasta: '2026-11-01', page: 1, pageSize: 10 } as const;
+
+    await service.incidentDetail({ ...base, gravedad: 'none' }, user);
+    expect(lastWhere(findMany)).toMatchObject({ severity: null });
+
+    await service.incidentDetail({ ...base, gravedad: 'high' }, user);
+    expect(lastWhere(findMany)).toMatchObject({ severity: 'high' });
+
+    await service.incidentDetail(
+      { ...base, tipo: 'intrusion', seguimiento: 'open', clasificacion: 'internal' },
+      user,
+    );
+    expect(lastWhere(findMany)).toMatchObject({
+      type: 'intrusion',
+      followUpStatus: 'open',
+      classificationStatus: 'internal',
+    });
+  });
+});
+
+function setupDetail() {
+  const findMany = jest.fn().mockResolvedValue([]);
+  const prisma = {
+    tenantPrisma: {
+      company: { findUniqueOrThrow: jest.fn().mockResolvedValue({ timezone: 'UTC' }) },
+      site: { findMany: jest.fn().mockResolvedValue([]) },
+      incident: { findMany, count: jest.fn().mockResolvedValue(0) },
+    },
+  };
+  const service = new IncidentReportsService(
+    prisma as unknown as PrismaService,
+    new ReportScopeService(
+      prisma as unknown as PrismaService,
+      { findOwnedOrThrow: jest.fn() } as unknown as TenantResourceService,
+      { now: () => new Date('2026-11-01T00:00:00Z') },
+    ),
+    { now: () => new Date('2026-11-01T00:00:00Z') },
+  );
+  return { service, findMany };
+}

@@ -1,4 +1,4 @@
-import { ConflictException, UnprocessableEntityException } from '@nestjs/common';
+import { ConflictException, Logger, UnprocessableEntityException } from '@nestjs/common';
 import { SyncBatchService } from './sync-batch.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { Clock } from '../../common/clock';
@@ -584,5 +584,155 @@ describe('SyncBatchService', () => {
     expect(prisma.tenantPrisma.checkpointRecord.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { shiftId: 'shift-1', invalidatedAt: null } }),
     );
+  });
+
+  const registro = (recordId: string): CheckpointRecordRequest => ({
+    recordId,
+    shiftId: 'shift-1',
+    method: 'qr',
+    scannedValue: 'valid-qr',
+    occurredAtDevice: '2026-10-14T10:00:00.000Z',
+    location: {
+      status: 'ok',
+      latitude: -34.6,
+      longitude: -58.4,
+      accuracyMeters: 10,
+      simulation: 'not_simulated',
+      takenAt: '2026-10-14T10:00:00.000Z',
+    },
+    phoneNfc: 'on',
+  });
+
+  it('una precarga de contexto que falla no frena el lote y se registra sin error', async () => {
+    const debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+    (
+      prisma.tenantPrisma.checkpointRecord as unknown as { findMany: jest.Mock }
+    ).findMany.mockRejectedValueOnce('sin datos');
+    const recordId = '33333333-3333-4333-8333-333333333333';
+
+    const result = await service.processBatch(
+      {
+        shiftId: 'shift-1',
+        pendingCount: 0,
+        syncedUntil: null,
+        events: [{ type: 'checkpoint_record', payload: registro(recordId) }],
+      },
+      credential,
+      guardUser,
+    );
+
+    expect(result.results[0]).toMatchObject({ status: 'accepted', eventId: recordId });
+    const processRecord = (checkpointRecordsService as unknown as { processRecord: jest.Mock })
+      .processRecord;
+    // Sin contexto precargado, el registro se procesa solo con la asignación de la credencial.
+    expect((processRecord.mock.calls as unknown[][])[0]?.[2]).toEqual({
+      credentialAssignmentId: 'assign-1',
+    });
+    expect(debug).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'sync_batch.context_preload_failed', error: 'sin datos' }),
+    );
+    debug.mockRestore();
+  });
+
+  it('el contexto precargado trae registros previos aunque su lista de rondas no sea un arreglo', async () => {
+    checkpointRecords.set('previo', {
+      recordId: 'previo',
+      checkpointId: 'cp-0',
+      occurredAtDevice: new Date('2026-10-14T09:00:00Z'),
+      countedFor: null as unknown as CheckpointRecordMock['countedFor'],
+      outOfWindow: false,
+      requestHash: 'h',
+    });
+
+    await service.processBatch(
+      {
+        shiftId: 'shift-1',
+        pendingCount: 0,
+        syncedUntil: null,
+        events: [
+          {
+            type: 'checkpoint_record',
+            payload: registro('44444444-4444-4444-8444-444444444444'),
+          },
+        ],
+      },
+      credential,
+      guardUser,
+    );
+
+    const processRecord = (checkpointRecordsService as unknown as { processRecord: jest.Mock })
+      .processRecord;
+    const context = (processRecord.mock.calls as unknown[][])[0]?.[2] as {
+      previousRecords: { countedFor: unknown[] }[];
+    };
+    expect(context.previousRecords).toEqual([expect.objectContaining({ countedFor: [] })]);
+  });
+
+  it('un cierre cuyo evento guardado no tiene respuesta se rechaza como conflicto', async () => {
+    const eventId = '55555555-5555-4555-8555-555555555555';
+    shiftEvents.set(eventId, { shiftId: 'shift-1', deviceEventId: eventId });
+
+    const result = await service.processBatch(
+      {
+        shiftId: 'shift-1',
+        pendingCount: 0,
+        syncedUntil: null,
+        events: [
+          {
+            type: 'shift_close',
+            payload: {
+              eventId,
+              occurredAtDevice: '2026-10-14T11:59:00.000Z',
+              location: {
+                status: 'ok',
+                latitude: -34.6,
+                longitude: -58.4,
+                accuracyMeters: 10,
+                simulation: 'not_simulated',
+                takenAt: '2026-10-14T11:59:00.000Z',
+              },
+            },
+          },
+        ],
+      },
+      credential,
+      guardUser,
+    );
+
+    expect(result.results[0]).toMatchObject({ status: 'rejected', reason: 'event_id_conflict' });
+  });
+
+  it('cada resultado del incidente en el lote se informa con su estado', async () => {
+    const receive = (incidentsService as unknown as { receive: jest.Mock }).receive;
+    receive
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ duplicate: true, same: false })
+      .mockResolvedValueOnce({ duplicate: true, same: true })
+      .mockResolvedValueOnce({
+        duplicate: false,
+        result: { incidentId: 'inc-4', classificationStatus: 'pending' },
+      });
+    const incident = (incidentId: string) => ({
+      type: 'incident' as const,
+      payload: { incidentId } as never,
+    });
+
+    const result = await service.processBatch(
+      {
+        shiftId: 'shift-1',
+        pendingCount: 0,
+        syncedUntil: null,
+        events: [incident('inc-1'), incident('inc-2'), incident('inc-3'), incident('inc-4')],
+      },
+      credential,
+      guardUser,
+    );
+
+    expect(result.results.map((r) => [r.status, 'reason' in r ? r.reason : undefined])).toEqual([
+      ['rejected', 'not_in_credential_shift'],
+      ['rejected', 'event_id_conflict'],
+      ['duplicate', undefined],
+      ['accepted', undefined],
+    ]);
   });
 });

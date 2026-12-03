@@ -194,3 +194,209 @@ it('keeps overnight shifts still running or inside their hours in the default to
   expect(whereOf(1)).toMatchObject({ serviceDate });
   expect(whereOf(1)).not.toHaveProperty('OR');
 });
+
+describe('supervisión: estados del turno en la lista', () => {
+  const row = (overrides: Record<string, unknown> = {}) => ({
+    id: 'shift',
+    site: { id: 'site', name: 'Predio', connectivityType: 'with_signal', minutesToSignal: 0 },
+    startsAt: new Date('2026-11-01T08:00:00Z'),
+    endsAt: new Date('2026-11-01T16:00:00Z'),
+    status: 'scheduled',
+    closedEarly: false,
+    closeReason: null,
+    startedAt: null,
+    assignments: [
+      {
+        id: 'assignment',
+        guardId: 'guard',
+        guard: { id: 'guard', firstName: 'Ana', lastName: 'Ruiz', status: 'active' },
+      },
+    ],
+    events: [],
+    syncState: null,
+    roundWindowStates: [],
+    ...overrides,
+  });
+  const build = (rows: unknown[]) => {
+    const findMany = jest.fn().mockResolvedValue(rows);
+    return new SupervisionService(
+      {
+        tenantPrisma: {
+          company: { findUniqueOrThrow: jest.fn().mockResolvedValue({ timezone: 'UTC' }) },
+          shift: { findMany },
+        },
+      } as unknown as PrismaService,
+      {} as MarcasService,
+      { now: () => now },
+    );
+  };
+
+  it('un turno sin vigilador asignado figura sin vigilador', async () => {
+    const service = build([row({ status: 'unassigned', assignments: [] })]);
+
+    const result = await service.list({}, user);
+
+    expect(result).toEqual([expect.objectContaining({ status: 'without_guard' })]);
+  });
+
+  it('un vigilador dado de baja deja el turno sin vigilador', async () => {
+    const service = build([
+      row({
+        assignments: [
+          {
+            id: 'assignment',
+            guardId: 'guard',
+            guard: { id: 'guard', firstName: 'Ana', lastName: 'Ruiz', status: 'deactivated' },
+          },
+        ],
+      }),
+    ]);
+
+    const result = await service.list({}, user);
+
+    expect(result).toEqual([expect.objectContaining({ status: 'without_guard' })]);
+  });
+
+  it('un turno cerrado antes de tiempo y que aún no terminó figura como sin cubrir', async () => {
+    const service = build([
+      row({ status: 'closed', closedEarly: true, closeReason: 'Descompostura' }),
+    ]);
+
+    const result = await service.list({}, user);
+
+    expect(result).toEqual([expect.objectContaining({ status: 'uncovered' })]);
+  });
+
+  it('un turno programado que ya terminó figura como no presentado', async () => {
+    const service = build([row({ endsAt: new Date('2026-11-01T10:00:00Z') })]);
+
+    const result = await service.list({}, user);
+
+    expect(result).toEqual([expect.objectContaining({ status: 'no_show' })]);
+  });
+
+  it('el filtro por estado deja solo los turnos del estado pedido', async () => {
+    const service = build([row(), row({ id: 'late', endsAt: new Date('2026-11-01T10:00:00Z') })]);
+
+    const result = await service.list({ estado: 'no_show' }, user);
+
+    expect(result.map((item) => item.id)).toEqual(['late']);
+  });
+});
+
+describe('supervisión: detalle, filtros de marcas y reglas de cobertura', () => {
+  const startedAt = new Date('2026-11-01T08:00:00Z');
+  const detailShift = (overrides: Record<string, unknown> = {}) => ({
+    id: 'shift',
+    status: 'in_progress',
+    startsAt: startedAt,
+    endsAt: new Date('2026-11-01T16:00:00Z'),
+    startedAt,
+    closedAt: null,
+    closedEarly: false,
+    closeReason: null,
+    closedBy: null,
+    connectivityType: 'with_signal',
+    syncDeadlineAt: null,
+    closedWithoutDataAt: null,
+    site: { id: 'site', name: 'Predio', connectivityType: 'with_signal', minutesToSignal: 0 },
+    syncState: null,
+    assignments: [{ id: 'current', isCurrent: true, guard: null, guardId: null, assignedBy: null }],
+    events: [],
+    rounds: [],
+    roundWindowStates: [],
+    checkpointRecords: [],
+    invalidScanAttempts: [],
+    ...overrides,
+  });
+  const record = (id: string, flags: { severity: string }[], latitude: number | null = -31.4) => ({
+    id,
+    checkpointId: `cp-${id}`,
+    latitude,
+    longitude: latitude === null ? null : -64.2,
+    occurredAtDevice: startedAt,
+    flags,
+  });
+  const buildDetail = (shift: unknown, records: unknown[] = []) => {
+    const getShiftRecords = jest.fn().mockResolvedValue({ records, phoneWithoutNfc: false });
+    return new SupervisionService(
+      {
+        tenantPrisma: { shift: { findFirst: jest.fn().mockResolvedValue(shift) } },
+      } as unknown as PrismaService,
+      { getShiftRecords } as unknown as MarcasService,
+      { now: () => now },
+    );
+  };
+
+  it('filtra las marcas con o sin observaciones y por gravedad, y arma el recorrido con coordenadas', async () => {
+    const records = [
+      record('limpia', []),
+      record('grave', [{ severity: 'grave' }]),
+      record('leve', [{ severity: 'leve' }], null),
+    ];
+    const service = buildDetail(detailShift(), records);
+
+    const sinMarcas = await service.detail('shift', user, { marcados: false });
+    expect(sinMarcas.records.map((r) => r.id)).toEqual(['limpia']);
+
+    const conMarcas = await service.detail('shift', user, { marcados: true });
+    expect(conMarcas.records.map((r) => r.id)).toEqual(['grave', 'leve']);
+
+    const grave = await service.detail('shift', user, { gravedad: 'grave' });
+    expect(grave.records.map((r) => r.id)).toEqual(['grave']);
+    // El registro sin coordenadas no entra al recorrido.
+    expect(grave.route.map((point) => point.checkpointId)).toEqual(['cp-grave']);
+  });
+
+  it('una ronda sin versión vigente deja su recorrido vacío', async () => {
+    const service = buildDetail(
+      detailShift({
+        rounds: [
+          {
+            roundId: 'r1',
+            roundVersion: null,
+            round: { name: 'Perimetral', currentVersion: null },
+          },
+        ],
+      }),
+    );
+
+    const detail = await service.detail('shift', user, {});
+
+    expect(detail.routes).toEqual([
+      { roundId: 'r1', roundName: 'Perimetral', checkpointIds: [], route: null },
+    ]);
+  });
+
+  it('un turno cerrado por baja del predio no se puede cubrir aunque sea antes de tiempo', async () => {
+    const service = buildDetail(
+      detailShift({ status: 'closed', closedEarly: true, closeReason: 'baja del predio' }),
+    );
+
+    const detail = await service.detail('shift', user, {});
+
+    expect(detail.canCover).toBe(false);
+  });
+
+  it('un turno cerrado antes de tiempo por otro motivo sí se puede cubrir', async () => {
+    const service = buildDetail(
+      detailShift({ status: 'closed', closedEarly: true, closeReason: 'Descompostura' }),
+    );
+
+    const detail = await service.detail('shift', user, {});
+
+    expect(detail.canCover).toBe(true);
+  });
+
+  it('un cierre administrativo de la asignación vigente cuenta para el estado de sincronización', async () => {
+    const service = buildDetail(
+      detailShift({
+        events: [{ type: 'admin_close', assignmentId: 'current', occurredAt: startedAt }],
+      }),
+    );
+
+    const detail = await service.detail('shift', user, {});
+
+    expect(detail.syncStatus).toBeDefined();
+  });
+});

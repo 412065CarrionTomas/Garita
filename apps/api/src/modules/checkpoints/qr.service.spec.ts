@@ -65,3 +65,65 @@ describe('QrService', () => {
     });
   });
 });
+
+describe('QrService ramas de firma y de configuración', () => {
+  const findFirst = jest.fn();
+  const prisma = { tenantPrisma: { checkpoint: { findFirst } } } as unknown as PrismaService;
+  const compare = jest.fn(crypto.timingSafeEqual);
+
+  it('no arranca sin secreto de firma', () => {
+    expect(
+      () =>
+        new QrService(
+          { get: () => undefined } as unknown as ConfigService<never, true>,
+          prisma,
+          compare,
+        ),
+    ).toThrow('QR_SIGNING_SECRET no está configurada');
+  });
+
+  const service = new QrService(
+    { get: () => 'fixed-test-qr-signing-secret-with-32-chars' } as unknown as ConfigService<
+      never,
+      true
+    >,
+    prisma,
+    compare,
+  );
+  const sign = (content: string) =>
+    crypto
+      .createHmac('sha256', 'fixed-test-qr-signing-secret-with-32-chars')
+      .update(content)
+      .digest('base64url');
+
+  it.each([
+    ['sin id de punto', 'GQR1..1.' + 'a'.repeat(43)],
+    ['versión inválida', 'GQR1.point-1.0.' + 'a'.repeat(43)],
+    ['firma de longitud incorrecta', 'GQR1.point-1.1.' + 'a'.repeat(40)],
+    ['firma con caracteres inválidos', 'GQR1.point-1.1.' + '+'.repeat(43)],
+    ['firma no canónica', 'GQR1.point-1.1.' + 'a'.repeat(42) + 'B'],
+  ])('rechaza un QR con %s como malformado', async (_label, payload) => {
+    await expect(service.verifyQrPayload(payload)).resolves.toEqual({
+      valid: false,
+      reason: 'malformed',
+    });
+  });
+
+  it('rechaza un QR cuya firma corresponde a otra longitud de bytes', async () => {
+    const payload = `GQR1.point-1.1.${sign('GQR1.point-1.1')}`;
+    const bad = payload.slice(0, -43) + 'A'.repeat(43);
+    await expect(service.verifyQrPayload(bad)).resolves.toEqual({
+      valid: false,
+      reason: 'signature',
+    });
+  });
+
+  it('un punto inexistente o inactivo es no encontrado', async () => {
+    findFirst.mockResolvedValueOnce(null);
+    const payload = service.createPayload('gone', 1);
+    await expect(service.verifyQrPayload(payload)).resolves.toEqual({
+      valid: false,
+      reason: 'not_found',
+    });
+  });
+});

@@ -1,3 +1,4 @@
+import { Prisma } from '../../generated/prisma/client';
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import {
   CHECKPOINT_RECORD_ERROR_CODES,
@@ -768,6 +769,300 @@ describe('CheckpointRecordsService', () => {
     ).toMatchObject({
       result: 'recorded',
       countedFor: [{ roundId: 'round-1', windowIndex: 0, late: false }],
+    });
+  });
+
+  describe('ramas de cierre administrativo, NFC y carreras de persistencia', () => {
+    const duplicateError = () =>
+      new Prisma.PrismaClientKnownRequestError('duplicado', {
+        code: 'P2002',
+        clientVersion: '7.0.0',
+      });
+    const storedRecord = (requestHash: string) => ({
+      recordId: '11111111-1111-4111-8111-111111111111',
+      checkpointId: 'cp-1',
+      countedFor: [{ roundId: 'round-1', windowIndex: 0, late: false }],
+      outOfWindow: false,
+      requestHash,
+    });
+    const secureTag = {
+      status: 'active',
+      kind: 'secure',
+      checkpoint: { id: 'cp-1', siteId: 'site-1', status: 'active' },
+    };
+    const nfcRequest = (overrides: Partial<CheckpointRecordRequest> = {}) =>
+      createSampleRequest({ method: 'nfc', scannedValue: '04:A1:B2:C3:D4:E5:F6', ...overrides });
+
+    it('cierre administrativo sin fecha guardada: un evento anterior a la recepción cuenta para cumplimiento', async () => {
+      const base = (await shiftFindFirst()) as Record<string, unknown>;
+      shiftFindFirst.mockResolvedValueOnce({
+        ...base,
+        status: 'closed',
+        closedBy: 'admin',
+        closedAt: null,
+      });
+
+      const result = await service.processRecord(createSampleRequest(), guardUser);
+
+      expect(result).toMatchObject({ result: 'recorded', checkpointId: 'cp-1' });
+      const [call] = checkpointRecordCreate.mock.calls[0] as [{ data: Record<string, unknown> }];
+      expect(call).toMatchObject({
+        data: expect.objectContaining({ countsForCompliance: true }) as unknown,
+      });
+    });
+
+    it('cierre administrativo sin evento ni fecha registra fuera de cumplimiento un evento posterior a la recepción', async () => {
+      const base = (await shiftFindFirst()) as Record<string, unknown>;
+      shiftFindFirst.mockResolvedValueOnce({
+        ...base,
+        status: 'closed',
+        closedBy: 'admin',
+        closedAt: null,
+      });
+      const request = createSampleRequest({ occurredAtDevice: '2026-10-13T11:00:00.000Z' });
+
+      await service.processRecord(request, guardUser);
+
+      const [call] = checkpointRecordCreate.mock.calls[0] as [{ data: Record<string, unknown> }];
+      expect(call).toMatchObject({
+        data: expect.objectContaining({ countsForCompliance: false }) as unknown,
+      });
+    });
+
+    it('rechaza con motivo unknown_checkpoint cuando el QR no encuentra el punto', async () => {
+      verifyQrPayload.mockResolvedValueOnce({ valid: false, reason: 'not_found' });
+
+      const result = await service.processRecord(createSampleRequest(), guardUser);
+
+      expect(result).toEqual({
+        result: 'rejected',
+        recordId: '11111111-1111-4111-8111-111111111111',
+        reason: 'unknown_checkpoint',
+      });
+    });
+
+    it.each([
+      [
+        'removed',
+        {
+          status: 'removed',
+          kind: 'basic',
+          checkpoint: { id: 'cp-1', siteId: 'site-1', status: 'active' },
+        },
+      ],
+      [
+        'checkpoint inactivo',
+        {
+          status: 'active',
+          kind: 'basic',
+          checkpoint: { id: 'cp-1', siteId: 'site-1', status: 'retired' },
+        },
+      ],
+    ])('rechaza con tag_not_associated si la etiqueta NFC está %s', async (_label, tag) => {
+      nfcTagFindFirst.mockResolvedValueOnce(tag);
+
+      const result = await service.processRecord(nfcRequest(), guardUser);
+
+      expect(result).toMatchObject({ result: 'rejected', reason: 'tag_not_associated' });
+    });
+
+    it('cuenta como lectura normal una etiqueta NFC segura dentro de ventana', async () => {
+      nfcTagFindFirst.mockResolvedValueOnce(secureTag);
+
+      const result = await service.processRecord(nfcRequest(), guardUser);
+
+      expect(result).toMatchObject({
+        result: 'recorded',
+        checkpointId: 'cp-1',
+        outOfWindow: false,
+      });
+    });
+
+    it('registra fuera de ventana una etiqueta NFC segura fuera de horario', async () => {
+      nfcTagFindFirst.mockResolvedValueOnce(secureTag);
+
+      const result = await service.processRecord(
+        nfcRequest({ occurredAtDevice: '2026-10-13T07:00:00.000Z' }),
+        guardUser,
+      );
+
+      expect(result).toEqual({
+        result: 'recorded',
+        recordId: '11111111-1111-4111-8111-111111111111',
+        checkpointId: 'cp-1',
+        countedFor: [],
+        outOfWindow: true,
+      });
+    });
+
+    it('tolera una fila previa sin countedFor válido al imputar desde la base', async () => {
+      checkpointRecordFindMany.mockResolvedValueOnce([
+        {
+          checkpointId: 'cp-1',
+          occurredAtDevice: new Date('2026-10-13T08:30:00.000Z'),
+          trustedAt: null,
+          countedFor: null,
+        },
+      ]);
+
+      const result = await service.processRecord(createSampleRequest(), guardUser);
+
+      expect(result).toMatchObject({ result: 'recorded' });
+    });
+
+    it('registra el fallo de marcas aunque el error no sea una instancia de Error', async () => {
+      evaluateRecord.mockRejectedValueOnce('motor caído');
+
+      const result = await service.processRecord(createSampleRequest(), guardUser);
+
+      expect(result).toMatchObject({ result: 'recorded' });
+      expect(evaluateRecord).toHaveBeenCalledTimes(1);
+    });
+
+    it('registra el fallo de marcas en un registro fuera de ventana aunque el error no sea Error', async () => {
+      nfcTagFindFirst.mockResolvedValueOnce(secureTag);
+      evaluateRecord.mockRejectedValueOnce({ code: 'X' });
+
+      const result = await service.processRecord(
+        nfcRequest({ occurredAtDevice: '2026-10-13T07:00:00.000Z' }),
+        guardUser,
+      );
+
+      expect(result).toMatchObject({ result: 'recorded', outOfWindow: true });
+    });
+
+    it('si un intento inválido ya fue guardado con el mismo payload por otra solicitud, devuelve ese rechazo', async () => {
+      const request = createSampleRequest();
+      verifyQrPayload.mockResolvedValueOnce({ valid: false, reason: 'signature' });
+      invalidScanAttemptFindUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({
+        recordId: request.recordId,
+        reason: 'signature',
+        requestHash: computeRequestHash(request),
+      });
+      invalidScanAttemptCreate.mockRejectedValueOnce(duplicateError());
+
+      await expect(service.processRecord(request, guardUser)).resolves.toEqual({
+        result: 'rejected',
+        recordId: request.recordId,
+        reason: 'signature',
+      });
+    });
+
+    it('si un intento inválido duplicado trae otro payload, responde conflicto', async () => {
+      verifyQrPayload.mockResolvedValueOnce({ valid: false, reason: 'signature' });
+      invalidScanAttemptFindUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ recordId: 'x', reason: 'signature', requestHash: 'otro-hash' });
+      invalidScanAttemptCreate.mockRejectedValueOnce(duplicateError());
+
+      await expect(service.processRecord(createSampleRequest(), guardUser)).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+    });
+
+    it('si un intento inválido duplicado ya no existe al releerlo, responde conflicto', async () => {
+      verifyQrPayload.mockResolvedValueOnce({ valid: false, reason: 'signature' });
+      invalidScanAttemptFindUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+      invalidScanAttemptCreate.mockRejectedValueOnce(duplicateError());
+
+      await expect(service.processRecord(createSampleRequest(), guardUser)).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+    });
+
+    it('propaga cualquier otro error al guardar un intento inválido', async () => {
+      verifyQrPayload.mockResolvedValueOnce({ valid: false, reason: 'malformed' });
+      invalidScanAttemptCreate.mockRejectedValueOnce(new Error('disco lleno'));
+
+      await expect(service.processRecord(createSampleRequest(), guardUser)).rejects.toThrow(
+        'disco lleno',
+      );
+    });
+
+    it('si el registro contado ya existe con el mismo payload por otra solicitud, devuelve esa respuesta', async () => {
+      const request = createSampleRequest();
+      checkpointRecordFindUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(storedRecord(computeRequestHash(request)));
+      checkpointRecordCreate.mockRejectedValueOnce(duplicateError());
+
+      await expect(service.processRecord(request, guardUser)).resolves.toEqual({
+        result: 'recorded',
+        recordId: request.recordId,
+        checkpointId: 'cp-1',
+        countedFor: [{ roundId: 'round-1', windowIndex: 0, late: false }],
+        outOfWindow: false,
+      });
+    });
+
+    it('si el registro contado duplicado trae otro payload, responde conflicto', async () => {
+      checkpointRecordFindUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(storedRecord('otro-hash'));
+      checkpointRecordCreate.mockRejectedValueOnce(duplicateError());
+
+      await expect(service.processRecord(createSampleRequest(), guardUser)).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+    });
+
+    it('propaga errores ajenos al duplicado al guardar un registro contado', async () => {
+      checkpointRecordCreate.mockRejectedValueOnce(new Error('sin conexión'));
+
+      await expect(service.processRecord(createSampleRequest(), guardUser)).rejects.toThrow(
+        'sin conexión',
+      );
+    });
+
+    it('si el registro fuera de ventana ya existe con el mismo payload, responde recorded sin contar ventanas', async () => {
+      const request = createSampleRequest({ occurredAtDevice: '2026-10-13T07:00:00.000Z' });
+      checkpointRecordFindUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          ...storedRecord(computeRequestHash(request)),
+          outOfWindow: true,
+          countedFor: [],
+        });
+      checkpointRecordCreate.mockRejectedValueOnce(duplicateError());
+
+      await expect(service.processRecord(request, guardUser)).resolves.toEqual({
+        result: 'recorded',
+        recordId: request.recordId,
+        checkpointId: 'cp-1',
+        countedFor: [],
+        outOfWindow: true,
+      });
+    });
+
+    it('si el registro fuera de ventana duplicado trae otro payload, responde conflicto', async () => {
+      nfcTagFindFirst.mockResolvedValueOnce(secureTag);
+      checkpointRecordFindUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(storedRecord('otro-hash'));
+      checkpointRecordCreate.mockRejectedValueOnce(duplicateError());
+
+      await expect(service.processRecord(nfcRequest(), guardUser)).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+    });
+
+    it('si el registro fuera de ventana duplicado ya no existe al releerlo, responde conflicto', async () => {
+      nfcTagFindFirst.mockResolvedValueOnce(secureTag);
+      checkpointRecordFindUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+      checkpointRecordCreate.mockRejectedValueOnce(duplicateError());
+
+      await expect(service.processRecord(nfcRequest(), guardUser)).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+    });
+
+    it('propaga errores ajenos al duplicado al guardar un registro fuera de ventana', async () => {
+      nfcTagFindFirst.mockResolvedValueOnce(secureTag);
+      checkpointRecordCreate.mockRejectedValueOnce(new Error('tabla bloqueada'));
+
+      await expect(service.processRecord(nfcRequest(), guardUser)).rejects.toThrow(
+        'tabla bloqueada',
+      );
     });
   });
 });
