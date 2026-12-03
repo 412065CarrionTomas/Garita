@@ -92,11 +92,14 @@ describe('OrderList', () => {
     expect(screen.queryByRole('button', { name: /Portón/ })).not.toBeInTheDocument();
   });
 
-  it('el punto elegido se resalta', () => {
+  it('el punto elegido se resalta y se anuncia como presionado', () => {
     setup({ focusId: 'b' });
     const items = screen.getByRole('list', { name: 'Orden de puntos' }).children;
     expect(items[1]).toHaveClass('bg-muted');
     expect(items[0]).not.toHaveClass('bg-muted');
+    // El color solo no alcanza (WCAG 1.4.1): el lector de pantalla lo anuncia por aria-pressed.
+    expect(focusButton('Depósito')).toHaveAttribute('aria-pressed', 'true');
+    expect(focusButton('Portón')).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('elegir un punto de la lista lo informa', async () => {
