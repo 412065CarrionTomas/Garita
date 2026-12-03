@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import type { z } from 'zod';
@@ -7,6 +7,7 @@ import { deleteToken } from 'firebase/messaging';
 import { env } from '@/config/env';
 import { apiDelete, apiGet, apiPut, apiPost } from '@/lib/api-client';
 import { renderWithQueryClient } from '@/test/render';
+import { fullDateTime } from '@/lib/format-date';
 import { NoticeActions } from './notice-actions';
 import { NoticeRow } from './notice-row';
 import { NotificationPreferencesPage } from '../notificaciones/notification-preferences-page';
@@ -280,4 +281,112 @@ it('al quitar este equipo también borra su token push y la lista se pide una so
     expect(deleteToken).toHaveBeenCalled();
   });
   expect(listRequests()).toBe(2);
+});
+
+it('un turno no iniciado muestra su inicio programado y, sin dato propio, el del turno', () => {
+  const { unmount } = renderWithQueryClient(
+    <MemoryRouter>
+      <NoticeRow
+        notice={{
+          ...notice,
+          kind: 'shift_not_started',
+          details: { startsAt: '2030-01-01T21:30:00Z', missingPoints: [] },
+        }}
+      />
+    </MemoryRouter>,
+  );
+  expect(screen.getByText('Inicio programado').nextSibling).toHaveTextContent(
+    fullDateTime('2030-01-01T21:30:00Z'),
+  );
+  // Una lista de puntos faltantes vacía no deja la línea en blanco.
+  expect(screen.getByText('Puntos faltantes').nextSibling).toHaveTextContent('Ninguno');
+  unmount();
+
+  renderWithQueryClient(
+    <MemoryRouter>
+      <NoticeRow notice={{ ...notice, kind: 'shift_not_started', details: null }} />
+    </MemoryRouter>,
+  );
+  expect(screen.getByText('Inicio programado').nextSibling).toHaveTextContent(
+    fullDateTime(notice.shift.startsAt),
+  );
+});
+
+it('un aviso resuelto dice cómo y cuándo se resolvió, o que no tiene motivo', () => {
+  const resolvedAt = '2030-01-02T03:00:00Z';
+  const { unmount } = renderWithQueryClient(
+    <MemoryRouter>
+      <NoticeRow
+        notice={{
+          ...notice,
+          status: 'resolved',
+          resolution: 'closed_without_data',
+          resolvedAt,
+          seenAt: '2030-01-02T02:00:00Z',
+        }}
+      />
+    </MemoryRouter>,
+  );
+  expect(screen.getByText('Resuelto')).toBeInTheDocument();
+  expect(screen.getByText('Resolución').nextSibling).toHaveTextContent(
+    `Cerrado sin datos · ${fullDateTime(resolvedAt)}`,
+  );
+  unmount();
+
+  renderWithQueryClient(
+    <MemoryRouter>
+      <NoticeRow
+        notice={{
+          ...notice,
+          status: 'resolved',
+          resolution: null,
+          resolvedAt: null,
+          seenAt: '2030-01-02T02:00:00Z',
+        }}
+      />
+    </MemoryRouter>,
+  );
+  expect(screen.getByText('Resolución').nextSibling).toHaveTextContent('Sin motivo registrado');
+});
+
+it('si no se puede marcar como visto, avisa y reintenta', async () => {
+  const user = userEvent.setup();
+  jest.mocked(apiPost).mockRejectedValueOnce(new Error('red')).mockResolvedValueOnce(notice);
+  renderWithQueryClient(
+    <MemoryRouter>
+      <NoticeRow notice={{ ...notice, seenAt: null }} />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByText('No pudimos marcar el aviso como visto.')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Reintentar' }));
+  await waitFor(() => {
+    expect(screen.queryByText('No pudimos marcar el aviso como visto.')).not.toBeInTheDocument();
+  });
+  expect(apiPost).toHaveBeenCalledTimes(2);
+});
+
+it('sin minutos de aviso configurados la reasignación abre igual', async () => {
+  const user = userEvent.setup();
+  renderWithQueryClient(
+    <NoticeActions notice={{ ...notice, kind: 'shift_not_started', site: { name: 'Depósito' } }} />,
+  );
+  await user.click(screen.getByRole('button', { name: 'Reasignar turno' }));
+  expect(await screen.findByRole('dialog')).toBeInTheDocument();
+});
+
+it('"Cerrar sin datos" se cancela sin enviar nada', async () => {
+  const user = userEvent.setup();
+  globalThis.ResizeObserver = jest.fn().mockImplementation(() => ({
+    observe: jest.fn(),
+    unobserve: jest.fn(),
+    disconnect: jest.fn(),
+  }));
+  renderWithQueryClient(<NoticeActions notice={{ ...notice, kind: 'shift_unsynced' }} />);
+  await user.click(screen.getByRole('button', { name: 'Cerrar sin datos' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+  expect(apiPost).not.toHaveBeenCalled();
 });
