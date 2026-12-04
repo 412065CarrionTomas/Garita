@@ -137,7 +137,10 @@ function scheduleRetry(id: string, attempts: number): void {
 export async function resumePanicAlerts(): Promise<void> {
   const repository = await createDefaultFieldRepository();
   for (const alert of await repository.listPanicAlerts())
-    if (!alert.state && !alert.blockedReason) void dispatchPanicAlert(alert).catch(() => undefined);
+    if (!alert.state && !alert.blockedReason)
+      void dispatchPanicAlert(alert).catch(() =>
+        scheduleRetry(alert.request.alertId, alert.attempts + 1),
+      );
 }
 
 export async function fetchPanicState(alertId: string): Promise<PanicAlertStateResponse> {
