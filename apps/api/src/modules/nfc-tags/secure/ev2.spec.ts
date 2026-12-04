@@ -110,10 +110,11 @@ describe('EV2 ramas de validación y de sesión', () => {
     );
   });
 
-  it('rellena con ceros cuando los nonces de sesión son más cortos', () => {
-    const keys = sessionKeys(FACTORY_KEY, { rndA: 'aa', rndB: 'bb', ti: undefined });
+  it('deriva claves de sesión de 16 bytes, distintas para cifrado y MAC', () => {
+    const keys = sessionKeys(FACTORY_KEY, state);
     expect(keys.enc).toHaveLength(16);
     expect(keys.mac).toHaveLength(16);
+    expect(keys.enc.equals(keys.mac)).toBe(false);
   });
 
   it('no envía un comando seguro sin sesión autenticada', () => {
@@ -130,7 +131,8 @@ describe('EV2 ramas de validación y de sesión', () => {
   });
 
   it('rechaza una respuesta segura sin sesión, con otra longitud o con estado distinto de 9100', () => {
-    const response = Buffer.alloc(10);
+    // Largo 10 y terminada en 9100: lo único que la hace inválida es no tener sesión.
+    const response = Buffer.concat([Buffer.alloc(8), Buffer.from('9100', 'hex')]);
     expect(() => {
       checkFullResponse(response, 0, { rndA: state.rndA, rndB: state.rndB }, FACTORY_KEY);
     }).toThrow('Respuesta segura inválida');
@@ -142,8 +144,20 @@ describe('EV2 ramas de validación y de sesión', () => {
     }).toThrow('Respuesta segura inválida');
   });
 
-  it('cambia la clave de aplicación sin enmascarar, usando la clave anterior en cero', () => {
-    const command = changeKey(0, Buffer.alloc(16, 1), 1, 0, state, FACTORY_KEY, Buffer.alloc(0));
-    expect(command.startsWith('90C4')).toBe(true);
+  it('cambia la clave de aplicación sin enmascarar, con la versión al final del payload', () => {
+    const newKey = Buffer.alloc(16, 1);
+    const command = Buffer.from(
+      changeKey(0, newKey, 1, 0, state, FACTORY_KEY, Buffer.alloc(0)),
+      'hex',
+    );
+    const { enc } = sessionKeys(FACTORY_KEY, state);
+    // IV del comando seguro: 'A55A' + TI + contador (0) + 8 bytes en cero.
+    const iv = aesBlock(
+      enc,
+      Buffer.concat([Buffer.from('A55A', 'hex'), Buffer.from(state.ti, 'hex'), Buffer.alloc(10)]),
+    );
+    // Sin cabecera de 6 bytes (CLA..Lc y número de clave) ni firma de 8 bytes más Le.
+    const plain = aesCbc(enc, iv, command.subarray(6, -9), true);
+    expect(plain.subarray(0, 17)).toEqual(Buffer.concat([newKey, Buffer.from([1])]));
   });
 });

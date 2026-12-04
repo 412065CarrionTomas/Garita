@@ -55,28 +55,32 @@ function setup(
     nfcTag: {
       findFirst: jest.fn().mockResolvedValue(null),
       update: jest.fn().mockResolvedValue({}),
-      create: jest
-        .fn()
-        .mockResolvedValue({
-          id: 'new',
-          status: 'active',
-          associatedAt: new Date('2026-12-01T00:00:00Z'),
-        }),
+      create: jest.fn().mockResolvedValue({
+        id: 'new',
+        status: 'active',
+        associatedAt: new Date('2026-12-01T00:00:00Z'),
+      }),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
   };
+  // Bases separadas, como en producción: la etiqueta de la empresa va por tenantPrisma y la búsqueda global por systemPrisma.
+  const systemDb = { nfcTag: { findFirst: jest.fn().mockResolvedValue(null) } };
   const prisma = {
     tenantPrisma: { ...db, $transaction: (action: (tx: typeof db) => unknown) => action(db) },
-    systemPrisma: db,
+    systemPrisma: systemDb,
   } as unknown as PrismaService;
   const resources = {
     findOwnedOrThrow: jest.fn().mockResolvedValue(undefined),
   } as unknown as TenantResourceService;
   const config = { get: (name: string) => values[name] } as unknown as ConfigService<Env, true>;
-  return { db, secureTag, service: new NfcTagsService(prisma, resources, config) };
+  return { db, systemDb, secureTag, service: new NfcTagsService(prisma, resources, config) };
 }
 
 describe('NfcTagsService verificación de lecturas', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it('una etiqueta que no es segura no se verifica', async () => {
     const { service, db } = setup();
     db.nfcTag.findFirst.mockResolvedValueOnce({ id: 'tag', kind: 'basic' });
@@ -92,7 +96,6 @@ describe('NfcTagsService verificación de lecturas', () => {
     await expect(service.verifyRead('tag', uid, sunMessage(61))).resolves.toBe('missing');
 
     expect(warn).toHaveBeenCalledTimes(1);
-    warn.mockRestore();
   });
 
   it('una versión de clave guardada como texto se compara como número', async () => {
@@ -103,6 +106,20 @@ describe('NfcTagsService verificación de lecturas', () => {
     db.nfcTag.findFirst.mockResolvedValue(secureTag);
 
     await expect(service.verifyRead('tag', uid, sunMessage(61))).resolves.toBe('valid');
+  });
+
+  it('una lectura válida avanza el contador solo si el guardado es menor', async () => {
+    const { service, db, secureTag } = setup();
+    db.nfcTag.findFirst.mockResolvedValue(secureTag);
+
+    await expect(service.verifyRead('tag', uid, sunMessage(61))).resolves.toBe('valid');
+    expect(db.nfcTag.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'tag',
+        OR: [{ lastCounter: null }, { lastCounter: { lt: 61 } }],
+      },
+      data: { lastCounter: 61 },
+    });
   });
 
   it('una versión de clave que no es número ni texto no permite verificar', async () => {
@@ -130,8 +147,16 @@ describe('NfcTagsService verificación de lecturas', () => {
     await expect(service.verifyRead('tag', uid, 'garita:nfc?e=zz')).resolves.toBe(
       'invalid_signature',
     );
+    // Cambia el primer carácter del MAC, siempre distinto del original.
     await expect(
-      service.verifyRead('tag', uid, sunMessage(61).replace(/c=(.)/, 'c=0')),
+      service.verifyRead(
+        'tag',
+        uid,
+        sunMessage(61).replace(
+          /c=(.)/,
+          (_match, first: string) => `c=${first === '0' ? '1' : '0'}`,
+        ),
+      ),
     ).resolves.toBe('invalid_signature');
   });
 
@@ -171,7 +196,7 @@ describe('NfcTagsService asociación y retiro', () => {
   });
 
   it('un supervisor no ve una etiqueta de otro punto que no es visible para él', async () => {
-    const { service, db } = setup();
+    const { service, systemDb } = setup();
     const globalTag = {
       id: 'g',
       companyId: 'c',
@@ -180,7 +205,7 @@ describe('NfcTagsService asociación y retiro', () => {
       checkpointId: 'other',
       checkpoint: { name: 'Otro' },
     };
-    db.nfcTag.findFirst.mockResolvedValueOnce(globalTag);
+    systemDb.nfcTag.findFirst.mockResolvedValueOnce(globalTag);
 
     await expect(service.associate('cp', { uid, confirmMove: true }, supervisor)).rejects.toThrow(
       'Recurso no encontrado',

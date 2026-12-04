@@ -35,7 +35,7 @@ const success = (authKey: Buffer) => {
     Buffer.from('9100', 'hex'),
   ]).toString('hex');
 };
-function setup(step = 'auth_1', sessionState: object = {}) {
+function setup(step = 'auth_1', sessionState: object | null = {}) {
   const tag = {
     id: 'tag',
     uid,
@@ -74,14 +74,16 @@ function setup(step = 'auth_1', sessionState: object = {}) {
       deleteMany: jest.fn(),
     },
   };
+  // La sonda global de UID va por systemPrisma, separada de la base de la empresa; ambas ven la misma etiqueta.
+  const systemDb = { nfcTag: { findFirst: jest.fn().mockResolvedValue(tag) } };
   const prisma = {
     tenantPrisma: { ...db, $transaction: (action: (tx: typeof db) => unknown) => action(db) },
-    systemPrisma: db,
+    systemPrisma: systemDb,
   } as unknown as PrismaService;
   const config = {
     get: (name: string) => (name === 'NFC_MASTER_KEY' ? master.toString('hex') : 1),
   } as unknown as ConfigService<Env, true>;
-  return { db, tag, session, service: new SecureTagsService(prisma, config) };
+  return { db, systemDb, tag, session, service: new SecureTagsService(prisma, config) };
 }
 describe('SecureTagsService recovery', () => {
   it.each(['removed', 'active', 'replaced'])(
@@ -269,7 +271,7 @@ describe('SecureTagsService ramas de configuración, sesiones y confirmación', 
   const goodConfig = { NFC_MASTER_KEY: master.toString('hex'), NFC_MASTER_KEY_VERSION: 1 };
   function build(
     step = 'auth_1',
-    sessionState: object = {},
+    sessionState: object | null = {},
     values: Record<string, unknown> = goodConfig,
   ) {
     const ctx = setup(step, sessionState);
@@ -279,7 +281,7 @@ describe('SecureTagsService ramas de configuración, sesiones y confirmación', 
           ...ctx.db,
           $transaction: (action: (tx: typeof ctx.db) => unknown) => action(ctx.db),
         },
-        systemPrisma: ctx.db,
+        systemPrisma: ctx.systemDb,
       } as unknown as PrismaService,
       { get: (name: string) => values[name] } as unknown as ConfigService<Env, true>,
     );
@@ -322,8 +324,8 @@ describe('SecureTagsService ramas de configuración, sesiones y confirmación', 
   });
 
   it('una etiqueta activa en otro punto no se puede reconfigurar', async () => {
-    const { service, db } = build();
-    db.nfcTag.findFirst.mockResolvedValueOnce({
+    const { service, systemDb } = build();
+    systemDb.nfcTag.findFirst.mockResolvedValueOnce({
       id: 'global',
       uid,
       companyId: 'c',
@@ -365,17 +367,23 @@ describe('SecureTagsService ramas de configuración, sesiones y confirmación', 
   });
 
   it('una sesión sin estado guardado parte de los valores por defecto', async () => {
-    const { service } = build('auth_1', null as never);
-    await expect(service.command('session', '', user)).rejects.toThrow(
-      'La etiqueta no respondió correctamente',
-    );
+    const { service, db } = build('auth_1', null);
+    const first = Buffer.concat([
+      aesCbc(FACTORY_KEY, Buffer.alloc(16), Buffer.from(rndB, 'hex')),
+      Buffer.from('91af', 'hex'),
+    ]);
+    await expect(service.command('session', first.toString('hex'), user)).resolves.toMatchObject({
+      complete: false,
+    });
+    expect(db.secureTagSession.updateMany.mock.calls[0]?.[0].data.step).toBe('auth_2');
   });
 
-  it('un segundo paso sin estado completo falla como respuesta inválida', async () => {
-    const { service } = build('auth_2', { authKind: 'factory' });
-    await expect(service.command('session', '00', user)).rejects.toThrow(
+  it('un segundo paso sin estado completo falla aunque la respuesta sea válida', async () => {
+    const { service, db } = build('auth_2', { authKind: 'factory' });
+    await expect(service.command('session', success(FACTORY_KEY), user)).rejects.toThrow(
       'La etiqueta no respondió correctamente',
     );
+    expect(db.secureTagSession.updateMany).not.toHaveBeenCalled();
   });
 
   it('un paso desconocido de la sesión se rechaza', async () => {
