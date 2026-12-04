@@ -79,6 +79,7 @@ export function OrderList({
               <span className="t-numeral w-7 shrink-0 text-right">{index + 1}</span>
               <button
                 type="button"
+                aria-pressed={isFocus}
                 className="min-w-0 flex-1 py-1 text-left"
                 onClick={() => {
                   onFocus(id);

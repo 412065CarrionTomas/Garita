@@ -1,5 +1,12 @@
 import {
   buildShiftNotification,
+  DEVICE_KINDS,
+  DEVICE_PLATFORMS,
+  deviceKindSchema,
+  devicePlatformSchema,
+  deviceSchema,
+  NOTIFICATION_KINDS,
+  notificationKindSchema,
   notificationPayloadSchema,
   registerDeviceRequestSchema,
 } from './notifications';
@@ -80,5 +87,48 @@ describe('buildShiftNotification', () => {
     });
     expect(notification.body).toBe('Te programaron 20 turnos del 5 al 30 de octubre');
     expect(notification.payload.link).toBe('/mis-turnos');
+  });
+});
+
+describe('dispositivos registrados para push', () => {
+  it('publica los tipos de dispositivo y plataformas', () => {
+    expect(DEVICE_KINDS).toEqual(['web', 'app']);
+    expect(DEVICE_PLATFORMS).toEqual(['android', 'ios', 'web']);
+    expect(NOTIFICATION_KINDS).toContain('panic');
+    expect(NOTIFICATION_KINDS).toContain('shift_schedule_summary');
+  });
+
+  it('acepta solo tipos y plataformas conocidos', () => {
+    expect(deviceKindSchema.safeParse('app').success).toBe(true);
+    expect(deviceKindSchema.safeParse('tablet').success).toBe(false);
+    expect(devicePlatformSchema.safeParse('ios').success).toBe(true);
+    expect(devicePlatformSchema.safeParse('windows').success).toBe(false);
+    expect(notificationKindSchema.safeParse('panic').success).toBe(true);
+    expect(notificationKindSchema.safeParse('sms').success).toBe(false);
+  });
+
+  it('exige token, tipo y plataforma al registrar, y limita la etiqueta a 80 caracteres', () => {
+    const body = { token: 'tok-1', kind: 'app', platform: 'android' };
+    expect(registerDeviceRequestSchema.safeParse(body).success).toBe(true);
+    expect(registerDeviceRequestSchema.safeParse({ ...body, token: '' }).success).toBe(false);
+    expect(registerDeviceRequestSchema.safeParse({ ...body, label: 'x'.repeat(81) }).success).toBe(
+      false,
+    );
+    expect(registerDeviceRequestSchema.safeParse({ token: 'tok-1', kind: 'app' }).success).toBe(
+      false,
+    );
+  });
+
+  it('devuelve el dispositivo con su etiqueta opcional y fechas ISO', () => {
+    const device = {
+      id: 'd1',
+      kind: 'web',
+      platform: 'web',
+      label: null,
+      createdAt: '2026-11-01T10:00:00.000Z',
+      lastSeenAt: '2026-11-02T10:00:00.000Z',
+    };
+    expect(deviceSchema.safeParse(device).success).toBe(true);
+    expect(deviceSchema.safeParse({ ...device, lastSeenAt: 'hoy' }).success).toBe(false);
   });
 });

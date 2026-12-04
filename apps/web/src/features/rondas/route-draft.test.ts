@@ -21,6 +21,7 @@ import {
   requestEstimate,
   resolveRoute,
   routeEdits,
+  storedRoute,
   storedRouteInput,
   viaInsertIndex,
   type SectionMemo,
@@ -343,5 +344,115 @@ describe('textos', () => {
     expect(meters[0]).toBeGreaterThan(1000);
     expect(formatMeters(1440)).toBe('1,4 km');
     expect(formatMeters(87.4)).toBe('87 m');
+  });
+});
+
+describe('casos de borde de las ediciones y del guardado', () => {
+  const guided = oneLeg({ waypoints: [], sections: [{ mode: 'streets', via: [p1, p2, p3] }] });
+  const many = (point: LngLat) => Array.from({ length: 30 }, () => point);
+  const drawn = (fallback: boolean): RoundRoute => ({
+    v: 1,
+    closed: false,
+    legs: [
+      {
+        from: A,
+        to: B,
+        waypoints: [],
+        sections: [{ mode: 'streets', via: [], geometry: [A, B], fallback }],
+      },
+    ],
+  });
+  const key = JSON.stringify([A, B]);
+
+  it('igualar el modo de la primera parte une con la del medio y deja el corte que sigue', () => {
+    // Por calles [p1] · p2 · trazo libre [] · p3 · por calles []: la primera pasa a trazo libre.
+    const three = routeEdits.splitAtVia(routeEdits.splitAtVia(guided, 0, 0, 1), 0, 1, 0);
+    expect(routeEdits.setMode(three, 0, 0, 'manual').legs[0]).toEqual({
+      waypoints: [p3],
+      sections: [
+        { mode: 'manual', via: [p1, p2] },
+        { mode: 'streets', via: [] },
+      ],
+    });
+  });
+
+  it('mover un punto de paso lo reemplaza sin tocar los demás', () => {
+    const three = routeEdits.splitAtVia(routeEdits.splitAtVia(guided, 0, 0, 1), 0, 1, 0);
+    expect(routeEdits.moveWaypoint(three, 0, 1, C).legs[0]?.waypoints).toEqual([p2, C]);
+  });
+
+  it('un índice que no existe no cambia el recorrido', () => {
+    expect(routeEdits.splitAtVia(guided, 0, 0, 9)).toEqual(guided);
+  });
+
+  it('unir un cambio de modo que no entra en el tope no hace nada', () => {
+    const full = oneLeg({
+      waypoints: [p2],
+      sections: [
+        { mode: 'streets', via: many(p1) },
+        { mode: 'manual', via: many(p3) },
+      ],
+    });
+    expect(routeEdits.mergeAtWaypoint(full, 0, 0)).toEqual(full);
+    expect(routeEdits.removeWaypoint(full, 0, 0)).toEqual(full);
+  });
+
+  it('el «+» de un tramo sin puntos de control no ofrece punto nuevo', () => {
+    expect(pointAfterLast([])).toBeNull();
+    expect(pointAfterLast([A])).toBeNull();
+  });
+
+  it('una parte por calles con falla reintentable se olvida; una falla de ruteo queda', () => {
+    const memo: SectionMemo = new Map([[key, { straight: true }]]);
+    expect(
+      rememberRoute(memo, drawn(true), [{ leg: 0, section: 0, reason: 'rate_limited' }]).has(key),
+    ).toBe(false);
+    expect(
+      rememberRoute(new Map(), drawn(true), [{ leg: 0, section: 0, reason: 'no_route' }]).get(key),
+    ).toEqual({ failure: 'no_route' });
+  });
+
+  it('una falla de un tramo que no existe no suma nada', () => {
+    const route = oneLeg({ waypoints: [], sections: [{ mode: 'streets', via: [] }] });
+    expect(
+      rememberFailures(new Map(), route, [A, B], [{ leg: 4, section: 0, reason: 'no_route' }]).size,
+    ).toBe(0);
+  });
+
+  it('rebasar un recorrido sin puntos para todos sus tramos deja esos tramos como estaban', () => {
+    const two: RoundRoute = {
+      ...drawn(false),
+      closed: true,
+      legs: [
+        ...drawn(false).legs,
+        {
+          from: B,
+          to: A,
+          waypoints: [],
+          sections: [{ mode: 'streets', via: [], geometry: [B, A], fallback: false }],
+        },
+      ],
+    };
+    expect(rebaseRoute(two, [A])).toEqual(two);
+  });
+
+  it('una parte de un tramo que no existe se nombra sin romper', () => {
+    expect(partLabel(guided, 9, 0)).toBe('Tramo 10 → 11');
+  });
+
+  it('un punto de paso de más en un recorrido guardado se descarta', () => {
+    const stored = {
+      v: 1,
+      closed: false,
+      legs: [
+        {
+          from: A,
+          to: B,
+          waypoints: [p1, p2],
+          sections: [{ mode: 'streets', via: [], geometry: [A, B], fallback: false }],
+        },
+      ],
+    };
+    expect(storedRoute(stored)?.legs[0]?.waypoints).toEqual([]);
   });
 });

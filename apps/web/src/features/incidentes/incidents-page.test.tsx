@@ -1,10 +1,17 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import type { IncidentDetail, IncidentListItem } from '@garita/shared';
 import type * as ReactRouter from 'react-router';
 import type * as ApiClient from '@/lib/api-client';
 import { MemoryRouter } from 'react-router';
 import { ApiError, apiGet, apiPost } from '@/lib/api-client';
 import { renderWithQueryClient } from '@/test/render';
-import { IncidentDetailPage, IncidentsPage } from './incidents-page';
+import { IncidentDetailPage, IncidentsPage, IncidentsQueueRedirect } from './incidents-page';
+
+interface NavigateProps {
+  to: string;
+  replace?: boolean;
+}
+const mockNavigate = jest.fn<unknown, [NavigateProps]>();
 
 jest.mock('@/lib/api-client', () => ({
   ...jest.requireActual<typeof ApiClient>('@/lib/api-client'),
@@ -13,11 +20,23 @@ jest.mock('@/lib/api-client', () => ({
 }));
 jest.mock('react-router', () => {
   const actual = jest.requireActual<typeof ReactRouter>('react-router');
-  return { ...actual, useParams: () => ({ id: 'incident-1' }) };
+  return {
+    ...actual,
+    useParams: () => ({ id: 'incident-1' }),
+    // El shim de los tests no redirige: <Navigate /> queda registrado para verificar a dónde apunta.
+    Navigate: (props: NavigateProps) => {
+      mockNavigate(props);
+      return null;
+    },
+  };
 });
 
+const initialUrl = window.location.href;
+const originalResizeObserver = globalThis.ResizeObserver;
+
 beforeEach(() => {
-  jest.clearAllMocks();
+  // Reset (no solo clear): las colas *Once y las implementaciones no pasan al siguiente test.
+  jest.resetAllMocks();
   // La casilla de Radix mide su tamaño; jsdom no trae ResizeObserver.
   globalThis.ResizeObserver = jest.fn().mockImplementation(() => ({
     observe: jest.fn(),
@@ -26,13 +45,18 @@ beforeEach(() => {
   }));
 });
 
+afterEach(() => {
+  globalThis.ResizeObserver = originalResizeObserver;
+  window.history.replaceState({}, '', initialUrl);
+});
+
 const TZ = 'America/Argentina/Buenos_Aires';
-const item = {
+const item: IncidentListItem = {
   id: 'incident-1',
   type: 'intrusion',
   description: 'Portón forzado en lateral este',
-  occurredAt: '2026-10-21T02:00:00.000Z',
-  createdAt: '2026-10-21T02:00:00.000Z',
+  occurredAt: new Date('2026-10-21T02:00:00.000Z'),
+  createdAt: new Date('2026-10-21T02:00:00.000Z'),
   classificationStatus: 'pending',
   severity: null,
   followUpStatus: 'none',
@@ -42,13 +66,19 @@ const item = {
   overdue: true,
   ageMs: 27 * 3_600_000,
 };
-const second = { ...item, id: 'incident-2', type: 'accident', overdue: false, ageMs: 600_000 };
-const detail = {
+const second: IncidentListItem = {
+  ...item,
+  id: 'incident-2',
+  type: 'accident',
+  overdue: false,
+  ageMs: 600_000,
+};
+const detail: IncidentDetail = {
   id: 'incident-1',
   type: 'intrusion',
   description: 'Portón forzado en lateral este',
-  occurredAt: '2026-10-21T02:00:00.000Z',
-  receivedAt: '2026-10-21T02:01:00.000Z',
+  occurredAt: new Date('2026-10-21T02:00:00.000Z'),
+  receivedAt: new Date('2026-10-21T02:01:00.000Z'),
   classificationStatus: 'pending',
   severity: null,
   followUpStatus: 'none',
@@ -60,10 +90,10 @@ const detail = {
   timeline: [],
   shiftContext: {
     shiftId: 'shift-1',
-    startsAt: '2026-10-21T00:00:00.000Z',
-    endsAt: '2026-10-21T08:00:00.000Z',
+    startsAt: new Date('2026-10-21T00:00:00.000Z'),
+    endsAt: new Date('2026-10-21T08:00:00.000Z'),
     roundName: 'Perímetro',
-    lastCheckpoint: { name: 'Portón norte', at: '2026-10-21T01:40:00.000Z' },
+    lastCheckpoint: { name: 'Portón norte', at: new Date('2026-10-21T01:40:00.000Z') },
   },
   relatedIncidents: [],
 };
@@ -339,5 +369,31 @@ it('el detalle muestra la bitácora y permite cerrar el seguimiento', async () =
       expect.anything(),
       expect.anything(),
     );
+  });
+});
+
+it('la vista Todos muestra el archivo y el segmento de la bandeja vuelve a Por clasificar', async () => {
+  mockApi();
+  renderAt('/incidentes');
+  fireEvent.click(await screen.findByRole('button', { name: 'Todos' }));
+  expect(await screen.findByRole('table', { name: 'Incidentes' })).toBeInTheDocument();
+  expect(
+    screen.getByText('Todo lo reportado por los vigiladores, para buscar y dar seguimiento.'),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /Por clasificar/ }));
+  expect(
+    await screen.findByRole('list', { name: 'Incidentes por clasificar' }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText('Decidí quién ve cada reporte, qué gravedad tiene y si requiere seguimiento.'),
+  ).toBeInTheDocument();
+});
+
+it('la cola vieja redirige a la vista Por clasificar', () => {
+  mockApi();
+  renderAt('/incidentes/cola', <IncidentsQueueRedirect />);
+  expect(mockNavigate).toHaveBeenLastCalledWith({
+    to: '/incidentes?vista=por-clasificar',
+    replace: true,
   });
 });
