@@ -679,7 +679,8 @@ describe('ReportExportsService exportaciones', () => {
       expect(download.pdf.subarray(0, 4).toString()).toBe('%PDF');
       expect(mocks.portalEmergencies).toHaveBeenCalledTimes(1);
       const text = pdfPageTexts(download.pdf).join('\n');
-      expect(text).toContain('Sin datos');
+      // La mediana va en su fila de la tabla de emergencias, no en otra celda con "Sin datos".
+      expect(text).toContain('Emergencias\n0\nMediana\nSin datos');
       expect(text).not.toContain('NaN');
     });
 
