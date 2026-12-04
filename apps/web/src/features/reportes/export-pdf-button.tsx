@@ -39,7 +39,12 @@ export function ExportPdfButton({
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `garita-${endpoint.includes('rondas') ? 'cumplimiento' : endpoint.includes('incidentes') ? 'incidentes' : 'portal'}-${filters.desde ?? ''}-${filters.hasta ?? ''}.pdf`;
+      const kind = endpoint.includes('rondas')
+        ? 'cumplimiento'
+        : endpoint.includes('incidentes')
+          ? 'incidentes'
+          : 'portal';
+      link.download = `${['garita', kind, filters.desde, filters.hasta].filter(Boolean).join('-')}.pdf`;
       document.body.append(link);
       link.click();
       link.remove();

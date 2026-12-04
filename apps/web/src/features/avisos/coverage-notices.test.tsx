@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import type { z } from 'zod';
@@ -7,6 +7,7 @@ import { deleteToken } from 'firebase/messaging';
 import { env } from '@/config/env';
 import { apiDelete, apiGet, apiPut, apiPost } from '@/lib/api-client';
 import { renderWithQueryClient } from '@/test/render';
+import { fullDateTime } from '@/lib/format-date';
 import { NoticeActions } from './notice-actions';
 import { NoticeRow } from './notice-row';
 import { NotificationPreferencesPage } from '../notificaciones/notification-preferences-page';
@@ -44,9 +45,16 @@ const notice: z.infer<typeof noticeSchema> = {
 const { VITE_FIREBASE_MESSAGING_SENDER_ID, VITE_FIREBASE_VAPID_KEY } = env;
 afterEach(() => {
   Object.assign(env, { VITE_FIREBASE_MESSAGING_SENDER_ID, VITE_FIREBASE_VAPID_KEY });
+  localStorage.clear();
 });
 beforeEach(() => {
   jest.clearAllMocks();
+  // Los mocks con factory conservan su implementación: se reinician los de la API y el almacenamiento.
+  jest.mocked(apiGet).mockReset();
+  jest.mocked(apiPost).mockReset();
+  jest.mocked(apiPut).mockReset();
+  jest.mocked(apiDelete).mockReset();
+  localStorage.clear();
   // GET /turnos/:id lo pide el diálogo de reasignación para avisar si el reemplazo parte una vuelta.
   jest
     .mocked(apiGet)
@@ -80,6 +88,7 @@ it.each([
   },
 );
 it('el interruptor tiene etiqueta, aria-checked y confirmación anunciada al guardar', async () => {
+  const user = userEvent.setup();
   jest
     .mocked(apiGet)
     .mockImplementation((path) =>
@@ -93,7 +102,7 @@ it('el interruptor tiene etiqueta, aria-checked y confirmación anunciada al gua
   );
   const toggle = await screen.findByRole('switch', { name: 'Notificarme los turnos no iniciados' });
   expect(toggle).toHaveAttribute('aria-checked', 'true');
-  await userEvent.setup().click(toggle);
+  await user.click(toggle);
   expect(await screen.findByText('Silenciaste los turnos no iniciados.')).toBeInTheDocument();
   expect(toggle).toHaveAttribute('aria-checked', 'false');
   expect(apiPut).toHaveBeenCalledWith(
@@ -133,10 +142,11 @@ it('muestra motivo, actor y las dos horas reales del cierre recibido tarde', () 
   expect(
     screen.getByText(`Cerrado a las ${time(closedAt)}, recibido a las ${time(receivedAt)}`),
   ).toBeInTheDocument();
-  expect(screen.getByText('Cerrado por').nextSibling).toHaveTextContent('Pedro Díaz');
-  expect(screen.getByText('Motivo').nextSibling).toHaveTextContent('Me descompuse');
+  expect(screen.getByText('Cerrado por').nextElementSibling).toHaveTextContent('Pedro Díaz');
+  expect(screen.getByText('Motivo').nextElementSibling).toHaveTextContent('Me descompuse');
 });
 it('conserva el estado del interruptor si guardar falla', async () => {
+  const user = userEvent.setup();
   jest
     .mocked(apiGet)
     .mockImplementation((path) =>
@@ -149,12 +159,13 @@ it('conserva el estado del interruptor si guardar falla', async () => {
     </MemoryRouter>,
   );
   const toggle = await screen.findByRole('switch');
-  await userEvent.setup().click(toggle);
+  await user.click(toggle);
   expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos guardar');
   expect(toggle).toHaveAttribute('aria-checked', 'true');
 });
 
 it('lista los dispositivos, marca el actual y lo quita', async () => {
+  const user = userEvent.setup();
   localStorage.setItem('garita-notification-device-id', 'd1');
   const device = {
     id: 'd1',
@@ -182,7 +193,7 @@ it('lista los dispositivos, marca el actual y lo quita', async () => {
   expect(await screen.findByText('Este dispositivo', { selector: 'span' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: /^Quitar Android,/ })).toBeInTheDocument();
   expect(screen.getAllByText('Obligatoria')).toHaveLength(7);
-  await userEvent.setup().click(screen.getByRole('button', { name: /^Quitar Chrome en Windows,/ }));
+  await user.click(screen.getByRole('button', { name: /^Quitar Chrome en Windows,/ }));
   expect(await screen.findByText(/Dispositivo quitado/)).toBeInTheDocument();
   expect(apiDelete).toHaveBeenCalledWith('/dispositivos/d1', expect.anything());
   expect(localStorage.getItem('garita-notification-device-id')).toBeNull();
@@ -280,4 +291,131 @@ it('al quitar este equipo también borra su token push y la lista se pide una so
     expect(deleteToken).toHaveBeenCalled();
   });
   expect(listRequests()).toBe(2);
+});
+
+it('un turno no iniciado muestra su inicio programado y, sin dato propio, el del turno', () => {
+  const { unmount } = renderWithQueryClient(
+    <MemoryRouter>
+      <NoticeRow
+        notice={{
+          ...notice,
+          kind: 'shift_not_started',
+          details: { startsAt: '2030-01-01T21:30:00Z', missingPoints: [] },
+        }}
+      />
+    </MemoryRouter>,
+  );
+  expect(screen.getByText('Inicio programado').nextElementSibling).toHaveTextContent(
+    fullDateTime('2030-01-01T21:30:00Z'),
+  );
+  // Una lista de puntos faltantes vacía no deja la línea en blanco.
+  expect(screen.getByText('Puntos faltantes').nextElementSibling).toHaveTextContent('Ninguno');
+  unmount();
+
+  renderWithQueryClient(
+    <MemoryRouter>
+      <NoticeRow notice={{ ...notice, kind: 'shift_not_started', details: null }} />
+    </MemoryRouter>,
+  );
+  expect(screen.getByText('Inicio programado').nextElementSibling).toHaveTextContent(
+    fullDateTime(notice.shift.startsAt),
+  );
+});
+
+it('un aviso resuelto dice cómo y cuándo se resolvió, o que no tiene motivo', () => {
+  const resolvedAt = '2030-01-02T03:00:00Z';
+  const { unmount } = renderWithQueryClient(
+    <MemoryRouter>
+      <NoticeRow
+        notice={{
+          ...notice,
+          status: 'resolved',
+          resolution: 'closed_without_data',
+          resolvedAt,
+          seenAt: '2030-01-02T02:00:00Z',
+        }}
+      />
+    </MemoryRouter>,
+  );
+  expect(screen.getByText('Resuelto')).toBeInTheDocument();
+  expect(screen.getByText('Resolución').nextElementSibling).toHaveTextContent(
+    `Cerrado sin datos · ${fullDateTime(resolvedAt)}`,
+  );
+  unmount();
+
+  renderWithQueryClient(
+    <MemoryRouter>
+      <NoticeRow
+        notice={{
+          ...notice,
+          status: 'resolved',
+          resolution: null,
+          resolvedAt: null,
+          seenAt: '2030-01-02T02:00:00Z',
+        }}
+      />
+    </MemoryRouter>,
+  );
+  expect(screen.getByText('Resolución').nextElementSibling).toHaveTextContent(
+    'Sin motivo registrado',
+  );
+});
+
+it('si no se puede marcar como visto, avisa y reintenta', async () => {
+  const user = userEvent.setup();
+  jest.mocked(apiPost).mockRejectedValueOnce(new Error('red')).mockResolvedValueOnce(notice);
+  renderWithQueryClient(
+    <MemoryRouter>
+      <NoticeRow notice={{ ...notice, seenAt: null }} />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByText('No pudimos marcar el aviso como visto.')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Reintentar' }));
+  await waitFor(() => {
+    expect(screen.queryByText('No pudimos marcar el aviso como visto.')).not.toBeInTheDocument();
+  });
+  expect(apiPost).toHaveBeenCalledTimes(2);
+});
+
+it('sin minutos de aviso configurados no advierte que el reemplazo llega tarde', async () => {
+  const user = userEvent.setup();
+  // El turno termina en una hora: con 200 minutos de aviso el reemplazo llega tarde.
+  const shift = {
+    startsAt: notice.shift.startsAt,
+    endsAt: new Date(Date.now() + 60 * 60_000).toISOString(),
+  };
+  const { unmount } = renderWithQueryClient(
+    <NoticeActions
+      notice={{ ...notice, kind: 'shift_not_started', site: { name: 'Depósito' }, shift }}
+    />,
+  );
+  await user.click(screen.getByRole('button', { name: 'Reasignar turno' }));
+  expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  expect(screen.queryByText(/podría no llegar/)).not.toBeInTheDocument();
+  unmount();
+
+  renderWithQueryClient(
+    <NoticeActions
+      notice={{
+        ...notice,
+        kind: 'shift_not_started',
+        site: { name: 'Depósito', minutesToSignal: 200 },
+        shift,
+      }}
+    />,
+  );
+  await user.click(screen.getByRole('button', { name: 'Reasignar turno' }));
+  expect(await screen.findByText(/podría no llegar/)).toBeInTheDocument();
+});
+
+it('"Cerrar sin datos" se cancela sin enviar nada', async () => {
+  const user = userEvent.setup();
+  renderWithQueryClient(<NoticeActions notice={{ ...notice, kind: 'shift_unsynced' }} />);
+  await user.click(screen.getByRole('button', { name: 'Cerrar sin datos' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+  expect(apiPost).not.toHaveBeenCalled();
 });

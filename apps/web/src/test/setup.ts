@@ -23,6 +23,14 @@ if (typeof window.PointerEvent === 'undefined') {
   }
   window.PointerEvent = PointerEventPolyfill as unknown as typeof PointerEvent;
 }
+// jsdom no trae ResizeObserver y los componentes de Radix (casillas, diálogos, menús) lo usan.
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class {
+    observe = () => undefined;
+    unobserve = () => undefined;
+    disconnect = () => undefined;
+  };
+}
 if (!('hasPointerCapture' in Element.prototype)) {
   const pointerCaptures = new WeakMap<Element, number>();
   Object.assign(Element.prototype, {

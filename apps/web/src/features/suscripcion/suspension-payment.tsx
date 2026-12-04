@@ -18,6 +18,7 @@ import { errorMessage } from '@/lib/error-message';
 import { useAccountState } from '../cuenta/use-account-state';
 import { GuardSelectionStep } from './guard-selection-step';
 import { openCheckoutTab, sendToCheckout } from './checkout-redirect';
+import { formatMoney } from './money';
 
 export function SuspensionPayment({ amountDue }: { amountDue?: string }) {
   const account = useAccountState(true);
@@ -51,7 +52,10 @@ export function SuspensionPayment({ amountDue }: { amountDue?: string }) {
         const needed = guardSelectionRequiredSchema.safeParse(
           error instanceof ApiError ? error.body : undefined,
         );
-        if (needed.success) setRequired(needed.data);
+        if (needed.success) {
+          setRequired(needed.data);
+          setSelection({ guardsToKeep: [], shiftDecisions: [] });
+        }
         throw error;
       }
     },
@@ -70,16 +74,20 @@ export function SuspensionPayment({ amountDue }: { amountDue?: string }) {
       </CardHeader>
       <CardContent className="space-y-4">
         <p>
-          Debés el ciclo completo: ARS {amountDue ?? 'Por confirmar'}, incluidos los días de gracia
-          y suspensión. El pago no modifica la fecha prevista de los próximos cobros.
+          Debés el ciclo completo: {amountDue ? formatMoney(amountDue) : 'Por confirmar'}, incluidos
+          los días de gracia y suspensión. El pago no modifica la fecha prevista de los próximos
+          cobros.
         </p>
         <Label htmlFor="suspension-plan">Plan al reactivar</Label>
         <NativeSelect
           id="suspension-plan"
           value={planId}
+          disabled={pay.isPending}
           onChange={(event) => {
             setPlanId(event.target.value);
             setRequired(null);
+            setSelection({ guardsToKeep: [], shiftDecisions: [] });
+            pay.reset();
           }}
         >
           <NativeSelectOption value="">Conservar mi plan</NativeSelectOption>

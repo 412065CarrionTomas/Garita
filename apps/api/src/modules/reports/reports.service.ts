@@ -26,7 +26,10 @@ export class ReportsService {
     const rows = await this.prisma.tenantPrisma.roundWindowState.findMany({
       where: {
         startsAt: scope.dateRange,
-        shift: { siteId: { in: scope.siteIds }, status: { not: 'cancelled' } },
+        shift: {
+          siteId: { in: scope.siteIds },
+          status: { notIn: ['cancelled', 'cancelled_by_suspension'] },
+        },
       },
       select: {
         id: true,
@@ -188,7 +191,10 @@ export class ReportsService {
       const sites = { in: scope.siteIds };
       const [reviews, incidents, unsynced, unassigned] = await Promise.all([
         db.roundWindowState.aggregate({
-          where: { status: 'in_review', shift: { siteId: sites, status: { not: 'cancelled' } } },
+          where: {
+            status: 'in_review',
+            shift: { siteId: sites, status: { notIn: ['cancelled', 'cancelled_by_suspension'] } },
+          },
           _count: true,
           _min: { inReviewSince: true },
         }),
@@ -240,7 +246,10 @@ export class ReportsService {
           { trustedAt: scope.dateRange },
           { trustedAt: null, occurredAtDevice: scope.dateRange },
         ],
-        shift: { siteId: { in: scope.siteIds }, status: { not: 'cancelled' as const } },
+        shift: {
+          siteId: { in: scope.siteIds },
+          status: { notIn: ['cancelled' as const, 'cancelled_by_suspension' as const] },
+        },
       };
       // Agrupado en la base: traer los registros de un mes con sus relaciones supera el tope de
       // parámetros de PostgreSQL (P2029).

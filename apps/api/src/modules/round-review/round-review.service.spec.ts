@@ -83,8 +83,8 @@ function setup(now = graceEndsAt, shiftOverrides: Record<string, unknown> = {}) 
     notifications,
     { recalculate: jest.fn() },
   );
-  jest.spyOn(service, 'detail').mockResolvedValue({} as never);
-  return { service, db, record, window, notifications };
+  const detailSpy = jest.spyOn(service, 'detail').mockResolvedValue({} as never);
+  return { service, db, record, window, notifications, detailSpy };
 }
 
 it('validates a late window without losing its lateness', async () => {
@@ -280,8 +280,8 @@ it('searches round, site and guard, and filters by severity', async () => {
 });
 
 it('shows only the window owner readings, with flag details and the guard history', async () => {
-  const { service, db, window } = setup();
-  jest.restoreAllMocks(); // setup() espía detail(); acá se prueba el real.
+  const { service, db, window, detailSpy } = setup();
+  detailSpy.mockRestore(); // setup() espía detail(); acá se prueba el real.
   db.roundWindowState.findFirst.mockResolvedValue({
     ...window,
     shift: {
@@ -341,5 +341,169 @@ it('shows only the window owner readings, with flag details and the guard histor
     records: 50,
     graveFlags: 3,
     invalidatedRecords: 2,
+  });
+});
+
+describe('revisión de rondas: ramas de cola, detalle y decisiones', () => {
+  // La ventana de la fixture trae el predio, la ronda y las decisiones que el servicio lee.
+  function enrich(window: ReturnType<typeof setup>['window']) {
+    Object.assign(window, {
+      round: { name: 'Perimetral' },
+      decisions: [],
+    });
+    Object.assign(window.shift, { site: { id: 'site', name: 'Norte' } });
+    return window;
+  }
+
+  it('una ventana inexistente no tiene detalle', async () => {
+    const { service, db, detailSpy } = setup();
+    detailSpy.mockRestore();
+    db.roundWindowState.findFirst.mockResolvedValueOnce(null);
+
+    await expect(service.detail('missing', user)).rejects.toThrow('Ventana no encontrada');
+  });
+
+  it('sin vigilador dueño de la ventana el detalle no busca antecedentes', async () => {
+    const { service, db, window, detailSpy } = setup();
+    detailSpy.mockRestore();
+    enrich(window);
+    window.shift.assignments = [];
+
+    const detail = await service.detail('window', user);
+
+    expect(db.checkpointRecord.findMany).not.toHaveBeenCalled();
+    expect(db.checkpointRecord.count).not.toHaveBeenCalled();
+    expect(db.recordFlag.count).not.toHaveBeenCalled();
+    expect(detail.guardHistory).toBeNull();
+  });
+
+  it('la cola filtra por predio cuando se pide uno', async () => {
+    const { service, db, window } = setup();
+    enrich(window);
+
+    await service.queue(user, { estado: 'pendientes', predio: 'site', pagina: 1, porPagina: 10 });
+
+    expect(db.roundWindowState.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ shift: { siteId: 'site' } }) as unknown,
+      }),
+    );
+  });
+
+  it('una ventana sin registros marcados en la cola muestra cero marcas', async () => {
+    const { service, db, window } = setup();
+    enrich(window);
+    db.checkpointRecord.findMany.mockResolvedValueOnce([]);
+
+    const result = await service.queue(user, { estado: 'pendientes', pagina: 1, porPagina: 10 });
+
+    expect(result.items[0]?.flags).toEqual({ grave: 0, media: 0, leve: 0, types: [] });
+  });
+
+  it('una ventana resuelta muestra quién, cuándo y qué decidió', async () => {
+    const { service, db, window } = setup();
+    enrich(window);
+    window.status = 'complete';
+    Object.assign(window, {
+      decisions: [
+        {
+          kind: 'validate',
+          decidedAt: new Date('2026-11-01T12:00:00Z'),
+          decidedBy: { firstName: 'Ana', lastName: 'Ruiz' },
+          comment: 'Revisado',
+        },
+      ],
+    });
+    db.roundReviewDecision.groupBy.mockResolvedValueOnce([{ windowStateId: 'window' }]);
+
+    const result = await service.queue(user, { estado: 'resueltas', pagina: 1, porPagina: 10 });
+
+    expect(result.items[0]?.resolution).toEqual({
+      kind: 'validate',
+      decidedAt: new Date('2026-11-01T12:00:00Z'),
+      decidedBy: 'Ana Ruiz',
+      comment: 'Revisado',
+    });
+  });
+
+  it('el registro inexistente no se puede invalidar', async () => {
+    const { service, db } = setup();
+    db.checkpointRecord.findFirst.mockResolvedValueOnce(null);
+
+    await expect(service.recordDecision('record', 'invalidate', user, 'motivo')).rejects.toThrow(
+      'Registro no encontrado',
+    );
+  });
+
+  it('un registro que no cuenta para ninguna ventana no se puede revisar', async () => {
+    const { service, db, record } = setup();
+    db.checkpointRecord.findFirst.mockResolvedValueOnce({ ...record, countedFor: null });
+
+    await expect(service.recordDecision('record', 'invalidate', user, 'motivo')).rejects.toThrow(
+      'El registro no pertenece a una ventana',
+    );
+  });
+
+  it('un registro cuya ventana ya no existe responde conflicto', async () => {
+    const { service, db } = setup();
+    db.roundWindowState.findMany.mockResolvedValueOnce([]);
+
+    await expect(service.recordDecision('record', 'invalidate', user, 'motivo')).rejects.toThrow(
+      'El registro no pertenece a una ventana',
+    );
+  });
+
+  it('invalidar un registro ya invalidado informa el conflicto', async () => {
+    const { service, db } = setup();
+    db.checkpointRecord.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    await expect(service.recordDecision('record', 'invalidate', user, 'motivo')).rejects.toThrow(
+      'El registro ya está invalidado',
+    );
+  });
+
+  it('restituir un registro ya vigente informa el conflicto', async () => {
+    const { service, db } = setup();
+    db.checkpointRecord.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    await expect(service.recordDecision('record', 'restore', user, 'motivo')).rejects.toThrow(
+      'El registro ya está restituido',
+    );
+  });
+
+  it('restituir una ventana que vuelve a revisión avisa al personal del predio', async () => {
+    const { service, db, notifications, window, record } = setup();
+    // Un registro invalidado que se restituye con una marca grave: la ventana vuelve a revisión.
+    record.invalidatedAt = endsAt;
+    record.flags = [{ type: 'time_altered' }];
+    db.checkpointRecord.updateMany.mockImplementation(() => {
+      record.invalidatedAt = null;
+      return Promise.resolve({ count: 1 });
+    });
+    window.status = 'complete_late';
+    db.roundWindowState.findUnique.mockResolvedValueOnce({ status: 'in_review' });
+
+    await service.recordDecision('record', 'restore', user, 'restituido por error');
+
+    expect(db.roundWindowState.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: 'in_review' }) as unknown,
+      }),
+    );
+    expect(notifications.notifySiteStaff).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'round_in_review', siteId: 'site' }),
+    );
+  });
+
+  it('invalidar sin registro de sincronización deja la ventana pendiente de sincronizar', async () => {
+    const { service, db } = setup(graceEndsAt, { syncState: null });
+
+    await service.recordDecision('record', 'invalidate', user, 'motivo');
+
+    expect(db.roundWindowState.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: 'pending_sync' }) as unknown,
+      }),
+    );
   });
 });

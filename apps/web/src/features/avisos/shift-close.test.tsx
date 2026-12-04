@@ -48,11 +48,10 @@ const detail = {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  globalThis.ResizeObserver = jest.fn().mockImplementation(() => ({
-    observe: jest.fn(),
-    unobserve: jest.fn(),
-    disconnect: jest.fn(),
-  }));
+  jest.mocked(apiGet).mockReset();
+  jest.mocked(apiPost).mockReset();
+  // Los mocks con factory conservan su default: se reinstala el de la cuenta activa.
+  jest.mocked(useAccountSuspension).mockReturnValue(false);
 });
 
 it.each([
@@ -63,6 +62,7 @@ it.each([
 ])(
   'muestra cierre solo con aviso sin sincronizar abierto del turno (%s, %s, %s)',
   async (kind, status, shiftId, visible) => {
+    const user = userEvent.setup();
     let notices = [{ id: 'n1', kind, status, shiftId }];
     jest
       .mocked(apiGet)
@@ -94,11 +94,11 @@ it.each([
       expect(screen.queryByRole('button', { name: 'Cerrar sin datos' })).not.toBeInTheDocument();
       return;
     }
-    await userEvent.click(await screen.findByRole('button', { name: 'Cerrar sin datos' }));
+    await user.click(await screen.findByRole('button', { name: 'Cerrar sin datos' }));
     const dialog = screen.getByRole('dialog');
-    await userEvent.type(screen.getByLabelText('Motivo del cierre'), 'Celular roto');
-    await userEvent.click(screen.getByLabelText('Confirmo el cierre sin datos de este turno'));
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Cerrar sin datos' }));
+    await user.type(screen.getByLabelText('Motivo del cierre'), 'Celular roto');
+    await user.click(screen.getByLabelText('Confirmo el cierre sin datos de este turno'));
+    await user.click(within(dialog).getByRole('button', { name: 'Cerrar sin datos' }));
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
@@ -113,6 +113,7 @@ it.each([
 );
 
 it('cierra un turno en curso desde el panel, con motivo', async () => {
+  const user = userEvent.setup();
   let status = 'in_progress';
   jest
     .mocked(apiGet)
@@ -134,11 +135,11 @@ it('cierra un turno en curso desde el panel, con motivo', async () => {
       <ShiftDetailPage />
     </MemoryRouter>,
   );
-  await userEvent.click(await screen.findByRole('button', { name: 'Cerrar turno' }));
+  await user.click(await screen.findByRole('button', { name: 'Cerrar turno' }));
   const dialog = screen.getByRole('dialog');
-  await userEvent.type(screen.getByLabelText('Motivo del cierre'), 'Perdió el celular');
-  await userEvent.click(screen.getByLabelText('Confirmo el cierre de este turno'));
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Cerrar turno' }));
+  await user.type(screen.getByLabelText('Motivo del cierre'), 'Perdió el celular');
+  await user.click(screen.getByLabelText('Confirmo el cierre de este turno'));
+  await user.click(within(dialog).getByRole('button', { name: 'Cerrar turno' }));
   await waitFor(() => {
     expect(screen.queryByRole('button', { name: 'Cerrar turno' })).not.toBeInTheDocument();
   });

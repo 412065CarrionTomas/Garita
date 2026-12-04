@@ -27,4 +27,12 @@ describe('describeSummaryBlock', () => {
       for (const choice of describeSummaryBlock(id).presentations)
         expect(choice.label).not.toBe(choice.value);
   });
+
+  it('un bloque que no está en el catálogo no ofrece presentaciones ni ajustes', () => {
+    expect(describeSummaryBlock('bloque-viejo')).toEqual({
+      title: 'bloque-viejo',
+      presentations: [],
+      settings: [],
+    });
+  });
 });

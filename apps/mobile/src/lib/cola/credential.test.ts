@@ -103,3 +103,21 @@ describe('shift credential storage', () => {
     ).rejects.toThrow();
   });
 });
+
+describe('shift credential storage con SecureStore por defecto', () => {
+  afterEach(() => {
+    resetCredentialStoreForTesting();
+  });
+
+  it('guarda, lee y borra la credencial en SecureStore cuando no hay almacenamiento de prueba', async () => {
+    resetCredentialStoreForTesting();
+    const credential = { token: 'defecto', expiresAt: '2026-10-21T18:00:00.000Z' };
+
+    await saveShiftCredential(credential);
+    await expect(getShiftCredential()).resolves.toEqual(credential);
+    await expect(readShiftCredentialToken()).resolves.toBe('defecto');
+
+    await deleteShiftCredential();
+    await expect(getShiftCredential()).resolves.toBeNull();
+  });
+});

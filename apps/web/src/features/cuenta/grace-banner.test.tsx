@@ -23,7 +23,7 @@ it('anuncia estado, fecha límite, monto y recordatorio como texto', async () =>
   expect(banner).toHaveTextContent('Cuenta en gracia');
   expect(banner).toHaveTextContent('Fecha límite:');
   expect(banner).toHaveTextContent('2030');
-  expect(banner).toHaveTextContent('Monto adeudado: ARS 45000.00');
+  expect(banner).toHaveTextContent('Monto adeudado: $ 45.000,00.');
   expect(banner).toHaveTextContent('quedan 3 días');
   expect(screen.getByRole('link', { name: 'Regularizar el cobro' })).toHaveAttribute(
     'href',

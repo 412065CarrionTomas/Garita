@@ -86,4 +86,22 @@ describe('ClientDetailPage', () => {
 
     expect(apiGet).toHaveBeenCalledTimes(1);
   });
+
+  it('avisa si no se pudo cargar la ficha', async () => {
+    jest.mocked(apiGet).mockRejectedValueOnce(new Error('HTTP 500'));
+    renderWithQueryClient(<ClientDetailPage />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No se pudo cargar la ficha del cliente.',
+    );
+  });
+
+  it('muestra un cliente dado de baja como inactivo, sin predios activos', async () => {
+    jest
+      .mocked(apiGet)
+      .mockResolvedValueOnce({ ...client, status: 'inactive', sites: [client.sites[1]] });
+    renderWithQueryClient(<ClientDetailPage />);
+    expect(await screen.findByText('Inactivo')).toBeInTheDocument();
+    expect(screen.queryByText('Activo')).not.toBeInTheDocument();
+    expect(screen.getByText('Este cliente no tiene predios activos.')).toBeInTheDocument();
+  });
 });

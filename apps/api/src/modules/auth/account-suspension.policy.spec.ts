@@ -10,7 +10,19 @@ import { SUSPENSION_MESSAGES, USER_ROLES } from '@garita/shared';
 const now = new Date('2030-12-09T00:00:00Z');
 const suspendedAt = new Date('2030-12-08T23:00:00Z');
 function setup(path: string, method = 'GET', role: AuthenticatedUser['role'] = 'supervisor') {
-  const shift = {
+  const shift: {
+    id: string;
+    status: string;
+    startedAt: Date;
+    endsAt: Date;
+    closedAt: Date | null;
+    closedWithoutDataAt: Date | null;
+    syncDeadlineAt: Date | null;
+    syncState: { syncedUntil: Date | null; lastPendingCount: number } | null;
+    connectivityType?: string | null;
+    minutesToSignal?: number | null;
+    marginMinutes?: number | null;
+  } = {
     id: 'shift',
     status: 'in_progress',
     startedAt: new Date('2030-12-08T22:00:00Z'),
@@ -42,13 +54,13 @@ function setup(path: string, method = 'GET', role: AuthenticatedUser['role'] = '
       id: path.startsWith('avisos') ? 'notice' : path.startsWith('alertas') ? 'panic' : 'shift',
     },
   } as unknown as AuthenticatedRequest;
-  const run = (status = 'suspended') =>
+  const run = (status = 'suspended', at = now) =>
     enforceAccountSuspension(
       { tenantPrisma: db } as unknown as PrismaService,
       req,
       user,
       { accountStatus: status, suspendedAt },
-      now,
+      at,
     );
   return { shift, db, user, req, run };
 }
@@ -126,5 +138,80 @@ describe('HU-43 policy', () => {
     await expect(f.run()).resolves.toBeUndefined();
     f.db.panicAlert.findMany.mockResolvedValue([]);
     await expect(f.run()).rejects.toMatchObject({ status: 402 });
+  });
+});
+
+describe('HU-43 ramas de ruta, plazo y avisos', () => {
+  it('una petición sin ruta conocida se trata como ruta bloqueada', async () => {
+    const f = setup('turnos/:id/detalle');
+    f.req.route = undefined;
+    await expect(f.run()).rejects.toMatchObject({ status: 402 });
+  });
+
+  it('una cuenta suspendida sin fecha de suspensión bloquea las rutas de turno', async () => {
+    const f = setup('turnos/:id/detalle');
+    await expect(
+      enforceAccountSuspension(
+        { tenantPrisma: f.db } as unknown as PrismaService,
+        f.req,
+        f.user,
+        { accountStatus: 'suspended', suspendedAt: null },
+        now,
+      ),
+    ).rejects.toMatchObject({ status: 402 });
+  });
+
+  it('el cliente no entra a las rutas de turno aunque la cuenta esté suspendida', async () => {
+    const f = setup('turnos/:id/detalle', 'GET', 'client');
+    await expect(f.run()).rejects.toMatchObject({ status: 402 });
+    expect(f.db.shift.findMany).not.toHaveBeenCalled();
+  });
+
+  it('sin plazo de sincronización guardado, el plazo suma la señal y el margen del predio', async () => {
+    const f = setup('turnos/:id/detalle');
+    f.shift.syncDeadlineAt = null;
+    f.shift.connectivityType = 'without_signal';
+    f.shift.minutesToSignal = 5;
+    f.shift.marginMinutes = 10;
+    // Fin del turno (06:00) + 5 + 10 minutos: el plazo vence a las 06:15.
+    await expect(f.run('suspended', new Date('2030-12-09T06:14:59.999Z'))).resolves.toBeUndefined();
+    await expect(f.run('suspended', new Date('2030-12-09T06:15:00Z'))).rejects.toMatchObject({
+      status: 402,
+    });
+  });
+
+  it('sin datos de conectividad, el plazo usa el margen por defecto de 30 minutos', async () => {
+    const f = setup('turnos/:id/detalle');
+    f.shift.syncDeadlineAt = null;
+    f.shift.connectivityType = null;
+    f.shift.minutesToSignal = null;
+    f.shift.marginMinutes = null;
+    // Fin del turno (06:00) + 30 minutos: el plazo vence a las 06:30.
+    await expect(f.run('suspended', new Date('2030-12-09T06:29:59.999Z'))).resolves.toBeUndefined();
+    await expect(f.run('suspended', new Date('2030-12-09T06:30:00Z'))).rejects.toMatchObject({
+      status: 402,
+    });
+  });
+
+  it('un turno con sincronización pendiente en la base sigue visible aunque el cierre sea anterior', async () => {
+    const f = setup('turnos/:id/cerrar', 'POST');
+    f.shift.status = 'closed';
+    f.shift.closedAt = new Date('2030-12-09T05:00:00Z');
+    f.shift.syncState = { syncedUntil: new Date('2030-12-09T10:00:00Z'), lastPendingCount: 2 };
+    await expect(f.run()).resolves.toBeUndefined();
+  });
+
+  it('un aviso con identificador que no pertenece a un turno visible responde 402', async () => {
+    const f = setup('avisos/:id/marcar-visto', 'POST');
+    f.db.notice.findFirst.mockResolvedValueOnce(null);
+    await expect(f.run()).rejects.toMatchObject({ status: 402 });
+  });
+
+  it('un aviso de un turno visible se permite por identificador', async () => {
+    const f = setup('avisos/:id');
+    await expect(f.run()).resolves.toBeUndefined();
+    expect(f.db.notice.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'notice', shiftId: { in: ['shift'] } } }),
+    );
   });
 });

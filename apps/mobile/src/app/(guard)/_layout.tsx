@@ -37,6 +37,8 @@ export default function GuardLayout() {
     const update = () => {
       void refresh().catch(() => {
         if (mounted) setPanicShiftId(null);
+        // Persistencia, no estado de React: se registra aunque el componente ya se haya desmontado.
+        void recordLockedPanicFailure();
       });
     };
     const unsubscribe = subscribePanicChanges(update);

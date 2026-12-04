@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type * as ReactType from 'react';
-import { AppState } from 'react-native';
+import type * as DatabaseModule from '@/lib/db/database';
+import { AccessibilityInfo, Animated, AppState } from 'react-native';
 import { colors, touch } from '@garita/tokens';
 import { useCameraPermissions } from 'expo-camera';
 import type { ShiftOfflineData } from '@garita/shared';
@@ -18,6 +19,12 @@ jest.mock('@/lib/nfc', () => ({
 
 const mockBack = jest.fn();
 const mockReplace = jest.fn();
+const mockCanGoBack = jest.fn(() => true);
+const mockCreateRepository = jest.fn();
+jest.mock('@/lib/db/database', () => ({
+  ...jest.requireActual<typeof DatabaseModule>('@/lib/db/database'),
+  createDefaultFieldRepository: () => mockCreateRepository(),
+}));
 jest.mock('expo-router', () => ({
   useFocusEffect: (callback: () => void) => {
     const React = jest.requireActual('react') as typeof ReactType;
@@ -26,7 +33,7 @@ jest.mock('expo-router', () => ({
   useRouter: () => ({
     back: mockBack,
     replace: mockReplace,
-    canGoBack: () => true,
+    canGoBack: () => mockCanGoBack(),
   }),
 }));
 
@@ -347,5 +354,178 @@ describe('<ScannerScreen />', () => {
       finishFeedback();
     });
     expect(screen.getByRole('alert')).toHaveTextContent('Portón trasero registrado');
+  });
+
+  function cameraScanner() {
+    return screen.getByTestId('camera-view').props;
+  }
+
+  type RenderResult = Awaited<ReturnType<typeof render>>;
+  function reticleOf(view: RenderResult) {
+    const match = view.container.queryAll(
+      (node) => node.props.importantForAccessibility === 'no-hide-descendants',
+    )[0];
+    if (!match) throw new Error('No se encontró el visor');
+    return match;
+  }
+
+  it('carga el turno desde la base local cuando no llega por props', async () => {
+    mockCreateRepository.mockResolvedValue({ getShiftData: jest.fn(async () => shiftData) });
+    await render(<ScannerScreen />);
+    expect(await screen.findByRole('button', { name: 'Leer etiqueta' })).toBeOnTheScreen();
+  });
+
+  it('sigue con la cámara sin turno si la base local no se puede leer', async () => {
+    mockCreateRepository.mockRejectedValue(new Error('base bloqueada'));
+    await render(<ScannerScreen />);
+    expect(await screen.findByTestId('camera-view')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Leer etiqueta' })).toBeNull();
+  });
+
+  it('avisa que no hay turno activo al escanear si la base local no tiene datos', async () => {
+    const onComplete = jest.fn();
+    mockCreateRepository.mockResolvedValue({ getShiftData: jest.fn(async () => null) });
+    await render(<ScannerScreen onScanComplete={onComplete} />);
+    await screen.findByTestId('camera-view');
+    await act(async () => {
+      cameraScanner().onBarcodeScanned({ type: 'qr', data: 'GQR1.cp-porton.1.sig' });
+    });
+    const error = {
+      status: 'error',
+      message: 'No hay turno activo para registrar puntos',
+    };
+    expect(screen.getByRole('alert')).toHaveTextContent(error.message);
+    expect(onComplete).toHaveBeenCalledWith(error);
+  });
+
+  it('muestra un mensaje genérico si el escaneo no se puede procesar', async () => {
+    const onComplete = jest.fn();
+    setScanActionsForTesting({
+      repository: async () => {
+        throw new Error('base bloqueada');
+      },
+    });
+    await render(<ScannerScreen shiftData={shiftData} onScanComplete={onComplete} />);
+    await act(async () => {
+      cameraScanner().onBarcodeScanned({ type: 'qr', data: 'GQR1.cp-porton.1.sig' });
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('Error al procesar el código QR');
+    expect(onComplete).toHaveBeenCalledWith({
+      status: 'error',
+      message: 'Error al procesar el código QR',
+    });
+  });
+
+  it('ignora lecturas vacías y la misma lectura repetida antes de que se actualice la pantalla', async () => {
+    const feedback = jest.fn(async () => undefined);
+    setScanActionsForTesting({ feedback });
+    await render(<ScannerScreen shiftData={shiftData} />);
+    const scan = {
+      type: 'qr',
+      data: 'GQR1.cp-porton.1.sig1234567890123456789012345678901234567890',
+    };
+    await act(async () => {
+      cameraScanner().onBarcodeScanned({ type: 'qr', data: '' });
+      cameraScanner().onBarcodeScanned(scan);
+      cameraScanner().onBarcodeScanned(scan);
+    });
+    expect(feedback).toHaveBeenCalledTimes(1);
+  });
+
+  it('anima la línea del visor cuando el sistema no pide reducir movimiento y la detiene al salir', async () => {
+    const loopStart = jest.fn();
+    const loopStop = jest.fn();
+    const loop = jest
+      .spyOn(Animated, 'loop')
+      .mockReturnValue({ start: loopStart, stop: loopStop } as never);
+    const reduceMotion = jest.mocked(AccessibilityInfo.isReduceMotionEnabled);
+    const original = reduceMotion.getMockImplementation();
+    reduceMotion.mockResolvedValueOnce(false);
+    try {
+      const view = await render(<ScannerScreen shiftData={shiftData} />);
+      await act(async () => {
+        fireEvent(reticleOf(view), 'layout', { nativeEvent: { layout: { height: 300 } } });
+      });
+      expect(loopStart).toHaveBeenCalledTimes(1);
+      await view.unmount();
+      expect(loopStop).toHaveBeenCalledTimes(1);
+    } finally {
+      loop.mockRestore();
+      reduceMotion.mockReset();
+      reduceMotion.mockImplementation(original);
+    }
+  });
+
+  it('no anima la línea del visor si el sistema pide reducir movimiento', async () => {
+    const loop = jest.spyOn(Animated, 'loop');
+    const reduceMotion = jest.mocked(AccessibilityInfo.isReduceMotionEnabled);
+    const original = reduceMotion.getMockImplementation();
+    reduceMotion.mockResolvedValueOnce(true);
+    try {
+      const view = await render(<ScannerScreen shiftData={shiftData} />);
+      await act(async () => {
+        fireEvent(reticleOf(view), 'layout', { nativeEvent: { layout: { height: 300 } } });
+      });
+      expect(loop).not.toHaveBeenCalled();
+    } finally {
+      loop.mockRestore();
+      reduceMotion.mockReset();
+      reduceMotion.mockImplementation(original);
+    }
+  });
+
+  it('deja la línea quieta si no se puede consultar la preferencia de movimiento', async () => {
+    const loop = jest.spyOn(Animated, 'loop');
+    const reduceMotion = jest.mocked(AccessibilityInfo.isReduceMotionEnabled);
+    const original = reduceMotion.getMockImplementation();
+    reduceMotion.mockRejectedValueOnce(new Error('sin preferencia'));
+    try {
+      const view = await render(<ScannerScreen shiftData={shiftData} />);
+      await act(async () => {
+        fireEvent(reticleOf(view), 'layout', { nativeEvent: { layout: { height: 300 } } });
+      });
+      expect(loop).not.toHaveBeenCalled();
+    } finally {
+      loop.mockRestore();
+      reduceMotion.mockReset();
+      reduceMotion.mockImplementation(original);
+    }
+  });
+
+  it('vuelve a la ronda por el turno cuando no hay historial de navegación', async () => {
+    mockCanGoBack.mockReturnValueOnce(false);
+    await render(<ScannerScreen shiftData={shiftData} />);
+    fireEvent.press(screen.getByRole('button', { name: 'Volver a la ronda' }));
+    expect(mockReplace).toHaveBeenCalledWith('/turno/shift-1');
+    expect(mockBack).not.toHaveBeenCalled();
+  });
+
+  it('vuelve al inicio del guardia cuando no hay turno ni historial de navegación', async () => {
+    mockCreateRepository.mockResolvedValue({ getShiftData: jest.fn(async () => null) });
+    mockCanGoBack.mockReturnValueOnce(false);
+    await render(<ScannerScreen />);
+    await screen.findByTestId('camera-view');
+    fireEvent.press(screen.getByRole('button', { name: 'Volver a la ronda' }));
+    expect(mockReplace).toHaveBeenCalledWith('/(guard)');
+  });
+
+  it('conserva el resultado del último escaneo si el permiso de cámara se pierde', async () => {
+    const view = await render(<ScannerScreen shiftData={shiftData} />);
+    await act(async () => {
+      cameraScanner().onBarcodeScanned({
+        type: 'qr',
+        data: 'GQR1.cp-porton.1.sig1234567890123456789012345678901234567890',
+      });
+    });
+    jest
+      .mocked(useCameraPermissions)
+      .mockReturnValue([
+        { granted: false, status: 'denied', canAskAgain: true, expires: 'never' } as never,
+        requestPermissionMock,
+        jest.fn() as never,
+      ]);
+    await view.rerender(<ScannerScreen shiftData={shiftData} />);
+    expect(screen.getByText('Permiso de cámara necesario')).toBeOnTheScreen();
+    expect(screen.getByText('Portón trasero registrado')).toBeOnTheScreen();
   });
 });

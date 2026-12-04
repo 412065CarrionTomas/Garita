@@ -1,28 +1,27 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { UserEvent } from '@testing-library/user-event';
 import type { SubscriptionResponse } from '@garita/shared';
+import type * as ApiClient from '@/lib/api-client';
 import { renderWithQueryClient } from '@/test/render';
 import { ApiError, apiGet, apiPost } from '@/lib/api-client';
+import { fakeTab } from '@/test/fake-tab';
 import { openCheckoutTab, sendToCheckout } from './checkout-redirect';
 import { SubscriptionPage } from './subscription-page';
+import { useAuth } from '../auth/auth-context';
 
-jest.mock('@/lib/api-client', () => {
-  class ApiError extends Error {
-    readonly status: number | undefined;
-    readonly body: unknown;
-    constructor(message: string, status?: number, body?: unknown) {
-      super(message);
-      this.status = status;
-      this.body = body;
-    }
-  }
-  return { ApiError, apiGet: jest.fn(), apiPost: jest.fn() };
-});
+let user: UserEvent;
+
+jest.mock('@/lib/api-client', () => ({
+  ...jest.requireActual<typeof ApiClient>('@/lib/api-client'),
+  apiGet: jest.fn(),
+  apiPost: jest.fn(),
+}));
 const closeTab = jest.fn();
-const tab = { close: closeTab } as unknown as Window;
+const tab = fakeTab({ close: closeTab });
 jest.mock('./checkout-redirect', () => ({ openCheckoutTab: jest.fn(), sendToCheckout: jest.fn() }));
 jest.mock('../auth/auth-context', () => ({
-  useAuth: () => ({ user: { email: 'admin@garita.test' } }),
+  useAuth: jest.fn(),
 }));
 
 const plans = [
@@ -53,9 +52,20 @@ function mockApi(state: SubscriptionResponse) {
 }
 
 beforeEach(() => {
+  user = userEvent.setup();
   jest.clearAllMocks();
+  // Errores y respuestas pendientes de un test no deben llegar al siguiente.
+  jest.mocked(apiGet).mockReset();
+  jest.mocked(apiPost).mockReset();
   jest.mocked(openCheckoutTab).mockReturnValue(tab);
+  jest.mocked(sendToCheckout).mockReset();
   jest.mocked(sendToCheckout).mockReturnValue(true);
+  // Un administrador: sin rol admin, GraceActions no se muestra y no se prueba nada de cobros vencidos.
+  jest
+    .mocked(useAuth)
+    .mockReturnValue({ user: { email: 'admin@garita.test', role: 'admin' } } as ReturnType<
+      typeof useAuth
+    >);
 });
 
 describe('SubscriptionPage', () => {
@@ -64,8 +74,8 @@ describe('SubscriptionPage', () => {
     status: 'authorized' as const,
     plan,
     payerEmail: 'buyer@testuser.com',
-    startsAt: '2026-11-15T12:00:00.000Z',
-    nextChargeAt: '2026-12-15T12:00:00.000Z',
+    startsAt: '2026-11-15T06:00:00.000Z',
+    nextChargeAt: '2026-12-15T06:00:00.000Z',
     lastFailureReason: null,
     cancelAt: null,
     charges: [],
@@ -87,11 +97,11 @@ describe('SubscriptionPage', () => {
       )
       .mockResolvedValueOnce({ initPoint: 'https://mp.test/checkout' });
     renderWithQueryClient(<SubscriptionPage />);
-    await userEvent.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
-    await userEvent.click(screen.getByRole('button', { name: 'Suscribirme' }));
-    await userEvent.click(await screen.findByRole('checkbox', { name: 'Ana' }));
-    await userEvent.selectOptions(screen.getByRole('combobox'), 'a');
-    await userEvent.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await user.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await user.click(await screen.findByRole('checkbox', { name: 'Ana' }));
+    await user.selectOptions(screen.getByRole('combobox'), 'a');
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
     await waitFor(() => {
       expect(apiPost).toHaveBeenLastCalledWith(
         '/suscripcion',
@@ -119,14 +129,14 @@ describe('SubscriptionPage', () => {
       )
       .mockRejectedValueOnce(new ApiError('La empresa ya tiene una suscripción activa', 409));
     renderWithQueryClient(<SubscriptionPage />);
-    await userEvent.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
-    await userEvent.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await user.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
     await screen.findByRole('checkbox', { name: 'Ana' });
-    await userEvent.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
     expect(screen.getByText('Elegí al menos un vigilador que siga activo.')).toBeInTheDocument();
     expect(apiPost).toHaveBeenCalledTimes(1);
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Ana' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Ana' }));
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
     expect(
       await screen.findByText('Tu empresa ya tiene una suscripción activa.'),
     ).toBeInTheDocument();
@@ -137,15 +147,15 @@ describe('SubscriptionPage', () => {
     jest.mocked(apiPost).mockResolvedValue({ initPoint: 'https://mp.test/checkout' });
     renderWithQueryClient(<SubscriptionPage />);
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Suscribirme' }));
+    await user.click(await screen.findByRole('button', { name: 'Suscribirme' }));
     expect(screen.getByText('Elegí un plan.')).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('radio', { name: /Hasta 25 vigiladores/ }));
+    await user.click(screen.getByRole('radio', { name: /Hasta 25 vigiladores/ }));
     const email = screen.getByLabelText('Email de tu cuenta de Mercado Pago');
     expect(email).toHaveValue('admin@garita.test');
-    await userEvent.clear(email);
-    await userEvent.type(email, 'buyer@testuser.com');
-    await userEvent.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await user.clear(email);
+    await user.type(email, 'buyer@testuser.com');
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
 
     await waitFor(() => {
       expect(sendToCheckout).toHaveBeenCalledWith(tab, 'https://mp.test/checkout');
@@ -168,8 +178,8 @@ describe('SubscriptionPage', () => {
     jest.mocked(apiPost).mockRejectedValue(new ApiError('bad gateway', 502));
     renderWithQueryClient(<SubscriptionPage />);
 
-    await userEvent.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
-    await userEvent.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await user.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
 
     expect(await screen.findByText(/Mercado Pago no aceptó la suscripción/)).toBeInTheDocument();
     expect(closeTab).toHaveBeenCalled();
@@ -181,10 +191,10 @@ describe('SubscriptionPage', () => {
     jest.mocked(apiPost).mockResolvedValue({ initPoint: 'https://mp.test/checkout' });
     renderWithQueryClient(<SubscriptionPage />);
 
-    await userEvent.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
+    await user.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
     expect(screen.getByRole('radio', { name: /Seguir con la prueba/ })).toBeChecked();
-    await userEvent.click(screen.getByRole('radio', { name: /Pagar ahora/ }));
-    await userEvent.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await user.click(screen.getByRole('radio', { name: /Pagar ahora/ }));
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
 
     await waitFor(() => {
       expect(apiPost).toHaveBeenCalledWith(
@@ -204,8 +214,8 @@ describe('SubscriptionPage', () => {
         status: 'cancelled',
         plan,
         payerEmail: 'buyer@testuser.com',
-        startsAt: '2026-11-15T12:00:00.000Z',
-        nextChargeAt: '2026-11-15T12:00:00.000Z',
+        startsAt: '2026-11-15T06:00:00.000Z',
+        nextChargeAt: '2026-11-15T06:00:00.000Z',
         lastFailureReason: 'cc_rejected_insufficient_amount',
         cancelAt: null,
         charges: [
@@ -214,7 +224,7 @@ describe('SubscriptionPage', () => {
             amount: '45000.00',
             status: 'rejected',
             statusDetail: 'cc_rejected_insufficient_amount',
-            chargedAt: '2026-11-15T12:00:00.000Z',
+            chargedAt: '2026-11-15T06:00:00.000Z',
           },
         ],
       },
@@ -239,7 +249,7 @@ describe('SubscriptionPage', () => {
         status: 'cancelled',
         plan,
         payerEmail: 'buyer@testuser.com',
-        startsAt: '2026-11-15T12:00:00.000Z',
+        startsAt: '2026-11-15T06:00:00.000Z',
         nextChargeAt: null,
         lastFailureReason: null,
         cancelAt: null,
@@ -249,7 +259,7 @@ describe('SubscriptionPage', () => {
             amount: '45000.00',
             status: 'approved',
             statusDetail: 'accredited',
-            chargedAt: '2026-11-15T12:00:00.000Z',
+            chargedAt: '2026-11-15T06:00:00.000Z',
           },
         ],
       },
@@ -272,7 +282,7 @@ describe('SubscriptionPage', () => {
             status: 'pending',
             statusDetail: 'pending_waiting_payment',
             chargedAt: null,
-            createdAt: '2026-12-15T12:00:00.000Z',
+            createdAt: '2026-12-15T06:00:00.000Z',
           },
         ],
       },
@@ -289,8 +299,8 @@ describe('SubscriptionPage', () => {
                 amount: '20000.00',
                 status: 'rejected',
                 rejectionReason: 'cc_rejected_call_for_authorize',
-                createdAt: '2026-11-20T12:00:00.000Z',
-                expiresAt: '2026-11-21T12:00:00.000Z',
+                createdAt: '2026-11-20T06:00:00.000Z',
+                expiresAt: '2026-11-21T06:00:00.000Z',
                 amountUpdatePending: false,
               },
             ],
@@ -319,8 +329,8 @@ describe('SubscriptionPage', () => {
         status: 'authorized',
         plan,
         payerEmail: 'buyer@testuser.com',
-        startsAt: '2026-11-15T12:00:00.000Z',
-        nextChargeAt: '2026-12-15T12:00:00.000Z',
+        startsAt: '2026-11-15T06:00:00.000Z',
+        nextChargeAt: '2026-12-15T06:00:00.000Z',
         lastFailureReason: null,
         cancelAt: null,
         charges: [
@@ -329,7 +339,7 @@ describe('SubscriptionPage', () => {
             amount: '45000.00',
             status: 'approved',
             statusDetail: 'accredited',
-            chargedAt: '2026-11-15T12:00:00.000Z',
+            chargedAt: '2026-11-15T06:00:00.000Z',
           },
         ],
       },
@@ -356,8 +366,8 @@ describe('SubscriptionPage', () => {
                 amount: '20000.00',
                 status: 'approved',
                 rejectionReason: null,
-                createdAt: '2026-11-20T12:00:00.000Z',
-                expiresAt: '2026-11-21T12:00:00.000Z',
+                createdAt: '2026-11-20T06:00:00.000Z',
+                expiresAt: '2026-11-21T06:00:00.000Z',
                 amountUpdatePending: true,
               },
             ],
@@ -374,15 +384,15 @@ describe('SubscriptionPage', () => {
     mockApi({ trialEndsAt: null, subscription: active });
     jest.mocked(apiPost).mockResolvedValue({
       trialEndsAt: null,
-      subscription: { ...active, status: 'paused', cancelAt: '2026-12-15T12:00:00.000Z' },
+      subscription: { ...active, status: 'paused', cancelAt: '2026-12-15T06:00:00.000Z' },
     });
     renderWithQueryClient(<SubscriptionPage />);
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Cancelar suscripción' }));
+    await user.click(await screen.findByRole('button', { name: 'Cancelar suscripción' }));
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog).toHaveTextContent('El servicio sigue funcionando hasta el 15/12/2026');
-    await userEvent.type(screen.getByLabelText('Motivo (opcional)'), 'Cerramos la empresa');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancelar suscripción' }));
+    await user.type(screen.getByLabelText('Motivo (opcional)'), 'Cerramos la empresa');
+    await user.click(within(dialog).getByRole('button', { name: 'Cancelar suscripción' }));
 
     expect(apiPost).toHaveBeenCalledWith(
       '/suscripcion/cancelar',
@@ -399,12 +409,12 @@ describe('SubscriptionPage', () => {
   it('reverts a scheduled cancellation', async () => {
     mockApi({
       trialEndsAt: null,
-      subscription: { ...active, status: 'paused', cancelAt: '2026-12-15T12:00:00.000Z' },
+      subscription: { ...active, status: 'paused', cancelAt: '2026-12-15T06:00:00.000Z' },
     });
     jest.mocked(apiPost).mockResolvedValue({ trialEndsAt: null, subscription: active });
     renderWithQueryClient(<SubscriptionPage />);
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Revertir cancelación' }));
+    await user.click(await screen.findByRole('button', { name: 'Revertir cancelación' }));
 
     expect(apiPost).toHaveBeenCalledWith(
       '/suscripcion/revertir-cancelacion',
@@ -414,5 +424,179 @@ describe('SubscriptionPage', () => {
     );
     expect(await screen.findByText('Activa')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancelar suscripción' })).toBeInTheDocument();
+  });
+
+  it('si no carga la suscripción lo dice en vez de mostrar el formulario', async () => {
+    mockApi({ trialEndsAt: null, subscription: null });
+    const base = jest.mocked(apiGet).getMockImplementation();
+    jest
+      .mocked(apiGet)
+      .mockImplementation((path, schema) =>
+        path === '/suscripcion'
+          ? Promise.reject(new Error('caído'))
+          : (base?.(path, schema) ?? Promise.reject(new Error(path))),
+      );
+    renderWithQueryClient(<SubscriptionPage />);
+    expect(await screen.findByText('No se pudo cargar la suscripción.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Suscribirme' })).not.toBeInTheDocument();
+  });
+
+  it('con un email que Mercado Pago no acepta no envía la suscripción y lo pide corregir', async () => {
+    mockApi({ trialEndsAt: null, subscription: null });
+    jest.mocked(useAuth).mockReturnValue({ user: null } as ReturnType<typeof useAuth>);
+    renderWithQueryClient(<SubscriptionPage />);
+    await user.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
+    const email = screen.getByLabelText('Email de tu cuenta de Mercado Pago');
+    expect(email).toHaveValue('');
+    // Pasa el control nativo del navegador, pero no el esquema de email de la API.
+    await user.type(email, 'a@b');
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    expect(await screen.findByText('Ingresá un email válido.')).toBeInTheDocument();
+    expect(apiPost).not.toHaveBeenCalled();
+  });
+
+  it('puede volver a seguir con la prueba después de elegir pagar ahora', async () => {
+    mockApi({ trialEndsAt: '2099-01-10T02:59:59.000Z', subscription: null });
+    jest.mocked(apiPost).mockResolvedValue({ initPoint: 'https://mp.test/checkout' });
+    renderWithQueryClient(<SubscriptionPage />);
+    await user.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
+    await user.click(screen.getByRole('radio', { name: /Pagar ahora/ }));
+    await user.click(screen.getByRole('radio', { name: /Seguir con la prueba/ }));
+    expect(screen.getByRole('radio', { name: /Seguir con la prueba/ })).toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await waitFor(() => {
+      expect(apiPost).toHaveBeenCalledWith(
+        '/suscripcion',
+        { planId: 'plan-10', payerEmail: 'admin@garita.test', keepTrial: true },
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+  });
+
+  it('si el servidor pide decidir sobre los vigiladores, lo indica en el aviso', async () => {
+    mockApi({ trialEndsAt: null, subscription: null });
+    jest.mocked(apiPost).mockRejectedValueOnce(
+      new ApiError('choice', 409, {
+        code: 'guard_selection_required',
+        maxGuards: 1,
+        guards: [{ id: 'a', name: 'Ana', futureShiftCount: 0 }],
+      }),
+    );
+    renderWithQueryClient(<SubscriptionPage />);
+    await user.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    expect(
+      await screen.findByText(/Elegí qué vigiladores siguen activos/, {
+        selector: '[role="alert"]',
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it('un fallo sin respuesta de la API muestra su mensaje y cierra la pestaña vacía', async () => {
+    mockApi({ trialEndsAt: null, subscription: null });
+    jest.mocked(apiPost).mockRejectedValueOnce(new Error('Se cortó la conexión'));
+    renderWithQueryClient(<SubscriptionPage />);
+    await user.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Se cortó la conexión');
+    expect(closeTab).toHaveBeenCalledTimes(1);
+  });
+
+  it('sin fecha de próximo cobro explica la cancelación y no envía un motivo vacío', async () => {
+    mockApi({ trialEndsAt: null, subscription: { ...active, nextChargeAt: null } });
+    jest.mocked(apiPost).mockResolvedValue({
+      trialEndsAt: null,
+      subscription: { ...active, status: 'paused', cancelAt: '2026-12-15T06:00:00.000Z' },
+    });
+    renderWithQueryClient(<SubscriptionPage />);
+    await user.click(await screen.findByRole('button', { name: 'Cancelar suscripción' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent(
+      'No se hacen más cobros y, al terminar el ciclo pagado, la cuenta queda suspendida.',
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Cancelar suscripción' }));
+    expect(apiPost).toHaveBeenCalledWith(
+      '/suscripcion/cancelar',
+      {},
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  it('mientras cancela, el botón lo dice y no se puede repetir', async () => {
+    mockApi({ trialEndsAt: null, subscription: active });
+    let release: (value: unknown) => void = () => undefined;
+    jest.mocked(apiPost).mockReturnValue(
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+    );
+    renderWithQueryClient(<SubscriptionPage />);
+    await user.click(await screen.findByRole('button', { name: 'Cancelar suscripción' }));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Cancelar suscripción' }));
+    expect(await within(dialog).findByRole('button', { name: 'Cancelando…' })).toBeDisabled();
+    await act(async () => {
+      release({ trialEndsAt: null, subscription: { ...active, status: 'paused' } });
+      await Promise.resolve();
+    });
+  });
+
+  it('mientras revierte la cancelación, el botón lo dice', async () => {
+    mockApi({
+      trialEndsAt: null,
+      subscription: { ...active, status: 'paused', cancelAt: '2026-12-15T06:00:00.000Z' },
+    });
+    let release: (value: unknown) => void = () => undefined;
+    jest.mocked(apiPost).mockReturnValue(
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+    );
+    renderWithQueryClient(<SubscriptionPage />);
+    await user.click(await screen.findByRole('button', { name: 'Revertir cancelación' }));
+    expect(await screen.findByRole('button', { name: 'Revirtiendo…' })).toBeDisabled();
+    await act(async () => {
+      release({ trialEndsAt: null, subscription: active });
+      await Promise.resolve();
+    });
+  });
+
+  it('con la pestaña nueva abierta, al enviar el checkout invalida la suscripción', async () => {
+    mockApi({ trialEndsAt: null, subscription: null });
+    jest.mocked(apiPost).mockResolvedValueOnce({ initPoint: 'https://mp.test/checkout' });
+    renderWithQueryClient(<SubscriptionPage />);
+    await user.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
+    const callsBefore = jest
+      .mocked(apiGet)
+      .mock.calls.filter(([path]) => path === '/suscripcion').length;
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await waitFor(() => {
+      expect(sendToCheckout).toHaveBeenCalledWith(tab, 'https://mp.test/checkout');
+    });
+    await waitFor(() => {
+      expect(
+        jest.mocked(apiGet).mock.calls.filter(([path]) => path === '/suscripcion').length,
+      ).toBeGreaterThan(callsBefore);
+    });
+  });
+
+  it('si el checkout reemplaza esta misma pestaña, no vuelve a consultar la suscripción', async () => {
+    mockApi({ trialEndsAt: null, subscription: null });
+    jest.mocked(sendToCheckout).mockReturnValueOnce(false);
+    jest.mocked(apiPost).mockResolvedValueOnce({ initPoint: 'https://mp.test/checkout' });
+    renderWithQueryClient(<SubscriptionPage />);
+    await user.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
+    const callsBefore = jest
+      .mocked(apiGet)
+      .mock.calls.filter(([path]) => path === '/suscripcion').length;
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await waitFor(() => {
+      expect(sendToCheckout).toHaveBeenCalledWith(tab, 'https://mp.test/checkout');
+    });
+    expect(jest.mocked(apiGet).mock.calls.filter(([path]) => path === '/suscripcion').length).toBe(
+      callsBefore,
+    );
   });
 });
