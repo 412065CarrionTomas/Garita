@@ -109,7 +109,7 @@ describe('QrService ramas de firma y de configuración', () => {
     });
   });
 
-  it('rechaza un QR cuya firma corresponde a otra longitud de bytes', async () => {
+  it('rechaza un QR cuya firma de 43 caracteres no corresponde al contenido', async () => {
     const payload = `GQR1.point-1.1.${sign('GQR1.point-1.1')}`;
     const bad = payload.slice(0, -43) + 'A'.repeat(43);
     await expect(service.verifyQrPayload(bad)).resolves.toEqual({

@@ -6,13 +6,15 @@ import type { SitesService } from '../sites/sites.service';
 import type { QrService } from './qr.service';
 
 const user = { userId: 'admin', companyId: 'c', role: 'admin' as const, status: 'active' as const };
-function setup() {
+// `sites` y los métodos de checkpoint se pasan aquí, no se reemplazan después de construir el servicio.
+function setup(overrides: { sites?: object; checkpoint?: Record<string, jest.Mock> } = {}) {
   const db = {
     roundVersionCheckpoint: { findFirst: jest.fn().mockResolvedValue(null) },
     checkpoint: {
       update: jest.fn().mockResolvedValue({ id: 'point', status: 'inactive' }),
       findMany: jest.fn().mockResolvedValue([]),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      ...overrides.checkpoint,
     },
     nfcTag: { updateMany: jest.fn() },
   };
@@ -27,7 +29,13 @@ function setup() {
   return {
     db,
     usage,
-    service: new CheckpointsService(prisma, resources, {} as SitesService, {} as QrService, usage),
+    service: new CheckpointsService(
+      prisma,
+      resources,
+      (overrides.sites ?? {}) as SitesService,
+      {} as QrService,
+      usage,
+    ),
   };
 }
 it('rechaza baja de punto fijado en un turno en curso, aunque no tenga ronda activa', async () => {
@@ -62,11 +70,10 @@ describe('arrange', () => {
     nfcTags: [],
   });
   function arrangeSetup() {
-    const { db, service } = setup();
+    const { db, service } = setup({
+      sites: { assertSiteIsActive: jest.fn().mockResolvedValue(site) },
+    });
     db.checkpoint.findMany.mockResolvedValue([at('a'), at('b')]);
-    (service as unknown as { sites: unknown }).sites = {
-      assertSiteIsActive: jest.fn().mockResolvedValue(site),
-    };
     return { db, service };
   }
   const point = (id: string, latitude = -31.35) => ({ id, latitude, longitude: -64.29 });
@@ -184,18 +191,19 @@ describe('CheckpointsService, etiquetas NFC, alta y calcomanías', () => {
   });
 
   it('un punto nuevo sin puntos previos queda en la posición 1', async () => {
-    const { db, service } = setup();
     const create = jest.fn().mockResolvedValue({ id: 'nuevo', qrVersion: 1 });
-    Object.assign(db.checkpoint, {
-      aggregate: jest.fn().mockResolvedValue({ _max: { position: null } }),
-      create,
+    const { service } = setup({
+      checkpoint: {
+        aggregate: jest.fn().mockResolvedValue({ _max: { position: null } }),
+        create,
+      },
+      sites: {
+        assertSiteIsActive: jest.fn().mockResolvedValue({
+          latitude: { toNumber: () => -31.35 },
+          longitude: { toNumber: () => -64.29 },
+        }),
+      },
     });
-    (service as unknown as { sites: unknown }).sites = {
-      assertSiteIsActive: jest.fn().mockResolvedValue({
-        latitude: { toNumber: () => -31.35 },
-        longitude: { toNumber: () => -64.29 },
-      }),
-    };
 
     await service.create(
       'site',
@@ -217,10 +225,12 @@ describe('CheckpointsService, etiquetas NFC, alta y calcomanías', () => {
   });
 
   it('las calcomanías rechazan una lista con un identificador vacío', async () => {
-    const { service } = setup();
+    const { service, db } = setup();
 
     await expect(service.createStickerPdf('site', ['punto-1', ''])).rejects.toThrow(
       NotFoundException,
     );
+    // La guarda corta antes de consultar: no es un findMany vacío.
+    expect(db.checkpoint.findMany).not.toHaveBeenCalled();
   });
 });
