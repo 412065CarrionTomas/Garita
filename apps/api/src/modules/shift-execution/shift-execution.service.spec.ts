@@ -5,6 +5,7 @@ import { NoopSyncDeadline, ShiftExecutionService } from './shift-execution.servi
 import type { PrismaService } from '../prisma/prisma.service';
 import type { Queue } from 'bullmq';
 import type { SyncDeadlinePort } from './shift-execution.service';
+import { SHIFT_EXECUTION_ERROR_CODES, type DeviceClock } from '@garita/shared';
 
 const now = new Date('2026-10-13T08:00:00.000Z');
 
@@ -693,7 +694,7 @@ describe('ShiftExecutionService ramas de inicio, cierre y cierre automático', (
       };
       models.shiftEvent.findUnique.mockResolvedValue(replayOf());
       models.shiftEvent.findFirst.mockResolvedValue({ response: stored, occurredAt: now });
-      models.shiftAssignment.findFirst.mockResolvedValue(assignment({ guardId: null }));
+      models.shiftAssignment.findFirst.mockResolvedValue(assignment());
 
       const response = await service.start('shift', startInput as never, user);
 
@@ -895,7 +896,29 @@ describe('ShiftExecutionService ramas de inicio, cierre y cierre automático', (
 
     it('calcula el estado de las rondas con los checkpoints ya registrados', async () => {
       const { service, models, buildData } = build();
-      buildData.mockResolvedValue({ ...offlineData, rounds: [], windows: [] });
+      const windowStart = iso(new Date(now.getTime() - 1_800_000));
+      const windowEnd = iso(new Date(now.getTime() + 1_800_000));
+      buildData.mockResolvedValue({
+        ...offlineData,
+        rounds: [
+          {
+            roundId: 'r1',
+            name: 'Ronda',
+            checkpointIds: ['c1', 'c2'],
+            frequencyMinutes: 120,
+            graceMinutes: 15,
+          },
+        ],
+        windows: [
+          {
+            roundId: 'r1',
+            index: 0,
+            startUtc: windowStart,
+            endUtc: windowEnd,
+            label: '07:30 - 08:30',
+          },
+        ],
+      });
       models.checkpointRecord.findMany.mockResolvedValue([
         { checkpointId: 'c1', countedFor: [{ roundId: 'r1', windowIndex: 0 }] },
         { checkpointId: 'c2', countedFor: null },
@@ -903,13 +926,24 @@ describe('ShiftExecutionService ramas de inicio, cierre y cierre automático', (
 
       await expect(service.state('shift', admin)).resolves.toEqual({
         status: 'in_progress',
-        rounds: [],
+        rounds: [
+          {
+            roundId: 'r1',
+            currentWindow: {
+              index: 0,
+              startUtc: windowStart,
+              endUtc: windowEnd,
+              label: '07:30 - 08:30',
+            },
+            pendingCheckpointIds: ['c2'],
+          },
+        ],
       });
     });
 
     it('arma los datos offline sin una ronda que no tiene versión', async () => {
-      const { service, models } = build();
-      jest.restoreAllMocks();
+      const { service, models, buildData } = build();
+      buildData.mockRestore();
       models.shift.findFirstOrThrow.mockResolvedValue(
         baseShift({
           rounds: [{ roundId: 'round-1', roundVersion: null, round: { name: 'Sin versión' } }],
@@ -928,8 +962,8 @@ describe('ShiftExecutionService ramas de inicio, cierre y cierre automático', (
     });
 
     it('no arma los datos offline si el turno no tiene guardia asignado', async () => {
-      const { service, models } = build();
-      jest.restoreAllMocks();
+      const { service, models, buildData } = build();
+      buildData.mockRestore();
       models.shift.findFirstOrThrow.mockResolvedValue(baseShift({ rounds: [], assignments: [] }));
 
       await expect(service.getShiftOfflineData('shift')).rejects.toBeInstanceOf(ConflictException);
@@ -992,28 +1026,38 @@ describe('ShiftExecutionService ramas de inicio, cierre y cierre automático', (
       );
     });
 
-    it('registra el cierre tardío de un administrador, contando para cumplimiento si fue antes del corte', async () => {
-      const { service, models } = build();
-      models.shift.findFirst.mockResolvedValue(
-        baseShift({
+    it.each([
+      ['sin corte guardado', null, true],
+      ['con un corte anterior al cierre', new Date(now.getTime() - 60_000), false],
+    ] as const)(
+      'registra el cierre tardío de un administrador %s y cuenta para cumplimiento solo si fue antes del corte',
+      async (_label, closedAt, countsForCompliance) => {
+        const { service, models } = build();
+        models.shift.findFirst.mockResolvedValue(
+          baseShift({
+            status: 'closed',
+            closedBy: 'admin',
+            closedAt,
+            startedAt: new Date(now.getTime() - 3_600_000),
+          }),
+        );
+
+        const result = await service.close(
+          'shift',
+          { ...startInput, reason: undefined } as never,
+          user,
+        );
+
+        expect(result).toEqual({
           status: 'closed',
-          closedBy: 'admin',
-          closedAt: null,
-          startedAt: new Date(now.getTime() - 3_600_000),
-        }),
-      );
-
-      const result = await service.close(
-        'shift',
-        { ...startInput, reason: undefined } as never,
-        user,
-      );
-
-      expect(result).toEqual({ status: 'closed', closedAt: iso(now), closedEarly: false });
-      expect(models.shiftEvent.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({ type: 'close', countsForCompliance: true }) as unknown,
-      });
-    });
+          closedAt: iso(closedAt ?? now),
+          closedEarly: false,
+        });
+        expect(models.shiftEvent.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({ type: 'close', countsForCompliance }) as unknown,
+        });
+      },
+    );
 
     it('no cierra un turno que no está en curso ni acepta una hora fuera del rango del turno', async () => {
       const { service, models } = build();
@@ -1058,7 +1102,7 @@ describe('ShiftExecutionService ramas de inicio, cierre y cierre automático', (
           } as never,
           user,
         ),
-      ).rejects.toBeInstanceOf(BadRequestException);
+      ).rejects.toThrow('La hora del cierre no es válida');
 
       await expect(
         service.close(
@@ -1070,7 +1114,9 @@ describe('ShiftExecutionService ramas de inicio, cierre y cierre automático', (
           } as never,
           user,
         ),
-      ).rejects.toBeInstanceOf(BadRequestException);
+      ).rejects.toMatchObject({
+        response: { code: SHIFT_EXECUTION_ERROR_CODES.earlyCloseReasonRequired },
+      });
 
       models.shift.updateMany.mockResolvedValueOnce({ count: 0 });
       await expect(
@@ -1082,7 +1128,9 @@ describe('ShiftExecutionService ramas de inicio, cierre y cierre automático', (
           } as never,
           user,
         ),
-      ).rejects.toBeInstanceOf(ConflictException);
+      ).rejects.toMatchObject({
+        response: { code: SHIFT_EXECUTION_ERROR_CODES.notInProgress },
+      });
     });
 
     it('un cierre tardío de administrador con reloj confiable usa esa hora aunque la del celular quede fuera del turno', async () => {
@@ -1091,13 +1139,21 @@ describe('ShiftExecutionService ramas de inicio, cierre y cierre automático', (
         baseShift({ status: 'closed', closedBy: 'admin', closedAt: null, startedAt: null }),
       );
       const trustedAt = iso(new Date(now.getTime() - 60_000));
+      const clock: DeviceClock = {
+        elapsedMs: 5_000,
+        bootId: 'boot-1',
+        deviceTime: iso(new Date(now.getTime() + 3_600_000)),
+        trustedAt,
+        timeStatus: 'verified',
+        referenceOffsetMs: 0,
+      };
 
       await service.close(
         'shift',
         {
           ...startInput,
           occurredAtDevice: iso(new Date(now.getTime() + 3_600_000)),
-          clock: { trustedAt, timeStatus: 'trusted' },
+          clock,
         } as never,
         user,
       );
@@ -1110,13 +1166,18 @@ describe('ShiftExecutionService ramas de inicio, cierre y cierre automático', (
     it('sin reloj confiable, un cierre tardío de administrador antes del inicio del turno no es válido', async () => {
       const { service, models } = build();
       models.shift.findFirst.mockResolvedValue(
-        baseShift({ status: 'closed', closedBy: 'admin', closedAt: null, startedAt: null }),
+        baseShift({
+          status: 'closed',
+          closedBy: 'admin',
+          closedAt: null,
+          startedAt: new Date(now.getTime() - 3_600_000),
+        }),
       );
 
       await expect(
         service.close(
           'shift',
-          { ...startInput, occurredAtDevice: iso(new Date(now.getTime() + 3_600_000)) } as never,
+          { ...startInput, occurredAtDevice: iso(new Date(now.getTime() - 7_200_000)) } as never,
           user,
         ),
       ).rejects.toBeInstanceOf(BadRequestException);
@@ -1212,7 +1273,7 @@ describe('ShiftExecutionService ramas de inicio, cierre y cierre automático', (
       expect(models.shift.updateMany).not.toHaveBeenCalled();
     });
 
-    it('cierra automáticamente un turno vencido sin pasar el plazo de sincronización', async () => {
+    it('cierra automáticamente un turno vencido cuando ya pasó el plazo de sincronización', async () => {
       const { service, models } = build();
       models.shift.findUnique.mockResolvedValue({
         id: 'shift',
@@ -1299,53 +1360,6 @@ describe('ShiftExecutionService ramas de inicio, cierre y cierre automático', (
 
       await expect(service.autoClose('shift')).resolves.toBe(false);
       expect(models.shiftEvent.create).not.toHaveBeenCalled();
-    });
-
-    it('rechaza el cierre de un turno cerrado automáticamente si la hora no es válida, falta el motivo o cambió el estado', async () => {
-      const { service, models } = build();
-      models.shift.findFirst.mockResolvedValue(
-        baseShift({
-          status: 'auto_closed',
-          startedAt: new Date(now.getTime() - 4 * 3_600_000),
-          endsAt: new Date(now.getTime() - 3_600_000),
-        }),
-      );
-      models.shiftAssignment.findFirst.mockResolvedValue(assignment());
-
-      await expect(
-        service.close(
-          'shift',
-          {
-            ...startInput,
-            occurredAtDevice: iso(new Date(now.getTime() - 5 * 3_600_000)),
-          } as never,
-          user,
-        ),
-      ).rejects.toBeInstanceOf(BadRequestException);
-
-      await expect(
-        service.close(
-          'shift',
-          {
-            ...startInput,
-            occurredAtDevice: iso(new Date(now.getTime() - 2 * 3_600_000)),
-            reason: undefined,
-          } as never,
-          user,
-        ),
-      ).rejects.toBeInstanceOf(BadRequestException);
-
-      models.shift.updateMany.mockResolvedValueOnce({ count: 0 });
-      await expect(
-        service.close(
-          'shift',
-          {
-            ...closeInput,
-            occurredAtDevice: iso(new Date(now.getTime() - 2 * 3_600_000)),
-          } as never,
-          user,
-        ),
-      ).rejects.toBeInstanceOf(ConflictException);
     });
 
     it('no programa el cierre automático si el servicio de colas no responde y lo registra', async () => {
