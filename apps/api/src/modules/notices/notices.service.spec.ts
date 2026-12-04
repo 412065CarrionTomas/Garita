@@ -235,8 +235,8 @@ describe('avisos: errores, filtros y detalle', () => {
       companyId: 'c1',
       kind: 'round_missed',
       subjectId: 'w',
-      resolution: 'ok',
-    } as unknown as Parameters<NoticesService['resolve']>[0]);
+      resolution: 'data_arrived',
+    });
 
     expect(updateMany).toHaveBeenCalledTimes(1);
     expect(emitToSite).not.toHaveBeenCalled();
@@ -329,7 +329,7 @@ describe('avisos: errores, filtros y detalle', () => {
 
     expect(findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ shift: expect.any(Object) as unknown }) as unknown,
+        where: expect.objectContaining({ shift: { id: { in: ['sh-1'] } } }) as unknown,
       }),
     );
   });
