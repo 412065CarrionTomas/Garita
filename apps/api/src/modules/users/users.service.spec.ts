@@ -201,6 +201,10 @@ describe('UsersService ramas de alta, baja, reactivación y canje', () => {
     lastName: 'Fernández',
   } as unknown as Parameters<UsersService['create']>[0];
 
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   function dbFactory() {
     return {
       user: {
@@ -347,7 +351,6 @@ describe('UsersService ramas de alta, baja, reactivación y canje', () => {
         error: 'borrado fallido',
       }),
     );
-    error.mockRestore();
   });
 
   it('la limpieza de Firebase que falla sin un Error se registra como desconocida', async () => {
@@ -359,7 +362,6 @@ describe('UsersService ramas de alta, baja, reactivación y canje', () => {
 
     await expect(service.create(baseInput, 'admin', 'company')).rejects.toThrow('disco lleno');
     expect(error).toHaveBeenCalledWith(expect.objectContaining({ error: 'unknown' }));
-    error.mockRestore();
   });
 
   it('si la invitación no quedó creada, el alta falla explícitamente', async () => {
@@ -382,7 +384,6 @@ describe('UsersService ramas de alta, baja, reactivación y canje', () => {
     expect(error).toHaveBeenCalledWith(
       expect.objectContaining({ event: 'invitation_email', error: 'unknown' }),
     );
-    error.mockRestore();
   });
 
   it('dar de baja sin elegir destino usa el valor por defecto y no mueve turnos', async () => {
@@ -454,7 +455,7 @@ describe('UsersService ramas de alta, baja, reactivación y canje', () => {
     const { service, db } = build();
     db.user.findUniqueOrThrow.mockResolvedValueOnce({ ...guard, role: 'admin' });
 
-    await expect(service.deactivate('user', 'admin')).rejects.toThrow('Recurso no encontrado');
+    await expect(service.reactivate('user', 'admin')).rejects.toThrow('Recurso no encontrado');
   });
 
   it('reactivar un cliente dado de baja responde conflicto y deja la cuenta desactivada en Firebase', async () => {
@@ -491,7 +492,6 @@ describe('UsersService ramas de alta, baja, reactivación y canje', () => {
       'El cliente está dado de baja',
     );
     expect(error).toHaveBeenCalledWith(expect.objectContaining({ error: 'unknown' }));
-    error.mockRestore();
   });
 
   it('canjear una invitación de un usuario dado de baja la rechaza', async () => {
@@ -500,7 +500,7 @@ describe('UsersService ramas de alta, baja, reactivación y canje', () => {
       id: 'inv',
       replacedAt: null,
       usedAt: null,
-      expiresAt: new Date('2030-01-01T00:00:00Z'),
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
       user: {
         id: 'user',
         firebaseUid: 'uid',

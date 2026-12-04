@@ -85,7 +85,10 @@ describe('correos: configuración, textos de gracia e invitaciones', () => {
     ['sendGraceReminder', grace],
     ['sendInvitation', invitation],
   ] as const)('%s no envía nada si el proveedor no está configurado', async (method, input) => {
-    const fetchMock = jest.spyOn(globalThis, 'fetch');
+    // Si el correo intentara salir igual, el stub lo hace fallar en vez de tocar la red.
+    const fetchMock = jest
+      .spyOn(globalThis, 'fetch')
+      .mockRejectedValue(new Error('fetch no esperado'));
     const mailer = new ResendInvitationMailer(unconfigured as never);
 
     await expect(
@@ -160,14 +163,15 @@ describe('correos: configuración, textos de gracia e invitaciones', () => {
     });
   });
 
+  // Funciones: un Response solo se puede leer una vez, así que cada prueba recibe el suyo.
   it.each([
-    ['cuando el proveedor responde con error', new Response('{}', { status: 422 })],
-    ['cuando el cuerpo no es un objeto', new Response('"texto"', { status: 200 })],
-    ['cuando el cuerpo es null', new Response('null', { status: 200 })],
-    ['cuando el id no es texto', new Response('{"id": 7}', { status: 200 })],
-    ['cuando no trae id', new Response('{}', { status: 200 })],
+    ['cuando el proveedor responde con error', () => new Response('{}', { status: 422 })],
+    ['cuando el cuerpo no es un objeto', () => new Response('"texto"', { status: 200 })],
+    ['cuando el cuerpo es null', () => new Response('null', { status: 200 })],
+    ['cuando el id no es texto', () => new Response('{"id": 7}', { status: 200 })],
+    ['cuando no trae id', () => new Response('{}', { status: 200 })],
   ])('la invitación falla %s', async (_label, response) => {
-    jest.spyOn(globalThis, 'fetch').mockResolvedValue(response);
+    jest.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(response()));
 
     await expect(
       new ResendInvitationMailer(configured as never).sendInvitation(invitation),
