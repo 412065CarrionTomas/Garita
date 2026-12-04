@@ -163,10 +163,13 @@ describe('AuthProvider flujos de sesión', () => {
 
   it('exige estar dentro de AuthProvider', async () => {
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    await expect(render(<Consumer />)).rejects.toThrow(
-      'useAuth debe usarse dentro de AuthProvider',
-    );
-    consoleError.mockRestore();
+    try {
+      await expect(render(<Consumer />)).rejects.toThrow(
+        'useAuth debe usarse dentro de AuthProvider',
+      );
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 
   it('marca la sesión como cargada sin usuario cuando Firebase no tiene sesión', async () => {
@@ -330,7 +333,7 @@ describe('AuthProvider flujos de sesión', () => {
     await login();
     Reflect.set(auth, 'currentUser', null);
     await act(async () => {
-      await ctx?.logout();
+      await current().logout();
     });
     expect(AsyncStorage.removeItem).not.toHaveBeenCalled();
     expect(current().user).toBeNull();
@@ -341,7 +344,7 @@ describe('AuthProvider flujos de sesión', () => {
     await renderProvider();
     await login();
     await act(async () => {
-      await ctx?.logout();
+      await current().logout();
     });
     expect(AsyncStorage.removeItem).toHaveBeenCalledWith(profileKey);
     expect(dismissPanicNotification).toHaveBeenCalledTimes(1);
@@ -354,7 +357,7 @@ describe('AuthProvider flujos de sesión', () => {
     const failure = new Error('notificación bloqueada');
     jest.mocked(dismissPanicNotification).mockRejectedValueOnce(failure);
     await act(async () => {
-      await ctx?.logout();
+      await current().logout();
     });
     expect(recordLockedPanicFailure).toHaveBeenCalledWith(failure);
     expect(current().user).toBeNull();
@@ -364,12 +367,16 @@ describe('AuthProvider flujos de sesión', () => {
     await renderProvider();
     await login();
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-    jest.mocked(unregisterGuardDevice).mockRejectedValueOnce(new ApiError('no encontrado', 401));
-    await act(async () => {
-      await current().logout();
-    });
-    expect(signOut).toHaveBeenCalledTimes(1);
-    expect(alert).not.toHaveBeenCalled();
+    try {
+      jest.mocked(unregisterGuardDevice).mockRejectedValueOnce(new ApiError('no encontrado', 401));
+      await act(async () => {
+        await current().logout();
+      });
+      expect(signOut).toHaveBeenCalledTimes(1);
+      expect(alert).not.toHaveBeenCalled();
+    } finally {
+      alert.mockRestore();
+    }
   });
 
   it('envía el correo de recuperación a través de Firebase', async () => {

@@ -242,6 +242,7 @@ describe('panic button', () => {
         const rendered = await render(<PanicOverlay />);
         expect(rendered.getByLabelText('Pánico, mantener presionado')).toBeTruthy();
       } finally {
+        reduceMotion.mockReset();
         reduceMotion.mockImplementation(original);
       }
     });

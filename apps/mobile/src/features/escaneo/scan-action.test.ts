@@ -1101,7 +1101,7 @@ describe('scan-action: dependencias por defecto y ramas de respuesta', () => {
     expect(result).toMatchObject({ status: 'counted', checkpointId: 'cp-porton' });
     expect(mockRepo.checkpointRecords[0]?.serverResult).toBe('recorded');
     expect(mockRepo.sentEvents.size).toBe(1);
-    expect(triggerSync).toHaveBeenCalled();
+    expect(triggerSync).toHaveBeenCalledTimes(1);
   });
 
   it('si el envío no responde en 15 segundos, la lectura queda pendiente y la cola la reintenta', async () => {

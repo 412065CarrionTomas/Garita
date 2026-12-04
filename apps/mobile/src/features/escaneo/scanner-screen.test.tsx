@@ -451,6 +451,7 @@ describe('<ScannerScreen />', () => {
       expect(loopStop).toHaveBeenCalledTimes(1);
     } finally {
       loop.mockRestore();
+      reduceMotion.mockReset();
       reduceMotion.mockImplementation(original);
     }
   });
@@ -468,6 +469,7 @@ describe('<ScannerScreen />', () => {
       expect(loop).not.toHaveBeenCalled();
     } finally {
       loop.mockRestore();
+      reduceMotion.mockReset();
       reduceMotion.mockImplementation(original);
     }
   });
@@ -485,6 +487,7 @@ describe('<ScannerScreen />', () => {
       expect(loop).not.toHaveBeenCalled();
     } finally {
       loop.mockRestore();
+      reduceMotion.mockReset();
       reduceMotion.mockImplementation(original);
     }
   });

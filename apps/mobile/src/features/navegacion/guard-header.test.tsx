@@ -117,7 +117,7 @@ it('el menú se abre desde el inicio y se cierra con su propio botón de cierre'
   expect(jest.mocked(GuardMenu).mock.lastCall?.[0]).toMatchObject({ open: false });
 });
 
-it('si el estado de sincronización llega después de desmontar, no tira error ni avisa de act', async () => {
+it('si el estado de sincronización llega después de desmontar, no lanza error ni escribe en consola', async () => {
   let finish: (value: SyncStateSnapshot) => void = () => undefined;
   jest
     .mocked(getSyncSnapshot)
@@ -126,16 +126,16 @@ it('si el estado de sincronización llega después de desmontar, no tira error n
   try {
     const view = await renderHeader();
     await view.unmount();
-    await act(async () => {
-      finish({
-        isSyncing: false,
-        isOffline: false,
-        serverUnreachable: false,
-        pendingCount: 5,
-        lastSyncAt: null,
-        notice: null,
-      });
+    finish({
+      isSyncing: false,
+      isOffline: false,
+      serverUnreachable: false,
+      pendingCount: 5,
+      lastSyncAt: null,
+      notice: null,
     });
+    await Promise.resolve();
+    await Promise.resolve();
     expect(consoleError).not.toHaveBeenCalled();
   } finally {
     consoleError.mockRestore();

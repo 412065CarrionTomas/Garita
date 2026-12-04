@@ -201,31 +201,34 @@ describe('shift execution actions', () => {
 
   it('reports the stage that failed after the server started, without the token', async () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const cred = { token: 'tok-secret', expiresAt: '2030-01-08T22:00:00.000Z' };
-    const started = jest.fn(async () => ({
-      status: 'in_progress' as const,
-      startedAt: '2030-01-01T22:00:00.000Z',
-      lateStartMinutes: null,
-      data: shiftData,
-      credential: cred,
-    }));
-    const begin = () => beginShift('shift-1', shiftData.shift.startsAt, shiftData.shift.endsAt);
-    setup({
-      start: started,
-      saveCredential: jest.fn().mockRejectedValue(new Error('fallo con tok-secret')),
-    });
-    await expect(begin()).resolves.toMatchObject({ status: 'error', started: true });
-    expect(JSON.stringify(warn.mock.calls)).toContain('credencial');
-    expect(JSON.stringify(warn.mock.calls)).not.toContain('tok-secret');
-    setup({ start: started });
-    warn.mockImplementation(() => undefined);
-    repo.saveShiftData.mockRejectedValueOnce(new Error('disk full'));
-    await expect(begin()).resolves.toMatchObject({ status: 'error', started: true });
-    expect(warn).toHaveBeenCalledWith(
-      'shift.start_failed',
-      expect.objectContaining({ stage: 'base_local', message: 'disk full' }),
-    );
-    warn.mockRestore();
+    try {
+      const cred = { token: 'tok-secret', expiresAt: '2030-01-08T22:00:00.000Z' };
+      const started = jest.fn(async () => ({
+        status: 'in_progress' as const,
+        startedAt: '2030-01-01T22:00:00.000Z',
+        lateStartMinutes: null,
+        data: shiftData,
+        credential: cred,
+      }));
+      const begin = () => beginShift('shift-1', shiftData.shift.startsAt, shiftData.shift.endsAt);
+      setup({
+        start: started,
+        saveCredential: jest.fn().mockRejectedValue(new Error('fallo con tok-secret')),
+      });
+      await expect(begin()).resolves.toMatchObject({ status: 'error', started: true });
+      expect(JSON.stringify(warn.mock.calls)).toContain('credencial');
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('tok-secret');
+      setup({ start: started });
+      warn.mockImplementation(() => undefined);
+      repo.saveShiftData.mockRejectedValueOnce(new Error('disk full'));
+      await expect(begin()).resolves.toMatchObject({ status: 'error', started: true });
+      expect(warn).toHaveBeenCalledWith(
+        'shift.start_failed',
+        expect.objectContaining({ stage: 'base_local', message: 'disk full' }),
+      );
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('maps reassigned errors and keeps the local expired-end check', async () => {
@@ -508,45 +511,54 @@ describe('shift execution actions: caminos de error y respaldo', () => {
 
   it('si no se pueden leer los datos locales antes de iniciar, lo informa y no llama a la API', async () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    setup({
-      repository: async () =>
-        ({
-          ...repo,
-          getShiftData: async () => {
-            throw new Error('base bloqueada');
-          },
-        }) as never,
-    });
-    await expect(
-      beginShift('shift-1', shiftData.shift.startsAt, shiftData.shift.endsAt),
-    ).resolves.toEqual({
-      status: 'error',
-      message: 'No pudimos leer los datos guardados en este celular. Volvé a intentar.',
-    });
-    expect(start).not.toHaveBeenCalled();
-    expect(warn).toHaveBeenCalledWith(
-      'shift.start_failed',
-      expect.objectContaining({ stage: 'datos_locales', error: 'Error' }),
-    );
-    warn.mockRestore();
+    try {
+      setup({
+        repository: async () =>
+          ({
+            ...repo,
+            getShiftData: async () => {
+              throw new Error('base bloqueada');
+            },
+          }) as never,
+      });
+      await expect(
+        beginShift('shift-1', shiftData.shift.startsAt, shiftData.shift.endsAt),
+      ).resolves.toEqual({
+        status: 'error',
+        message: 'No pudimos leer los datos guardados en este celular. Volvé a intentar.',
+      });
+      expect(start).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(
+        'shift.start_failed',
+        expect.objectContaining({ stage: 'datos_locales', error: 'Error' }),
+      );
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('reporta un error que no es Error por su tipo, sin volcar mensaje', async () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    setup({
-      start: jest.fn(async () => {
-        throw 'corte inesperado';
-      }),
-    });
-    await expect(
-      beginShift('shift-1', shiftData.shift.startsAt, shiftData.shift.endsAt),
-    ).resolves.toMatchObject({
-      status: 'error',
-      message:
-        'Hay señal, pero no se pudo conectar con el servidor de Garita. Volvé a intentar; si sigue, avisale a tu supervisor',
-    });
-    expect(warn).toHaveBeenCalledWith('shift.start_failed', { stage: 'servidor', error: 'string' });
-    warn.mockRestore();
+    try {
+      setup({
+        start: jest.fn(async () => {
+          throw 'corte inesperado';
+        }),
+      });
+      await expect(
+        beginShift('shift-1', shiftData.shift.startsAt, shiftData.shift.endsAt),
+      ).resolves.toMatchObject({
+        status: 'error',
+        message:
+          'Hay señal, pero no se pudo conectar con el servidor de Garita. Volvé a intentar; si sigue, avisale a tu supervisor',
+      });
+      expect(warn).toHaveBeenCalledWith('shift.start_failed', {
+        stage: 'servidor',
+        error: 'string',
+      });
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('si el servidor no responde y ya no hay señal, lo informa como falta de conexión', async () => {

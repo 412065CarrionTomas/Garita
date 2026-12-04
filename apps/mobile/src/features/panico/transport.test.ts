@@ -375,7 +375,7 @@ describe('priority panic transport', () => {
       expect(repo.patchPanicAlert).toHaveBeenCalledWith(request.alertId, { attempts: 4 });
     });
 
-    it('reanuda la alerta por su cuenta si el reintento no puede abrir el almacenamiento', async () => {
+    it('no falla sin capturar si el reintento no puede abrir el almacenamiento', async () => {
       jest.mocked(createDefaultFieldRepository).mockClear();
       setPanicTransportForTesting({ online: async () => false, sms: async () => undefined });
       await dispatchPanicAlert(alert);
