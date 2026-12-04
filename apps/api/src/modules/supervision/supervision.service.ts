@@ -75,7 +75,9 @@ export class SupervisionService {
     return shifts.flatMap((shift) => {
       const status =
         shift.status === 'unassigned' ||
-        (shift.status !== 'closed' && shift.assignments[0]?.guard?.status === 'deactivated')
+        ((shift.status === 'scheduled' || shift.status === 'in_progress') &&
+          now < shift.endsAt &&
+          shift.assignments[0]?.guard?.status === 'deactivated')
           ? 'without_guard'
           : shift.status === 'closed' &&
               shift.closedEarly &&
@@ -245,7 +247,8 @@ export class SupervisionService {
       site: shift.site,
       status:
         shift.status === 'unassigned' ||
-        (shift.status !== 'closed' &&
+        ((shift.status === 'scheduled' || shift.status === 'in_progress') &&
+          this.clock.now() < shift.endsAt &&
           shift.assignments.find((assignment) => assignment.isCurrent)?.guard?.status ===
             'deactivated')
           ? 'without_guard'

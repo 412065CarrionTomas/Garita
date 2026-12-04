@@ -276,6 +276,43 @@ describe('supervisión: estados del turno en la lista', () => {
     expect(result).toEqual([expect.objectContaining({ status: 'closed' })]);
   });
 
+  it.each([
+    { caso: 'auto-cerrado', overrides: { status: 'auto_closed' }, esperado: 'auto_closed' },
+    { caso: 'cancelado', overrides: { status: 'cancelled' }, esperado: 'cancelled' },
+    {
+      caso: 'cancelado por suspensión',
+      overrides: { status: 'cancelled_by_suspension' },
+      esperado: 'cancelled_by_suspension',
+    },
+    {
+      caso: 'programado ya vencido',
+      overrides: { endsAt: new Date('2026-11-01T10:00:00Z') },
+      esperado: 'no_show',
+    },
+    { caso: 'programado futuro', overrides: {}, esperado: 'without_guard' },
+    { caso: 'en curso vigente', overrides: { status: 'in_progress' }, esperado: 'without_guard' },
+  ])(
+    'con el vigilador dado de baja, el turno $caso figura como $esperado',
+    async ({ overrides, esperado }) => {
+      const service = build([
+        row({
+          ...overrides,
+          assignments: [
+            {
+              id: 'assignment',
+              guardId: 'guard',
+              guard: { id: 'guard', firstName: 'Ana', lastName: 'Ruiz', status: 'deactivated' },
+            },
+          ],
+        }),
+      ]);
+
+      const result = await service.list({}, user);
+
+      expect(result).toEqual([expect.objectContaining({ status: esperado })]);
+    },
+  );
+
   it('un turno cerrado antes de tiempo y que aún no terminó figura como sin cubrir', async () => {
     const service = build([
       row({ status: 'closed', closedEarly: true, closeReason: 'Descompostura' }),
@@ -418,6 +455,49 @@ describe('supervisión: detalle, filtros de marcas y reglas de cobertura', () =>
 
     expect(detail.status).toBe('closed');
   });
+
+  it.each([
+    { caso: 'auto-cerrado', overrides: { status: 'auto_closed' }, esperado: 'auto_closed' },
+    { caso: 'cancelado', overrides: { status: 'cancelled' }, esperado: 'cancelled' },
+    {
+      caso: 'cancelado por suspensión',
+      overrides: { status: 'cancelled_by_suspension' },
+      esperado: 'cancelled_by_suspension',
+    },
+    {
+      caso: 'programado ya vencido',
+      overrides: { status: 'scheduled', startedAt: null, endsAt: new Date('2026-11-01T10:00:00Z') },
+      esperado: 'no_show',
+    },
+    {
+      caso: 'programado futuro',
+      overrides: { status: 'scheduled', startedAt: null },
+      esperado: 'without_guard',
+    },
+    { caso: 'en curso vigente', overrides: { status: 'in_progress' }, esperado: 'without_guard' },
+  ])(
+    'con el vigilador dado de baja, el detalle de un turno $caso figura como $esperado',
+    async ({ overrides, esperado }) => {
+      const service = buildDetail(
+        detailShift({
+          ...overrides,
+          assignments: [
+            {
+              id: 'current',
+              isCurrent: true,
+              guardId: 'guard',
+              assignedBy: null,
+              guard: { id: 'guard', firstName: 'Ana', lastName: 'Ruiz', status: 'deactivated' },
+            },
+          ],
+        }),
+      );
+
+      const detail = await service.detail('shift', user, {});
+
+      expect(detail.status).toBe(esperado);
+    },
+  );
 
   it('un turno cerrado antes de tiempo por otro motivo sí se puede cubrir', async () => {
     const service = buildDetail(
