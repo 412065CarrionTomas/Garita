@@ -1,63 +1,63 @@
+import { fakeTab } from '@/test/fake-tab';
 import { openCheckoutTab, sendToCheckout } from './checkout-redirect';
 
 const CHECKOUT_URL = 'https://www.mercadopago.test/checkout/pay';
 
-// window.location es inmutable en jsdom (no se puede espiar assign). jsdom no navega: reporta el
-// intento con "Not implemented: navigation", y eso es lo que se verifica sin salir de la prueba.
-let navigation: jest.SpyInstance;
-
-beforeEach(() => {
-  navigation = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-});
-
 afterEach(() => {
-  navigation.mockRestore();
+  jest.restoreAllMocks();
 });
-
-const navigationAttempts = () =>
-  navigation.mock.calls.filter((args: unknown[]) =>
-    String(args[0]).includes('Not implemented: navigation'),
-  ).length;
 
 describe('openCheckoutTab', () => {
   it('abre una pestaña en blanco para que el checkout se cargue después del clic', () => {
-    const tab = { closed: false } as Window;
+    const tab = fakeTab();
     const open = jest.spyOn(window, 'open').mockReturnValue(tab);
 
     expect(openCheckoutTab()).toBe(tab);
     expect(open).toHaveBeenCalledWith('about:blank', '_blank');
-    open.mockRestore();
   });
 
   it('devuelve null si el navegador bloquea la pestaña', () => {
-    const open = jest.spyOn(window, 'open').mockReturnValue(null);
+    jest.spyOn(window, 'open').mockReturnValue(null);
 
     expect(openCheckoutTab()).toBeNull();
-    open.mockRestore();
   });
 });
 
 describe('sendToCheckout', () => {
   it('manda el checkout a la pestaña abierta y corta el vínculo con Garita', () => {
-    const tab = { closed: false, opener: window, location: { href: 'about:blank' } };
+    const tab = fakeTab({ closed: false, opener: window });
+    const navigate = jest.fn();
 
-    expect(sendToCheckout(tab as unknown as Window, CHECKOUT_URL)).toBe(true);
+    expect(sendToCheckout(tab, CHECKOUT_URL, navigate)).toBe(true);
     expect(tab.location.href).toBe(CHECKOUT_URL);
     expect(tab.opener).toBeNull();
-    expect(navigationAttempts()).toBe(0);
+    expect(navigate).not.toHaveBeenCalled();
   });
 
-  it('sin pestaña, navega en esta misma ventana y lo informa', () => {
-    expect(sendToCheckout(null, CHECKOUT_URL)).toBe(false);
-    expect(navigationAttempts()).toBe(1);
+  it('sin pestaña, navega en esta misma ventana con la URL exacta y lo informa', () => {
+    const navigate = jest.fn();
+
+    expect(sendToCheckout(null, CHECKOUT_URL, navigate)).toBe(false);
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledWith(CHECKOUT_URL);
   });
 
   it('si la pestaña ya fue cerrada, navega en esta misma ventana sin tocarla', () => {
-    const tab = { closed: true, opener: window, location: { href: 'about:blank' } };
+    const tab = fakeTab({ closed: true, opener: window });
+    const navigate = jest.fn();
 
-    expect(sendToCheckout(tab as unknown as Window, CHECKOUT_URL)).toBe(false);
-    expect(navigationAttempts()).toBe(1);
+    expect(sendToCheckout(tab, CHECKOUT_URL, navigate)).toBe(false);
+    expect(navigate).toHaveBeenCalledWith(CHECKOUT_URL);
     expect(tab.location.href).toBe('about:blank');
     expect(tab.opener).toBe(window);
+  });
+
+  it('sin navigate usa window.location.assign, que jsdom no ejecuta y reporta en consola', () => {
+    // window.location no se puede espiar en jsdom: solo se cubre el camino por defecto.
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    expect(sendToCheckout(null, CHECKOUT_URL)).toBe(false);
+    const messages = consoleError.mock.calls.map((args: unknown[]) => String(args[0]));
+    expect(messages.join('\n')).toContain('Not implemented: navigation');
   });
 });
