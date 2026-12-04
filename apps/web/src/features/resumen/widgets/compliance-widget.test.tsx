@@ -9,7 +9,7 @@ import { ComplianceWidget } from './compliance-widget';
 
 jest.mock('@/lib/api-client', () => {
   const actual: Record<string, unknown> = jest.requireActual('@/lib/api-client');
-  return { ApiError: actual.ApiError, apiGet: jest.fn(), apiPut: jest.fn(), apiDelete: jest.fn() };
+  return { ApiError: actual.ApiError, apiGet: jest.fn() };
 });
 /**
  * Recharts no dibuja en jsdom. Las barras se simulan para leer qué relleno recibe cada día: el
@@ -18,16 +18,21 @@ jest.mock('@/lib/api-client', () => {
 jest.mock('recharts', () => {
   const { createElement: h } = jest.requireActual<typeof React>('react');
   const Empty = () => null;
+  let mockDays = 0;
   const exported = {
     ResponsiveContainer: ({ children }: { children: React.ReactNode }) => children,
-    BarChart: ({ children }: { children: React.ReactNode }) =>
-      h('div', { 'data-testid': 'bar-chart' }, children),
+    BarChart: ({ children, data }: { children: React.ReactNode; data: unknown[] }) => {
+      mockDays = data.length;
+      return h('div', { 'data-testid': 'bar-chart' }, children);
+    },
     Bar: ({ shape }: { shape: (props: { index: number }) => React.ReactNode }) =>
       h(
         'g',
         null,
-        [0, 1].map((index) => h('g', { key: index }, shape({ index }))),
+        Array.from({ length: mockDays }, (_, index) => h('g', { key: index }, shape({ index }))),
       ),
+    LineChart: ({ children }: { children: React.ReactNode }) =>
+      h('div', { 'data-testid': 'line-chart' }, children),
     Rectangle: ({ fill }: { fill: string }) => h('rect', { 'data-testid': 'bar', fill }),
   };
   return new Proxy(exported, {
@@ -67,6 +72,7 @@ beforeEach(() => {
 });
 
 it('muestra el estado de carga y, si falla, reintenta', async () => {
+  const user = userEvent.setup();
   jest.mocked(apiGet).mockReturnValueOnce(new Promise(() => undefined));
   const { unmount } = renderWithQueryClient(<ComplianceWidget item={item()} />);
   expect(screen.getByRole('status', { name: 'Cargando el cumplimiento' })).toBeInTheDocument();
@@ -75,7 +81,7 @@ it('muestra el estado de carga y, si falla, reintenta', async () => {
   jest.mocked(apiGet).mockRejectedValueOnce(new ApiError('falla', 500));
   renderWithQueryClient(<ComplianceWidget item={item()} />);
   expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos cargar el cumplimiento.');
-  await userEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+  await user.click(screen.getByRole('button', { name: 'Reintentar' }));
   expect(await screen.findByText('94,2 %', { selector: '.text-3xl' })).toBeInTheDocument();
 });
 
@@ -140,7 +146,7 @@ it('en la tabla muestra cada día con su cumplimiento y "Sin datos" cuando no ha
         {
           id: '2026-11-23',
           name: '2026-11-23',
-          totals: { ...compliance.totals, percentage: null },
+          totals: { ...compliance.totals, evaluated: 0, percentage: null },
         },
       ],
     }),
@@ -158,7 +164,7 @@ it('en la tabla muestra cada día con su cumplimiento y "Sin datos" cuando no ha
     );
   expect(rows).toEqual([
     ['22/11', '437', '86 %Bajo umbral'],
-    ['23/11', '437', 'Sin datos'],
+    ['23/11', '0', 'Sin datos'],
   ]);
   expect(screen.queryByRole('figure')).not.toBeInTheDocument();
 });
@@ -170,7 +176,7 @@ it('sin días con datos el eje arranca en 0', async () => {
         {
           id: '2026-11-22',
           name: '2026-11-22',
-          totals: { ...compliance.totals, percentage: null },
+          totals: { ...compliance.totals, evaluated: 0, percentage: null },
         },
       ],
     }),
@@ -192,11 +198,12 @@ it('dibuja las barras con trama de falla solo en los días bajo el umbral', asyn
   ).toBeInTheDocument();
 });
 
-it('con la presentación de línea no dibuja barras', async () => {
+it('con la presentación de línea dibuja la línea y no las barras', async () => {
   const { container } = renderWithQueryClient(
     <ComplianceWidget item={item({ presentation: 'line' })} />,
   );
   await screen.findByText('94,2 %', { selector: '.text-3xl' });
+  expect(screen.getByTestId('line-chart')).toBeInTheDocument();
   expect(container.querySelector('[data-testid="bar-chart"]')).not.toBeInTheDocument();
   expect(
     screen.getByText('Eje desde 80 %. Línea roja punteada: umbral de 90 %.'),
@@ -222,10 +229,4 @@ it('sin rondas evaluadas explica que todavía no hay datos', async () => {
     await screen.findByText('Todavía no hay rondas evaluadas en el período.'),
   ).toBeInTheDocument();
   expect(screen.queryByText('Rondas por estado')).not.toBeInTheDocument();
-});
-
-it('sin porcentaje muestra "Sin datos" en lugar del número', async () => {
-  mockReport(report({ totals: { ...compliance.totals, percentage: null } }));
-  renderWithQueryClient(<ComplianceWidget item={item()} />);
-  expect(await screen.findByText('Sin datos', { selector: 'span.t-numeral' })).toBeInTheDocument();
 });

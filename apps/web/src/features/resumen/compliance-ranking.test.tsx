@@ -139,6 +139,7 @@ it('con la lista de fijados llena, fijar queda deshabilitado y lo dice', async (
   await user.click(screen.getByRole('button', { name: 'Acciones de Centro' }));
   const pin = await screen.findByRole('menuitem', { name: 'Fijar arriba (máximo 50)' });
   expect(pin).toHaveAttribute('aria-disabled', 'true');
+  await user.click(pin);
   expect(update).not.toHaveBeenCalled();
 });
 

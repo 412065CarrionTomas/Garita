@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { shiftDetailSchema, time, type Severity, type ShiftDetail } from './contracts';
+import { time, type Severity, type ShiftDetail } from './contracts';
 import {
   AssignmentsSection,
   CoverageNote,
@@ -11,43 +11,9 @@ import {
   Section,
   WindowsSection,
 } from './detail-sections';
+import { SCHEDULED, detailWith } from '@/test/supervision-fixtures';
 
-const SCHEDULED = { startsAt: '2030-01-01T20:00:00Z', endsAt: '2030-01-02T08:00:00Z' };
 const CLOSED_AT = '2030-01-02T01:30:00Z';
-
-/** Detalle válido según el contrato de la API; lo que no se pasa queda vacío. */
-function detailWith(overrides: Record<string, unknown>): ShiftDetail {
-  return shiftDetailSchema.parse({
-    id: 's1',
-    site: {
-      id: 'p1',
-      name: 'Depósito Ruta 9',
-      connectivityType: 'with_signal',
-      minutesToSignal: null,
-    },
-    status: 'in_progress',
-    scheduled: SCHEDULED,
-    actual: {
-      startedAt: SCHEDULED.startsAt,
-      closedAt: null,
-      closedEarly: false,
-      closeReason: null,
-      closedBy: null,
-    },
-    syncStatus: null,
-    phoneWithoutNfc: false,
-    assignments: [],
-    rounds: [],
-    routes: [],
-    windows: [],
-    points: [],
-    route: [],
-    records: [],
-    rejectedAttempts: [],
-    canCover: false,
-    ...overrides,
-  });
-}
 
 const guard = (firstName: string, lastName: string) => ({ firstName, lastName });
 const POINTS = [
@@ -57,6 +23,9 @@ const POINTS = [
 
 describe('Section', () => {
   let scrollIntoView: jest.Mock;
+  // jsdom no trae estas APIs: se restauran tal como estaban (ausentes o no) al terminar.
+  const savedScroll = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+  const savedMatchMedia = Object.getOwnPropertyDescriptor(window, 'matchMedia');
 
   beforeEach(() => {
     scrollIntoView = jest.fn();
@@ -68,8 +37,10 @@ describe('Section', () => {
   });
 
   afterEach(() => {
-    Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
-    Reflect.deleteProperty(window, 'matchMedia');
+    if (savedScroll) Object.defineProperty(Element.prototype, 'scrollIntoView', savedScroll);
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+    if (savedMatchMedia) Object.defineProperty(window, 'matchMedia', savedMatchMedia);
+    else Reflect.deleteProperty(window, 'matchMedia');
   });
 
   it('al abrirse lleva el bloque a la vista con desplazamiento suave', async () => {
@@ -378,6 +349,11 @@ describe('RouteSection', () => {
   });
 });
 
+/** Abre la sección: su contenido queda oculto (details cerrado) hasta que se despliega. */
+async function openSection(title: string) {
+  await userEvent.click(screen.getByRole('heading', { name: title }));
+}
+
 describe('RecordsSection', () => {
   /** Sección con los filtros conectados como en la pantalla, para probarlos de punta a punta. */
   function Harness({ detail }: { detail: ShiftDetail }) {
@@ -394,8 +370,9 @@ describe('RecordsSection', () => {
     );
   }
 
-  it('sin registros lo dice', () => {
+  it('sin registros lo dice', async () => {
     render(<Harness detail={detailWith({ points: POINTS })} />);
+    await openSection('Registros');
     expect(screen.getByText('No hay registros para este filtro.')).toBeInTheDocument();
   });
 
@@ -423,6 +400,7 @@ describe('RecordsSection', () => {
     );
     expect(screen.getByText('Sin marcas')).toBeInTheDocument();
     expect(screen.getByText('Punto', { exact: false })).toBeInTheDocument();
+    await openSection('Registros');
     await userEvent.click(screen.getByLabelText('Solo marcados'));
     expect(screen.queryByText('Sin marcas')).not.toBeInTheDocument();
     expect(screen.getByText('Fuera de rango')).toBeInTheDocument();
@@ -444,6 +422,7 @@ describe('RecordsSection', () => {
         })}
       />,
     );
+    await openSection('Registros');
     await userEvent.selectOptions(screen.getByLabelText('Gravedad'), 'grave');
     expect(screen.getByText('No hay registros para este filtro.')).toBeInTheDocument();
   });

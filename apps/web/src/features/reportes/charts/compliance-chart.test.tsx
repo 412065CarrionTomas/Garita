@@ -4,7 +4,11 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ComplianceChart, type ComplianceChartRow } from './compliance-chart';
 
-/** Recharts no dibuja en jsdom (no tiene tamaño): el LineChart simulado expone sus puntos como botones. */
+/**
+ * Recharts no dibuja en jsdom (no tiene tamaño): el LineChart simulado expone sus puntos como botones.
+ * Los tres botones "fuera", "sin índice" y "inexistente" no existen en la UI: imitan lo que Recharts
+ * informa al tocar fuera de un punto, para cubrir las guardas de onClick.
+ */
 jest.mock('recharts', () => {
   const { createElement } = jest.requireActual<typeof React>('react');
   const Stub = () => null;
@@ -121,6 +125,7 @@ it('en ventanas (no porcentaje) usa el encabezado y los números sin unidad', ()
 });
 
 it('ejecuta la acción de cada fila de la tabla con el id de esa fila', async () => {
+  const user = userEvent.setup();
   const onSelect = jest.fn();
   render(
     <ComplianceChart
@@ -131,7 +136,7 @@ it('ejecuta la acción de cada fila de la tabla con el id de esa fila', async ()
       actionLabel="Ver ventanas"
     />,
   );
-  await userEvent.click(screen.getByRole('button', { name: 'Ver ventanas: Predio Sur' }));
+  await user.click(screen.getByRole('button', { name: 'Ver ventanas: Predio Sur' }));
   expect(onSelect).toHaveBeenCalledWith('b');
   expect(screen.getByRole('columnheader', { name: 'Detalle' })).toBeInTheDocument();
 });
@@ -157,6 +162,7 @@ it('en modo bare sin filas no renderiza tabla ni texto alternativo', () => {
 });
 
 it('en evolución muestra los días como dd/mm y pasa el punto tocado a onSelect', async () => {
+  const user = userEvent.setup();
   const onSelect = jest.fn();
   render(
     <ComplianceChart
@@ -173,13 +179,14 @@ it('en evolución muestra los días como dd/mm y pasa el punto tocado a onSelect
   expect(screen.getByText('03/11', { selector: 'button' })).toBeInTheDocument();
   expect(screen.getByText('sin fecha', { selector: 'button' })).toBeInTheDocument();
 
-  await userEvent.click(screen.getByText('03/11', { selector: 'button' }));
+  await user.click(screen.getByText('03/11', { selector: 'button' }));
   expect(onSelect).toHaveBeenLastCalledWith('d1');
-  await userEvent.click(screen.getByText('sin fecha', { selector: 'button' }));
+  await user.click(screen.getByText('sin fecha', { selector: 'button' }));
   expect(onSelect).toHaveBeenLastCalledWith('d2');
 });
 
-it('en evolución ignora los toques fuera de un punto', async () => {
+it('en evolución ignora lo que Recharts informa sin un punto tocado', async () => {
+  const user = userEvent.setup();
   const onSelect = jest.fn();
   render(
     <ComplianceChart
@@ -189,9 +196,9 @@ it('en evolución ignora los toques fuera de un punto', async () => {
       onSelect={onSelect}
     />,
   );
-  await userEvent.click(screen.getByText('fuera del gráfico'));
-  await userEvent.click(screen.getByText('sin índice'));
-  await userEvent.click(screen.getByText('punto inexistente'));
+  await user.click(screen.getByText('fuera del gráfico'));
+  await user.click(screen.getByText('sin índice'));
+  await user.click(screen.getByText('punto inexistente'));
   expect(onSelect).not.toHaveBeenCalled();
 });
 
@@ -208,7 +215,8 @@ it('en evolución dentro de una caja fija (bare) no repite la tabla visible ni "
   expect(screen.getByRole('table')).toBeInTheDocument();
 });
 
-it('en evolución sin onSelect el toque no hace nada aunque haya un punto', async () => {
+it('en evolución sin onSelect el toque no rompe la vista ni quita la tabla', async () => {
+  const user = userEvent.setup();
   render(
     <ComplianceChart
       title="Evolución"
@@ -216,6 +224,6 @@ it('en evolución sin onSelect el toque no hace nada aunque haya un punto', asyn
       evolution
     />,
   );
-  await userEvent.click(screen.getByText('03/11', { selector: 'button' }));
+  await user.click(screen.getByText('03/11', { selector: 'button' }));
   expect(screen.getByRole('table')).toBeInTheDocument();
 });

@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event';
 import type { SubscriptionResponse } from '@garita/shared';
 import { renderWithQueryClient } from '@/test/render';
 import { ApiError, apiGet, apiPost } from '@/lib/api-client';
+import { act } from '@testing-library/react';
+import { fakeTab } from '@/test/fake-tab';
 import { openCheckoutTab, sendToCheckout } from './checkout-redirect';
 import { SubscriptionPage } from './subscription-page';
 import { useAuth } from '../auth/auth-context';
@@ -20,7 +22,7 @@ jest.mock('@/lib/api-client', () => {
   return { ApiError, apiGet: jest.fn(), apiPost: jest.fn() };
 });
 const closeTab = jest.fn();
-const tab = { close: closeTab } as unknown as Window;
+const tab = fakeTab({ close: closeTab });
 jest.mock('./checkout-redirect', () => ({ openCheckoutTab: jest.fn(), sendToCheckout: jest.fn() }));
 jest.mock('../auth/auth-context', () => ({
   useAuth: jest.fn(),
@@ -55,9 +57,17 @@ function mockApi(state: SubscriptionResponse) {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  // Errores y respuestas pendientes de un test no deben llegar al siguiente.
+  jest.mocked(apiGet).mockReset();
+  jest.mocked(apiPost).mockReset();
   jest.mocked(openCheckoutTab).mockReturnValue(tab);
   jest.mocked(sendToCheckout).mockReturnValue(true);
-  jest.mocked(useAuth).mockReturnValue({ user: { email: 'admin@garita.test' } } as never);
+  // Un administrador: sin rol admin, GraceActions no se muestra y no se prueba nada de cobros vencidos.
+  jest
+    .mocked(useAuth)
+    .mockReturnValue({ user: { email: 'admin@garita.test', role: 'admin' } } as ReturnType<
+      typeof useAuth
+    >);
 });
 
 describe('SubscriptionPage', () => {
@@ -435,7 +445,7 @@ describe('SubscriptionPage', () => {
 
   it('con un email que Mercado Pago no acepta no envía la suscripción y lo pide corregir', async () => {
     mockApi({ trialEndsAt: null, subscription: null });
-    jest.mocked(useAuth).mockReturnValue({ user: null } as never);
+    jest.mocked(useAuth).mockReturnValue({ user: null } as ReturnType<typeof useAuth>);
     renderWithQueryClient(<SubscriptionPage />);
     await userEvent.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
     const email = screen.getByLabelText('Email de tu cuenta de Mercado Pago');
@@ -518,12 +528,20 @@ describe('SubscriptionPage', () => {
 
   it('mientras cancela, el botón lo dice y no se puede repetir', async () => {
     mockApi({ trialEndsAt: null, subscription: active });
-    jest.mocked(apiPost).mockReturnValue(new Promise(() => undefined));
+    let release: (value: unknown) => void = () => undefined;
+    jest.mocked(apiPost).mockReturnValue(
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+    );
     renderWithQueryClient(<SubscriptionPage />);
     await userEvent.click(await screen.findByRole('button', { name: 'Cancelar suscripción' }));
     const dialog = await screen.findByRole('alertdialog');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancelar suscripción' }));
     expect(await within(dialog).findByRole('button', { name: 'Cancelando…' })).toBeDisabled();
+    act(() => {
+      release({ trialEndsAt: null, subscription: { ...active, status: 'paused' } });
+    });
   });
 
   it('mientras revierte la cancelación, el botón lo dice', async () => {
@@ -531,26 +549,54 @@ describe('SubscriptionPage', () => {
       trialEndsAt: null,
       subscription: { ...active, status: 'paused', cancelAt: '2026-12-15T12:00:00.000Z' },
     });
-    jest.mocked(apiPost).mockReturnValue(new Promise(() => undefined));
+    let release: (value: unknown) => void = () => undefined;
+    jest.mocked(apiPost).mockReturnValue(
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+    );
     renderWithQueryClient(<SubscriptionPage />);
     await userEvent.click(await screen.findByRole('button', { name: 'Revertir cancelación' }));
     expect(await screen.findByRole('button', { name: 'Revirtiendo…' })).toBeDisabled();
+    act(() => {
+      release({ trialEndsAt: null, subscription: active });
+    });
   });
 
-  it('si Mercado Pago reemplaza esta pestaña, no vuelve a consultar la suscripción', async () => {
+  it('con la pestaña nueva abierta, al enviar el checkout invalida la suscripción', async () => {
+    mockApi({ trialEndsAt: null, subscription: null });
+    jest.mocked(apiPost).mockResolvedValueOnce({ initPoint: 'https://mp.test/checkout' });
+    renderWithQueryClient(<SubscriptionPage />);
+    await userEvent.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
+    const consultasAntes = jest
+      .mocked(apiGet)
+      .mock.calls.filter(([path]) => path === '/suscripcion').length;
+    await userEvent.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await waitFor(() => {
+      expect(sendToCheckout).toHaveBeenCalledWith(tab, 'https://mp.test/checkout');
+    });
+    await waitFor(() => {
+      expect(
+        jest.mocked(apiGet).mock.calls.filter(([path]) => path === '/suscripcion').length,
+      ).toBeGreaterThan(consultasAntes);
+    });
+  });
+
+  it('si el checkout reemplaza esta misma pestaña, no vuelve a consultar la suscripción', async () => {
     mockApi({ trialEndsAt: null, subscription: null });
     jest.mocked(sendToCheckout).mockReturnValueOnce(false);
     jest.mocked(apiPost).mockResolvedValueOnce({ initPoint: 'https://mp.test/checkout' });
     renderWithQueryClient(<SubscriptionPage />);
     await userEvent.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
-    const consultas = () =>
-      jest.mocked(apiGet).mock.calls.filter(([path]) => path === '/suscripcion').length;
-    const antes = consultas();
+    const consultasAntes = jest
+      .mocked(apiGet)
+      .mock.calls.filter(([path]) => path === '/suscripcion').length;
     await userEvent.click(screen.getByRole('button', { name: 'Suscribirme' }));
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      'Abrimos Mercado Pago en otra pestaña',
+    await waitFor(() => {
+      expect(sendToCheckout).toHaveBeenCalledWith(tab, 'https://mp.test/checkout');
+    });
+    expect(jest.mocked(apiGet).mock.calls.filter(([path]) => path === '/suscripcion').length).toBe(
+      consultasAntes,
     );
-    expect(sendToCheckout).toHaveBeenCalledWith(tab, 'https://mp.test/checkout');
-    expect(consultas()).toBe(antes);
   });
 });

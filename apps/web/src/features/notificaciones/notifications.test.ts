@@ -1,7 +1,8 @@
-import { deleteToken, getToken, isSupported } from 'firebase/messaging';
+import { waitFor } from '@testing-library/react';
+import { deleteToken, getMessaging, getToken, isSupported } from 'firebase/messaging';
 import { env } from '@/config/env';
 import { auth } from '@/lib/firebase';
-import { apiDelete, apiPost } from '@/lib/api-client';
+import { apiDelete, apiGet, apiPost } from '@/lib/api-client';
 import {
   STATUS_EVENT,
   activateNotifications,
@@ -32,11 +33,17 @@ const DEVICE_ID_KEY = 'garita-notification-device-id';
 const DEVICE_OWNER_KEY = 'garita-notification-device-owner';
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  // Reinstala cada default: clearAllMocks dejaría colas y rechazos de un test en el siguiente.
+  jest.mocked(apiGet).mockReset();
+  jest.mocked(apiDelete).mockReset();
+  jest.mocked(apiPost).mockReset().mockResolvedValue({ id: 'd1' });
+  jest.mocked(deleteToken).mockReset();
+  jest.mocked(getMessaging).mockReset();
+  jest.mocked(getToken).mockReset().mockResolvedValue('token');
+  jest.mocked(isSupported).mockReset().mockResolvedValue(true);
   localStorage.clear();
   env.VITE_FIREBASE_MESSAGING_SENDER_ID = 'sender';
   env.VITE_FIREBASE_VAPID_KEY = 'vapid';
-  jest.mocked(apiPost).mockResolvedValue({ id: 'd1' });
 });
 
 it('no pide el token hasta que el service worker quede activado, no solo "activating"', async () => {
@@ -51,9 +58,10 @@ it('no pide el token hasta que el service worker quede activado, no solo "activa
     configurable: true,
     value: { permission: 'granted', requestPermission: jest.fn().mockResolvedValue('granted') },
   });
+  const listen = jest.spyOn(worker, 'addEventListener');
   const activation = activateNotifications();
-  await new Promise((resolve) => {
-    setTimeout(resolve, 20);
+  await waitFor(() => {
+    expect(listen).toHaveBeenCalledWith('statechange', expect.any(Function));
   });
   expect(register).toHaveBeenCalled();
   expect(getToken).not.toHaveBeenCalled();
@@ -109,7 +117,18 @@ function failStorage(method: 'getItem' | 'setItem' | 'removeItem') {
   storageSpies.push(spy);
 }
 
+const statusListeners: jest.Mock[] = [];
+function listenStatus() {
+  const listener = jest.fn();
+  window.addEventListener(STATUS_EVENT, listener);
+  statusListeners.push(listener);
+  return listener;
+}
+
 afterEach(() => {
+  for (const listener of statusListeners.splice(0))
+    window.removeEventListener(STATUS_EVENT, listener);
+  Object.assign(auth, { currentUser: null });
   Reflect.deleteProperty(navigator, 'userAgent');
   Reflect.deleteProperty(navigator, 'maxTouchPoints');
   setServiceWorker(null);
@@ -210,7 +229,6 @@ describe('dispositivo registrado en este navegador', () => {
     expect(currentDeviceId()).toBeNull();
     Object.assign(auth, { currentUser: { uid: 'otra-cuenta' } });
     expect(currentDeviceId()).toBe('d1');
-    Object.assign(auth, { currentUser: null });
   });
 
   it('acepta un registro anterior sin dueño y no lee nada si el almacenamiento falla', () => {
@@ -223,22 +241,18 @@ describe('dispositivo registrado en este navegador', () => {
   it('olvidar el dispositivo borra el registro y avisa del cambio', () => {
     localStorage.setItem(DEVICE_OWNER_KEY, '');
     localStorage.setItem(DEVICE_ID_KEY, 'd1');
-    const listener = jest.fn();
-    window.addEventListener(STATUS_EVENT, listener);
+    const listener = listenStatus();
     forgetCurrentDevice();
     expect(localStorage.getItem(DEVICE_ID_KEY)).toBeNull();
     expect(localStorage.getItem(DEVICE_OWNER_KEY)).toBeNull();
     expect(listener).toHaveBeenCalledTimes(1);
-    window.removeEventListener(STATUS_EVENT, listener);
   });
 
   it('olvidar sin almacenamiento igual avisa del cambio', () => {
     failStorage('removeItem');
-    const listener = jest.fn();
-    window.addEventListener(STATUS_EVENT, listener);
+    const listener = listenStatus();
     forgetCurrentDevice();
     expect(listener).toHaveBeenCalledTimes(1);
-    window.removeEventListener(STATUS_EVENT, listener);
   });
 
   it('reconoce el navegador instalado en iPhone como PWA por la propiedad standalone', () => {
@@ -291,13 +305,11 @@ describe('pedir permiso y registrar el navegador', () => {
     setUserAgent(WINDOWS_CHROME_UA);
     setNotificationPermission('denied');
     requestPermission.mockResolvedValue('denied');
-    const listener = jest.fn();
-    window.addEventListener(STATUS_EVENT, listener);
+    const listener = listenStatus();
     await activateNotifications();
     expect(getToken).not.toHaveBeenCalled();
     expect(apiPost).not.toHaveBeenCalled();
     expect(listener).toHaveBeenCalledTimes(1);
-    window.removeEventListener(STATUS_EVENT, listener);
   });
 
   it('en un navegador que no admite mensajería falla con un mensaje para el usuario', async () => {
@@ -332,7 +344,6 @@ describe('pedir permiso y registrar el navegador', () => {
     );
     expect(localStorage.getItem(DEVICE_ID_KEY)).toBe('d1');
     expect(localStorage.getItem(DEVICE_OWNER_KEY)).toBe('mi-cuenta');
-    Object.assign(auth, { currentUser: null });
   });
 
   it('en Android lo registra como tal y sin esperar si el worker ya está activo', async () => {
@@ -359,10 +370,10 @@ describe('pedir permiso y registrar el navegador', () => {
       register: jest.fn().mockResolvedValue({ installing: worker }),
     });
     requestPermission.mockResolvedValue('granted');
+    const listen = jest.spyOn(worker, 'addEventListener');
     const activation = activateNotifications();
-    // Hasta que pide el registro, el paso del service worker todavía no escucha.
-    await new Promise((resolve) => {
-      setTimeout(resolve, 20);
+    await waitFor(() => {
+      expect(listen).toHaveBeenCalledWith('statechange', expect.any(Function));
     });
     Object.defineProperty(worker, 'state', { value: 'redundant' });
     worker.dispatchEvent(new Event('statechange'));
@@ -399,12 +410,10 @@ describe('pedir permiso y registrar el navegador', () => {
     });
     requestPermission.mockResolvedValue('granted');
     failStorage('setItem');
-    const listener = jest.fn();
-    window.addEventListener(STATUS_EVENT, listener);
+    const listener = listenStatus();
     await activateNotifications();
     expect(apiPost).toHaveBeenCalled();
     expect(listener).toHaveBeenCalledTimes(1);
-    window.removeEventListener(STATUS_EVENT, listener);
   });
 });
 

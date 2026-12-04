@@ -45,9 +45,14 @@ const notice: z.infer<typeof noticeSchema> = {
 const { VITE_FIREBASE_MESSAGING_SENDER_ID, VITE_FIREBASE_VAPID_KEY } = env;
 afterEach(() => {
   Object.assign(env, { VITE_FIREBASE_MESSAGING_SENDER_ID, VITE_FIREBASE_VAPID_KEY });
+  localStorage.clear();
 });
 beforeEach(() => {
   jest.clearAllMocks();
+  // Los mocks con factory conservan su implementación: se reinician los de la API y el almacenamiento.
+  jest.mocked(apiGet).mockReset();
+  jest.mocked(apiPost).mockReset();
+  localStorage.clear();
   // GET /turnos/:id lo pide el diálogo de reasignación para avisar si el reemplazo parte una vuelta.
   jest
     .mocked(apiGet)
@@ -134,8 +139,8 @@ it('muestra motivo, actor y las dos horas reales del cierre recibido tarde', () 
   expect(
     screen.getByText(`Cerrado a las ${time(closedAt)}, recibido a las ${time(receivedAt)}`),
   ).toBeInTheDocument();
-  expect(screen.getByText('Cerrado por').nextSibling).toHaveTextContent('Pedro Díaz');
-  expect(screen.getByText('Motivo').nextSibling).toHaveTextContent('Me descompuse');
+  expect(screen.getByText('Cerrado por').nextElementSibling).toHaveTextContent('Pedro Díaz');
+  expect(screen.getByText('Motivo').nextElementSibling).toHaveTextContent('Me descompuse');
 });
 it('conserva el estado del interruptor si guardar falla', async () => {
   jest
@@ -295,11 +300,11 @@ it('un turno no iniciado muestra su inicio programado y, sin dato propio, el del
       />
     </MemoryRouter>,
   );
-  expect(screen.getByText('Inicio programado').nextSibling).toHaveTextContent(
+  expect(screen.getByText('Inicio programado').nextElementSibling).toHaveTextContent(
     fullDateTime('2030-01-01T21:30:00Z'),
   );
   // Una lista de puntos faltantes vacía no deja la línea en blanco.
-  expect(screen.getByText('Puntos faltantes').nextSibling).toHaveTextContent('Ninguno');
+  expect(screen.getByText('Puntos faltantes').nextElementSibling).toHaveTextContent('Ninguno');
   unmount();
 
   renderWithQueryClient(
@@ -307,7 +312,7 @@ it('un turno no iniciado muestra su inicio programado y, sin dato propio, el del
       <NoticeRow notice={{ ...notice, kind: 'shift_not_started', details: null }} />
     </MemoryRouter>,
   );
-  expect(screen.getByText('Inicio programado').nextSibling).toHaveTextContent(
+  expect(screen.getByText('Inicio programado').nextElementSibling).toHaveTextContent(
     fullDateTime(notice.shift.startsAt),
   );
 });
@@ -328,7 +333,7 @@ it('un aviso resuelto dice cómo y cuándo se resolvió, o que no tiene motivo',
     </MemoryRouter>,
   );
   expect(screen.getByText('Resuelto')).toBeInTheDocument();
-  expect(screen.getByText('Resolución').nextSibling).toHaveTextContent(
+  expect(screen.getByText('Resolución').nextElementSibling).toHaveTextContent(
     `Cerrado sin datos · ${fullDateTime(resolvedAt)}`,
   );
   unmount();
@@ -346,7 +351,9 @@ it('un aviso resuelto dice cómo y cuándo se resolvió, o que no tiene motivo',
       />
     </MemoryRouter>,
   );
-  expect(screen.getByText('Resolución').nextSibling).toHaveTextContent('Sin motivo registrado');
+  expect(screen.getByText('Resolución').nextElementSibling).toHaveTextContent(
+    'Sin motivo registrado',
+  );
 });
 
 it('si no se puede marcar como visto, avisa y reintenta', async () => {
@@ -365,22 +372,39 @@ it('si no se puede marcar como visto, avisa y reintenta', async () => {
   expect(apiPost).toHaveBeenCalledTimes(2);
 });
 
-it('sin minutos de aviso configurados la reasignación abre igual', async () => {
+it('sin minutos de aviso configurados no advierte que el reemplazo llega tarde', async () => {
   const user = userEvent.setup();
-  renderWithQueryClient(
-    <NoticeActions notice={{ ...notice, kind: 'shift_not_started', site: { name: 'Depósito' } }} />,
+  // El turno termina en una hora: con 200 minutos de aviso el reemplazo llega tarde.
+  const shift = {
+    startsAt: notice.shift.startsAt,
+    endsAt: new Date(Date.now() + 60 * 60_000).toISOString(),
+  };
+  const { unmount } = renderWithQueryClient(
+    <NoticeActions
+      notice={{ ...notice, kind: 'shift_not_started', site: { name: 'Depósito' }, shift }}
+    />,
   );
   await user.click(screen.getByRole('button', { name: 'Reasignar turno' }));
   expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  expect(screen.queryByText(/podría no llegar/)).not.toBeInTheDocument();
+  unmount();
+
+  renderWithQueryClient(
+    <NoticeActions
+      notice={{
+        ...notice,
+        kind: 'shift_not_started',
+        site: { name: 'Depósito', minutesToSignal: 200 },
+        shift,
+      }}
+    />,
+  );
+  await user.click(screen.getByRole('button', { name: 'Reasignar turno' }));
+  expect(await screen.findByText(/podría no llegar/)).toBeInTheDocument();
 });
 
 it('"Cerrar sin datos" se cancela sin enviar nada', async () => {
   const user = userEvent.setup();
-  globalThis.ResizeObserver = jest.fn().mockImplementation(() => ({
-    observe: jest.fn(),
-    unobserve: jest.fn(),
-    disconnect: jest.fn(),
-  }));
   renderWithQueryClient(<NoticeActions notice={{ ...notice, kind: 'shift_unsynced' }} />);
   await user.click(screen.getByRole('button', { name: 'Cerrar sin datos' }));
   const dialog = await screen.findByRole('dialog');

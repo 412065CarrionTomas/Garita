@@ -54,6 +54,7 @@ it('dibuja una barra por fila con el tono de falla y ancho proporcional', () => 
 });
 
 it('llama onSelect con el id de la fila al tocarla, y no es un botón si no hay selección', async () => {
+  const user = userEvent.setup();
   const onSelect = jest.fn();
   const { container, rerender } = render(
     <BarList
@@ -65,7 +66,7 @@ it('llama onSelect con el id de la fila al tocarla, y no es un botón si no hay 
   );
   const row = container.querySelector('button');
   if (!row) throw new Error('Missing row button');
-  await userEvent.click(row);
+  await user.click(row);
   expect(onSelect).toHaveBeenCalledWith('a');
 
   rerender(<BarList rows={[{ id: 'a', name: 'Lunes', value: 50 }]} percentage format={format} />);

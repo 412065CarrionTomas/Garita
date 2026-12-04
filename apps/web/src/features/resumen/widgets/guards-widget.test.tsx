@@ -1,8 +1,7 @@
 import { screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { apiGet } from '@/lib/api-client';
 import { renderWithQueryClient } from '@/test/render';
-import { createSummaryApi } from '@/test/summary-api';
+import { setupWidgetApi, widgetItem } from '@/test/widget-api';
 import { GuardsWidget } from './guards-widget';
 
 jest.mock('@/lib/api-client', () => {
@@ -10,29 +9,12 @@ jest.mock('@/lib/api-client', () => {
   return { ApiError: actual.ApiError, apiGet: jest.fn() };
 });
 
-const api = createSummaryApi();
-
-beforeEach(() => {
-  api.reset();
-  jest.mocked(apiGet).mockReset();
-  jest.mocked(apiGet).mockImplementation((path: string) => api.respond(path));
-});
+setupWidgetApi();
 
 function renderGuards(settings: Record<string, unknown> = {}) {
   return renderWithQueryClient(
     <MemoryRouter>
-      <GuardsWidget
-        item={{
-          id: 'guards',
-          x: 0,
-          y: 0,
-          w: 32,
-          h: 40,
-          hidden: false,
-          presentation: 'table',
-          settings,
-        }}
-      />
+      <GuardsWidget item={widgetItem({ id: 'guards', settings })} />
     </MemoryRouter>,
   );
 }
@@ -52,6 +34,12 @@ it('por defecto ordena al vigilador de peor cumplimiento primero y marca al desa
 it('ordenado por nombre, el título ya no dice que va por peor cumplimiento', async () => {
   renderGuards({ sort: 'name' });
   expect(await screen.findByRole('heading', { name: 'Vigiladores' })).toBeInTheDocument();
+  // Espera las filas con datos: el encabezado aparece antes que la tabla.
+  await screen.findByRole('cell', { name: /Marta Ríos/ });
+  const rows = screen.getAllByRole('row');
+  expect(rows[1]).toHaveTextContent('Hugo Paz (desactivado)');
+  expect(rows[2]).toHaveTextContent('Marta Ríos');
+  expect(rows[3]).toHaveTextContent('Sin vigilador');
   expect(
     screen.queryByRole('heading', { name: 'Vigiladores · peor cumplimiento primero' }),
   ).not.toBeInTheDocument();

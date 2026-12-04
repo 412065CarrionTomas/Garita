@@ -24,6 +24,8 @@ const mockHistory = (value: unknown) => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  // Un mock con error o respuesta pendiente de un test no debe llegar al siguiente.
+  jest.mocked(apiGet).mockReset();
 });
 
 it('ordena los cobros por monto y estado, y deja sin fecha los que todavía no se cobraron', async () => {
@@ -56,6 +58,9 @@ it('ordena los cobros por monto y estado, y deja sin fecha los que todavía no s
   expect(await screen.findByRole('cell', { name: 'Pendiente' })).toBeVisible();
   // Sin fecha de cobro ni de generación, la fila va primero: todavía no se cobró.
   expect(screen.getAllByRole('row')[1]).toHaveTextContent('Pendiente');
+  expect(screen.getAllByRole('row')[1]).toHaveTextContent('—');
+  // Lo que se generó y no se cobró lo aclara en la fecha.
+  expect(screen.getByTitle('Fecha en que se generó')).toBeInTheDocument();
 
   await userEvent.click(screen.getByRole('button', { name: 'Monto' }));
   expect(screen.getAllByRole('row')[1]).toHaveTextContent('Rechazado');
@@ -68,6 +73,20 @@ it('ordena los cobros por monto y estado, y deja sin fecha los que todavía no s
     'aria-sort',
     'ascending',
   );
+  // Ascendente por fecha: el cobro del 1 de noviembre antes que el del 1 de diciembre.
+  const order = screen
+    .getAllByRole('row')
+    .slice(1)
+    .map((row) => row.textContent);
+  expect(order.findIndex((text) => text.includes('Aprobado'))).toBeLessThan(
+    order.findIndex((text) => text.includes('Rechazado')),
+  );
+});
+
+it('sin cobros mensuales ni diferencias, lo dice', async () => {
+  mockHistory(history);
+  renderWithQueryClient(<ChargesPanel subscription={subscription} />);
+  expect(await screen.findByText('Todavía no hay cobros')).toBeVisible();
 });
 
 it('un pago pendiente sin motivo muestra hasta cuándo vale el enlace', async () => {

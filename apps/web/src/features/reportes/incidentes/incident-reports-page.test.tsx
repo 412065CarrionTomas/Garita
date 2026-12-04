@@ -1,9 +1,10 @@
 import { screen, waitFor, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
-import { computeIncidentReport, computeResponseTimes, computePanicReport } from '@garita/shared';
+import { computePanicReport, computeResponseTimes, type IncidentReportData } from '@garita/shared';
 import { apiGet } from '@/lib/api-client';
 import { useAuth } from '@/features/auth/auth-context';
+import { incidentReportData } from '@/test/incident-report-fixtures';
 import { renderWithQueryClient } from '@/test/render';
 import { IncidentReportsPage } from './incident-reports-page';
 
@@ -11,40 +12,38 @@ jest.mock('@/lib/api-client', () => ({ apiGet: jest.fn() }));
 jest.mock('@/features/auth/auth-context', () => ({ useAuth: jest.fn() }));
 
 const period = { desde: '2026-10-01', hasta: '2026-11-01', timezone: 'UTC' };
-const incidentReport = {
-  ...period,
-  ...computeIncidentReport(
-    [
-      {
-        type: 'intrusion',
-        classificationStatus: 'internal',
-        severity: 'high',
-        site: { id: 'p', name: 'Depósito' },
-        // Jueves 1/10/2026, 02:00 UTC.
-        occurredAtDevice: '2026-10-01T02:00:00Z',
-        trustedAt: null,
-        receivedAt: '2026-10-01T02:00:00Z',
-      },
-    ],
-    'UTC',
-    new Date('2026-10-03T02:00:00Z'),
-  ),
-  previous: { desde: '2026-08-31', hasta: '2026-10-01', total: 4, highSeverity: 0 },
-  openFollowUpsTotal: 1,
-  openFollowUpsByAge: { week: 1, month: 0, older: 0 },
-  openFollowUps: [
+const incidentReport = incidentReportData(
+  [
     {
-      id: 'i1',
       type: 'intrusion',
-      site: { id: 'p', name: 'Depósito' },
+      classificationStatus: 'internal',
       severity: 'high',
-      openedAt: '2026-10-01T03:00:00.000Z',
-      ageMs: 30 * 3_600_000,
-      lastAction: 'Se pidió presupuesto del cerco',
+      site: { id: 'p', name: 'Depósito' },
+      // Jueves 1/10/2026, 02:00 UTC.
+      occurredAtDevice: '2026-10-01T02:00:00Z',
+      trustedAt: null,
+      receivedAt: '2026-10-01T02:00:00Z',
     },
   ],
-  filters: { sites: [{ id: 'p', name: 'Depósito' }], clients: [{ id: 'c', name: 'Cliente' }] },
-};
+  new Date('2026-10-03T02:00:00Z'),
+  {
+    previous: { desde: '2026-08-31', hasta: '2026-10-01', total: 4, highSeverity: 0 },
+    openFollowUpsTotal: 1,
+    openFollowUpsByAge: { week: 1, month: 0, older: 0 },
+    openFollowUps: [
+      {
+        id: 'i1',
+        type: 'intrusion',
+        site: { id: 'p', name: 'Depósito' },
+        severity: 'high',
+        openedAt: '2026-10-01T03:00:00.000Z',
+        ageMs: 30 * 3_600_000,
+        lastAction: 'Se pidió presupuesto del cerco',
+      },
+    ],
+    filters: { sites: [{ id: 'p', name: 'Depósito' }], clients: [{ id: 'c', name: 'Cliente' }] },
+  },
+);
 const response = computeResponseTimes(
   [
     {
@@ -61,6 +60,7 @@ const response = computeResponseTimes(
 const emptyTimes = computeResponseTimes([], [], []).totals;
 let role: 'admin' | 'supervisor';
 beforeEach(() => {
+  jest.mocked(apiGet).mockReset();
   role = 'admin';
   window.history.pushState({}, '', '/incidentes-y-respuesta');
   jest
@@ -285,7 +285,7 @@ it('avisa cuántos seguimientos abiertos quedan fuera de los más antiguos', asy
 });
 
 /** Cambia la respuesta de /reportes/incidentes; el resto de la API queda como en `beforeEach`. */
-function overrideIncidents(changes: Record<string, unknown>) {
+function overrideIncidents(changes: Partial<IncidentReportData>) {
   const base = jest.mocked(apiGet).getMockImplementation();
   if (!base) throw new Error('Falta el mock de la API');
   jest
@@ -376,13 +376,16 @@ it('quitar el filtro de predio vuelve a consultar sin ese parámetro', async () 
   await waitFor(() => {
     expect(apiGet).toHaveBeenCalledWith(expect.stringContaining('predio=p'), expect.anything());
   });
+  jest.mocked(apiGet).mockClear();
   await user.selectOptions(screen.getByRole('combobox', { name: 'Predio' }), '');
   await waitFor(() => {
-    expect(apiGet).toHaveBeenLastCalledWith(
-      expect.not.stringContaining('predio='),
+    expect(apiGet).toHaveBeenCalledWith(
+      expect.stringContaining('/reportes/incidentes?'),
       expect.anything(),
     );
   });
+  const paths = jest.mocked(apiGet).mock.calls.map(([path]) => path);
+  expect(paths.filter((path) => path.includes('predio='))).toEqual([]);
 });
 
 it('un rango de más de 12 meses no se aplica y lo dice; uno válido sí consulta', async () => {
@@ -390,8 +393,13 @@ it('un rango de más de 12 meses no se aplica y lo dice; uno válido sí consult
   renderPage();
   await screen.findByText('Gravedad alta');
   await user.click(screen.getByRole('button', { name: 'Fechas' }));
+  jest.mocked(apiGet).mockClear();
   fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2025-01-01' } });
   expect(await screen.findByRole('alert')).toHaveTextContent('Hasta 12 meses.');
+  expect(apiGet).not.toHaveBeenCalledWith(
+    expect.stringContaining('desde=2025-01-01'),
+    expect.anything(),
+  );
   fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2026-09-01' } });
   await waitFor(() => {
     expect(apiGet).toHaveBeenCalledWith(
@@ -420,11 +428,10 @@ it('si falla un indicador, el aviso permite reintentar y vuelve a cargar', async
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
-it('sin fechas en la URL y sin datos, Fechas abre los campos vacíos', async () => {
-  const user = userEvent.setup();
+it('sin fechas en la URL y sin datos, los campos de fecha quedan vacíos y el error se ve', async () => {
   jest.mocked(apiGet).mockRejectedValue(new Error('sin red'));
   renderPage();
-  await user.click(await screen.findByRole('button', { name: 'Fechas' }));
+  expect(await screen.findByRole('alert')).toBeInTheDocument();
   expect(screen.getByLabelText('Desde')).toHaveValue('');
   expect(screen.getByLabelText('Hasta')).toHaveValue('');
 });

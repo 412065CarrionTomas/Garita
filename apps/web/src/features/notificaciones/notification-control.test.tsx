@@ -25,6 +25,8 @@ const setPermission = (permission: NotificationPermission, requestPermission = j
 };
 
 beforeEach(() => {
+  jest.mocked(apiPost).mockReset();
+  jest.mocked(isSupported).mockReset().mockResolvedValue(true);
   localStorage.clear();
   env.VITE_FIREBASE_MESSAGING_SENDER_ID = 'sender';
   env.VITE_FIREBASE_VAPID_KEY = 'vapid';
@@ -32,11 +34,10 @@ beforeEach(() => {
   window.matchMedia = jest.fn().mockReturnValue({ matches: false }) as typeof window.matchMedia;
   Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: {} });
   setPermission('default');
-  globalThis.ResizeObserver = jest.fn().mockImplementation(() => ({
-    observe: jest.fn(),
-    unobserve: jest.fn(),
-    disconnect: jest.fn(),
-  }));
+});
+
+afterEach(() => {
+  window.history.pushState({}, '', '/');
 });
 
 it('sin configuración o ya activas, no muestra la campana', () => {
@@ -52,30 +53,33 @@ it('sin configuración o ya activas, no muestra la campana', () => {
 });
 
 it('explica cómo instalar el panel en iPhone antes de pedir permiso', async () => {
+  const user = userEvent.setup();
   setUserAgent('iPhone');
   render(<NotificationControl />);
-  await userEvent.click(screen.getByRole('button', { name: /falta instalar el panel/ }));
+  await user.click(screen.getByRole('button', { name: /falta instalar el panel/ }));
   expect(screen.getByRole('dialog')).toHaveTextContent('agregá el panel a la pantalla de inicio');
 });
 
 it('bloqueadas: explica solo este equipo y el globo se cierra', async () => {
+  const user = userEvent.setup();
   setPermission('denied');
   render(<NotificationControl />);
-  await userEvent.click(screen.getByRole('button', { name: /bloqueadas/ }));
+  await user.click(screen.getByRole('button', { name: /bloqueadas/ }));
   const help = screen.getByRole('dialog');
   expect(help).toHaveTextContent('a la izquierda de la dirección');
   expect(help).not.toHaveTextContent('Ajustes');
-  await userEvent.keyboard('{Escape}');
+  await user.keyboard('{Escape}');
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: /bloqueadas/ }));
-  await userEvent.click(screen.getByRole('button', { name: 'Cerrar' }));
+  await user.click(screen.getByRole('button', { name: /bloqueadas/ }));
+  await user.click(screen.getByRole('button', { name: 'Cerrar' }));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
 
 it('si el permiso cambia en el navegador, el globo y la campana se van solos', async () => {
+  const user = userEvent.setup();
   setPermission('denied');
   render(<NotificationControl />);
-  await userEvent.click(screen.getByRole('button', { name: /bloqueadas/ }));
+  await user.click(screen.getByRole('button', { name: /bloqueadas/ }));
   setPermission('granted');
   localStorage.setItem('garita-notification-device-id', 'd1');
   act(() => {
@@ -86,13 +90,14 @@ it('si el permiso cambia en el navegador, el globo y la campana se van solos', a
 });
 
 it('si se rechaza el permiso al pedirlo, muestra cómo permitirlas', async () => {
+  const user = userEvent.setup();
   const request = jest.fn(() => {
     setPermission('denied');
     return Promise.resolve('denied');
   });
   setPermission('default', request);
   render(<NotificationControl />);
-  await userEvent.click(screen.getByRole('button', { name: 'Activar notificaciones' }));
+  await user.click(screen.getByRole('button', { name: 'Activar notificaciones' }));
   expect(request).toHaveBeenCalledTimes(1);
   await waitFor(() => {
     expect(screen.getByRole('dialog')).toHaveTextContent('elegí Permitir');
@@ -136,27 +141,28 @@ it('en su propia pantalla no repite la campana', () => {
   window.history.pushState({}, '', '/preferencias');
   render(<NotificationControl />);
   expect(screen.queryByRole('button')).not.toBeInTheDocument();
-  window.history.pushState({}, '', '/');
 });
 
 it('si falla el registro no muestra el error técnico del navegador', async () => {
+  const user = userEvent.setup();
   setPermission(
     'default',
     jest.fn(() => Promise.reject(new Error('Failed to register a ServiceWorker'))),
   );
   render(<NotificationControl />);
-  await userEvent.click(screen.getByRole('button', { name: 'Activar notificaciones' }));
+  await user.click(screen.getByRole('button', { name: 'Activar notificaciones' }));
   expect(await screen.findByText(/No pudimos activar las notificaciones/)).toBeInTheDocument();
   expect(screen.queryByText(/ServiceWorker/)).not.toBeInTheDocument();
 });
 
 it('si se descarta el permiso, la ayuda no se abre sola cuando después queda bloqueado', async () => {
+  const user = userEvent.setup();
   setPermission(
     'default',
     jest.fn(() => Promise.resolve('default')),
   );
   render(<NotificationControl />);
-  await userEvent.click(screen.getByRole('button', { name: 'Activar notificaciones' }));
+  await user.click(screen.getByRole('button', { name: 'Activar notificaciones' }));
   await waitFor(() => {
     expect(screen.getByRole('button', { name: 'Activar notificaciones' })).toBeEnabled();
   });
@@ -209,15 +215,15 @@ it('en la barra de pantalla angosta (variante sheet) la campana trae su texto', 
 });
 
 it('al cambiar de pantalla, la ayuda abierta se cierra y la campana sigue', async () => {
+  const user = userEvent.setup();
   setPermission('denied');
   const { rerender } = render(<NotificationControl />);
-  await userEvent.click(screen.getByRole('button', { name: /bloqueadas/ }));
+  await user.click(screen.getByRole('button', { name: /bloqueadas/ }));
   expect(screen.getByRole('dialog')).toBeInTheDocument();
   window.history.pushState({}, '', '/avisos');
   rerender(<NotificationControl />);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: /bloqueadas/ })).toBeInTheDocument();
-  window.history.pushState({}, '', '/');
 });
 
 it('al activar, avisa y la campana se va', async () => {
@@ -251,11 +257,10 @@ it('al activar, avisa y la campana se va', async () => {
 });
 
 it('si el navegador no admite notificaciones web, lo dice en el aviso', async () => {
+  const user = userEvent.setup();
   jest.mocked(isSupported).mockResolvedValueOnce(false);
-  Object.defineProperty(navigator, 'serviceWorker', {
-    configurable: true,
-    value: { register: jest.fn() },
-  });
+  const register = jest.fn();
+  Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { register } });
   setPermission(
     'default',
     jest.fn(() => {
@@ -264,8 +269,9 @@ it('si el navegador no admite notificaciones web, lo dice en el aviso', async ()
     }),
   );
   render(<NotificationControl />);
-  await userEvent.click(screen.getByRole('button', { name: 'Activar notificaciones' }));
+  await user.click(screen.getByRole('button', { name: 'Activar notificaciones' }));
   expect(
     await screen.findByText('Este navegador no admite notificaciones web.'),
   ).toBeInTheDocument();
+  expect(register).not.toHaveBeenCalled();
 });

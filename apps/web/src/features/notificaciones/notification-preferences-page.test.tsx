@@ -64,13 +64,22 @@ function renderPage() {
 
 const { VITE_FIREBASE_MESSAGING_SENDER_ID, VITE_FIREBASE_VAPID_KEY } = env;
 beforeEach(() => {
-  jest.clearAllMocks();
+  // Reinstala cada default: clearAllMocks dejaría colas y rechazos de un test en el siguiente.
+  jest.mocked(apiPut).mockReset();
+  jest.mocked(apiPost).mockReset();
+  jest.mocked(apiDelete).mockReset();
+  jest.mocked(deleteToken).mockReset().mockResolvedValue(true);
+  jest.mocked(isSupported).mockReset().mockResolvedValue(true);
   localStorage.clear();
   Object.assign(env, {
     VITE_FIREBASE_MESSAGING_SENDER_ID: 'sender',
     VITE_FIREBASE_VAPID_KEY: 'vapid',
   });
-  Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: {} });
+  // Sin registro de service worker: la baja de este equipo no tiene nada que cortar.
+  Object.defineProperty(navigator, 'serviceWorker', {
+    configurable: true,
+    value: { getRegistration: jest.fn().mockResolvedValue(undefined) },
+  });
   Object.defineProperty(navigator, 'userAgent', {
     configurable: true,
     value: 'Mozilla/5.0 (Windows NT 10.0) Chrome/150.0 Safari/537.36',
@@ -191,19 +200,34 @@ it('un dispositivo sin nombre se muestra por su plataforma', async () => {
 it('quitar otro dispositivo lo saca de la lista sin tocar este navegador', async () => {
   const user = userEvent.setup();
   mockApi({ devices: [windowsPc, androidPhone] });
-  jest.mocked(apiDelete).mockResolvedValue({ ok: true });
+  jest.mocked(apiDelete).mockImplementation(() => {
+    mockApi({ devices: [windowsPc] });
+    return Promise.resolve({ ok: true });
+  });
   renderPage();
   await user.click(await screen.findByRole('button', { name: /^Quitar Android, activado el / }));
   expect(
     await screen.findByText('Dispositivo quitado: ya no le llegan notificaciones.'),
   ).toBeInTheDocument();
   expect(apiDelete).toHaveBeenCalledWith('/dispositivos/d2', expect.anything());
+  await waitFor(() => {
+    expect(screen.queryByRole('row', { name: /Android/ })).not.toBeInTheDocument();
+  });
   expect(localStorage.getItem(DEVICE_ID_KEY)).toBe('d1');
   expect(deleteToken).not.toHaveBeenCalled();
 });
 
 it('quitar este dispositivo corta su suscripción y olvida el registro local', async () => {
   const user = userEvent.setup();
+  const unsubscribe = jest.fn().mockResolvedValue(true);
+  Object.defineProperty(navigator, 'serviceWorker', {
+    configurable: true,
+    value: {
+      getRegistration: jest.fn().mockResolvedValue({
+        pushManager: { getSubscription: jest.fn().mockResolvedValue({ unsubscribe }) },
+      }),
+    },
+  });
   jest.mocked(apiDelete).mockResolvedValue({ ok: true });
   renderPage();
   await user.click(await screen.findByRole('button', { name: /^Quitar Chrome en Windows/ }));
@@ -211,6 +235,9 @@ it('quitar este dispositivo corta su suscripción y olvida el registro local', a
     expect(localStorage.getItem(DEVICE_ID_KEY)).toBeNull();
   });
   expect(apiDelete).toHaveBeenCalledWith('/dispositivos/d1', expect.anything());
+  await waitFor(() => {
+    expect(unsubscribe).toHaveBeenCalled();
+  });
   expect(deleteToken).toHaveBeenCalled();
 });
 
@@ -282,6 +309,7 @@ it('sin activar, el botón pide permiso y registra este navegador', async () => 
     expect.anything(),
     expect.anything(),
   );
+  expect(await screen.findByRole('row', { name: /Chrome en Windows/ })).toBeInTheDocument();
   expect(localStorage.getItem(DEVICE_ID_KEY)).toBe('d9');
 });
 
@@ -311,15 +339,14 @@ it('si el navegador no admite notificaciones web, lo explica con su propio texto
     'default',
     jest.fn(() => Promise.resolve('granted')),
   );
-  Object.defineProperty(navigator, 'serviceWorker', {
-    configurable: true,
-    value: { register: jest.fn() },
-  });
+  const register = jest.fn();
+  Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { register } });
   renderPage();
   await user.click(await screen.findByRole('button', { name: 'Activar notificaciones' }));
   expect(
     await screen.findByText('Este navegador no admite notificaciones web.'),
   ).toBeInTheDocument();
+  expect(register).not.toHaveBeenCalled();
 });
 
 it('si la activación falla por otra causa, no muestra el detalle técnico', async () => {

@@ -38,9 +38,8 @@ it('ChartTooltip muestra rótulo y valores solo si está activo', () => {
 });
 
 it('ChartTooltip formatea los números y omite el rótulo y el nombre cuando no vienen', () => {
-  const { rerender } = render(<ChartTooltip active payload={[{ value: 1214 }]} />);
-  expect(screen.getByText('1.214')).toBeInTheDocument();
-  expect(screen.queryByText(/:/)).not.toBeInTheDocument();
+  const { rerender, container } = render(<ChartTooltip active payload={[{ value: 1214 }]} />);
+  expect(container).toHaveTextContent(/^1.214$/);
 
   rerender(<ChartTooltip active label="Semana 1" payload={[{ name: 'Rondas', value: '3' }]} />);
   expect(screen.getByText('Semana 1')).toBeInTheDocument();

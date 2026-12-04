@@ -30,6 +30,8 @@ it('cada resultado y canal muestra su cantidad y su parte, y abre su detalle', a
   expect(onSelect).toHaveBeenLastCalledWith('Falsa alarma', { resultado: 'false_alarm' });
   await user.click(screen.getByRole('button', { name: 'Por SMS: 2. Ver detalle' }));
   expect(onSelect).toHaveBeenLastCalledWith('Canal SMS', { canal: 'sms' });
+  await user.click(screen.getByRole('button', { name: 'Por internet: 2. Ver detalle' }));
+  expect(onSelect).toHaveBeenLastCalledWith('Canal Internet', { canal: 'internet' });
 });
 
 it('un resultado sin casos se muestra en cero y no se puede abrir', () => {

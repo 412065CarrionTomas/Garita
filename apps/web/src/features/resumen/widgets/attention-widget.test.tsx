@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react';
 import type { LayoutItem } from '@garita/shared';
 import { apiGet } from '@/lib/api-client';
 import { renderWithQueryClient } from '@/test/render';
-import { createSummaryApi } from '@/test/summary-api';
+import { setupWidgetApi, widgetItem } from '@/test/widget-api';
 import { MemoryRouter } from 'react-router';
 import { AttentionWidget } from './attention-widget';
 
@@ -11,13 +11,7 @@ jest.mock('@/lib/api-client', () => {
   return { ApiError: actual.ApiError, apiGet: jest.fn() };
 });
 
-const api = createSummaryApi();
-
-beforeEach(() => {
-  api.reset();
-  jest.mocked(apiGet).mockReset();
-  jest.mocked(apiGet).mockImplementation((path: string) => api.respond(path));
-});
+const api = setupWidgetApi();
 
 /** Responde estas rutas con lo indicado y el resto como el resumen de siempre. */
 function respondWith(overrides: Record<string, unknown>) {
@@ -38,18 +32,7 @@ const pendientes = {
 function renderAttention(presentation: LayoutItem['presentation'] = 'table') {
   return renderWithQueryClient(
     <MemoryRouter>
-      <AttentionWidget
-        item={{
-          id: 'attention',
-          x: 0,
-          y: 0,
-          w: 32,
-          h: 40,
-          hidden: false,
-          presentation,
-          settings: {},
-        }}
-      />
+      <AttentionWidget item={widgetItem({ id: 'attention', presentation })} />
     </MemoryRouter>,
   );
 }
@@ -119,7 +102,7 @@ it('en columna, cada fila es un enlace con su cifra, y sin dato se dice así', a
   expect(within(list).getAllByRole('listitem')).toHaveLength(6);
 });
 
-it('en columna, una cifra con pendientes se muestra en su lugar', async () => {
+it('en columna, una cifra con pendientes es un enlace con su número', async () => {
   respondWith({
     '/reportes/pendientes': {
       ...pendientes,

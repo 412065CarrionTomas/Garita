@@ -1,11 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {
-  computeIncidentReport,
-  computeResponseTimes,
-  type IncidentReportData,
-  type ResponseTimesReport,
-} from '@garita/shared';
+import { computeResponseTimes, type ResponseTimesReport } from '@garita/shared';
+import { incidentReportData } from '@/test/incident-report-fixtures';
 import { SiteTable } from './site-table';
 
 const period = { desde: '2026-10-01', hasta: '2026-11-01', timezone: 'UTC' };
@@ -29,19 +25,10 @@ function incident(site: { id: string; name: string }, severity: 'high' | 'low') 
   };
 }
 
-const incidents: IncidentReportData = {
-  ...period,
-  ...computeIncidentReport(
-    [incident(depositoSur, 'high'), incident(depositoSur, 'low'), incident(plantaEste, 'low')],
-    'UTC',
-    now,
-  ),
-  previous: { desde: '2026-08-31', hasta: '2026-10-01', total: 0, highSeverity: 0 },
-  openFollowUpsTotal: 0,
-  openFollowUpsByAge: { week: 0, month: 0, older: 0 },
-  openFollowUps: [],
-  filters: { sites: [], clients: [] },
-};
+const incidents = incidentReportData(
+  [incident(depositoSur, 'high'), incident(depositoSur, 'low'), incident(plantaEste, 'low')],
+  now,
+);
 
 const times: ResponseTimesReport = {
   ...period,
@@ -76,7 +63,13 @@ const times: ResponseTimesReport = {
         responses: [],
       },
     ],
-    [],
+    [
+      {
+        site: depositoSur,
+        startedAt: '2026-10-01T02:30:00Z',
+        responses: [{ by: bruno, at: '2026-10-01T04:02:00Z' }],
+      },
+    ],
   ),
   previousTotals: computeResponseTimes([], [], []).totals,
 };
@@ -92,7 +85,7 @@ function renderTable(props: Partial<Parameters<typeof SiteTable>[0]> = {}) {
 function cellOf(table: HTMLElement, rowIndex: number, header: string) {
   const headers = within(table)
     .getAllByRole('columnheader')
-    .map((th) => th.textContent);
+    .map((th) => th.textContent.replace(/[▲▼]/g, '').trim());
   const row = within(table).getAllByRole('row')[rowIndex + 1];
   if (!row) throw new Error('Missing row');
   const cell = within(row).getAllByRole('cell')[headers.indexOf(header)];
@@ -124,8 +117,9 @@ it('deja fuera los predios sin pánicos ni clasificaciones', () => {
 });
 
 it('abre los incidentes del predio al tocar su nombre, pero no en los que no tienen', async () => {
+  const user = userEvent.setup();
   const { onSelectSite } = renderTable();
-  await userEvent.click(screen.getByRole('button', { name: 'Ver incidentes: Depósito Sur' }));
+  await user.click(screen.getByRole('button', { name: 'Ver incidentes: Depósito Sur' }));
   expect(onSelectSite).toHaveBeenCalledWith('p1', 'Depósito Sur');
   expect(
     screen.queryByRole('button', { name: 'Ver incidentes: Oficinas Centro' }),
@@ -145,7 +139,7 @@ it('muestra el promedio de respuesta con el máximo abajo, y "—" donde no hubo
   renderTable();
   const table = screen.getByRole('table', { name: 'Incidentes y respuesta por predio' });
   const [depositoRow, plantaRow] = within(table).getAllByRole('row').slice(1);
-  expect(depositoRow).toHaveTextContent('17 min');
+  expect(cellOf(table, 0, 'Respuesta a pánico').textContent).toMatch(/^17 min/);
   expect(depositoRow).toHaveTextContent('máx. 17 min');
   if (!plantaRow) throw new Error('Missing Planta Este row');
   // Planta Este no tiene clasificaciones: esa columna queda con raya.
@@ -161,8 +155,9 @@ it('destaca los pendientes distintos de cero con el color de peligro', () => {
 });
 
 it('cambia a la vista por supervisor con sus pánicos y clasificaciones', async () => {
+  const user = userEvent.setup();
   renderTable();
-  await userEvent.click(screen.getByRole('button', { name: 'Por supervisor' }));
+  await user.click(screen.getByRole('button', { name: 'Por supervisor' }));
   const table = screen.getByRole('table', { name: 'Tiempos por supervisor' });
   expect(rowsOf(table).map((cells) => [cells[0], cells[1]])).toEqual([
     ['Ana Ríos', '2'],
@@ -174,6 +169,7 @@ it('cambia a la vista por supervisor con sus pánicos y clasificaciones', async 
 });
 
 it('a un supervisor le muestra solo sus propios tiempos', async () => {
+  const user = userEvent.setup();
   const own = { id: 'ana', name: 'Ana Ríos', times: times.totals };
   const supervised: ResponseTimesReport = {
     ...period,
@@ -183,37 +179,35 @@ it('a un supervisor le muestra solo sus propios tiempos', async () => {
     own,
   };
   renderTable({ times: supervised, isAdmin: false });
-  await userEvent.click(screen.getByRole('button', { name: 'Mis tiempos' }));
+  await user.click(screen.getByRole('button', { name: 'Mis tiempos' }));
   const table = screen.getByRole('table', { name: 'Tiempos por supervisor' });
   expect(rowsOf(table)).toHaveLength(1);
   expect(within(table).getByText('Ana Ríos')).toBeInTheDocument();
 });
 
 it('sin predios con datos avisa que el período está vacío', () => {
-  const empty: IncidentReportData = {
-    ...incidents,
-    ...computeIncidentReport([], 'UTC', now),
-  };
+  const empty = incidentReportData([], now);
   renderTable({
     report: empty,
     times: {
       ...period,
       ...computeResponseTimes([], [], []),
       previousTotals: times.previousTotals,
-    } as ResponseTimesReport,
+    },
   });
   expect(screen.getByText('Sin datos en el período')).toBeInTheDocument();
 });
 
 it('sin supervisores con respuestas avisa que el período está vacío', async () => {
+  const user = userEvent.setup();
   renderTable({
     times: {
       ...period,
       ...computeResponseTimes([], [], []),
       previousTotals: times.previousTotals,
-    } as ResponseTimesReport,
+    },
   });
-  await userEvent.click(screen.getByRole('button', { name: 'Por supervisor' }));
+  await user.click(screen.getByRole('button', { name: 'Por supervisor' }));
   expect(screen.getByText('Sin datos en el período')).toBeInTheDocument();
 });
 
@@ -249,18 +243,24 @@ it('ordena los predios por cualquier columna con valor, de menor a mayor y luego
 });
 
 it('ordena la vista por supervisor por pánicos', async () => {
+  const user = userEvent.setup();
   renderTable();
-  await userEvent.click(screen.getByRole('button', { name: 'Por supervisor' }));
+  await user.click(screen.getByRole('button', { name: 'Por supervisor' }));
   const table = screen.getByRole('table', { name: 'Tiempos por supervisor' });
-  await userEvent.click(screen.getByRole('button', { name: 'Pánicos' }));
+  await user.click(screen.getByRole('button', { name: 'Pánicos' }));
   expect(rowsOf(table).map((cells) => cells[0])).toEqual(['Bruno Paz', 'Ana Ríos']);
-  await userEvent.click(screen.getByRole('button', { name: 'Clasificados' }));
-  await userEvent.click(screen.getByRole('button', { name: 'Respuesta a pánico' }));
+  await user.click(screen.getByRole('button', { name: 'Clasificados' }));
+  expect(screen.getByRole('columnheader', { name: 'Clasificados' })).toHaveAttribute(
+    'aria-sort',
+    'ascending',
+  );
+  expect(rowsOf(table).map((cells) => cells[0])).toEqual(['Ana Ríos', 'Bruno Paz']);
+  await user.click(screen.getByRole('button', { name: 'Respuesta a pánico' }));
   expect(screen.getByRole('columnheader', { name: 'Respuesta a pánico' })).toHaveAttribute(
     'aria-sort',
     'ascending',
   );
-  await userEvent.click(screen.getByRole('button', { name: 'Escalados' }));
+  await user.click(screen.getByRole('button', { name: 'Escalados' }));
   expect(screen.getByRole('columnheader', { name: 'Escalados' })).toHaveAttribute(
     'aria-sort',
     'ascending',
@@ -269,10 +269,7 @@ it('ordena la vista por supervisor por pánicos', async () => {
 
 it('con igual cantidad de incidentes ordena por nombre, y un predio sin respuestas muestra raya', async () => {
   const galpon = { id: 'p6', name: 'Galpón Norte' };
-  const report: IncidentReportData = {
-    ...incidents,
-    ...computeIncidentReport([incident(plantaEste, 'low'), incident(galpon, 'low')], 'UTC', now),
-  };
+  const report = incidentReportData([incident(plantaEste, 'low'), incident(galpon, 'low')], now);
   renderTable({ report });
   const table = screen.getByRole('table', { name: 'Incidentes y respuesta por predio' });
   expect(rowsOf(table).map((cells) => cells[0])).toEqual([
@@ -294,4 +291,38 @@ it('con igual cantidad de incidentes ordena por nombre, y un predio sin respuest
       'ascending',
     );
   }
+  await user.click(screen.getByRole('button', { name: 'Escalados' }));
+  expect(rowsOf(table).at(-1)?.[0]).toBe('Depósito Sur');
+});
+
+it('sin confirmar y sin clasificar ordenan un predio sin datos como cero, por debajo de uno con pendientes', async () => {
+  const galpon = { id: 'p6', name: 'Galpón Norte' };
+  const report = incidentReportData(
+    [incident(plantaEste, 'low'), incident(plantaEste, 'high'), incident(galpon, 'low')],
+    now,
+  );
+  const pendientes: ResponseTimesReport = {
+    ...period,
+    ...computeResponseTimes(
+      [
+        {
+          site: plantaEste,
+          triggeredAt: '2026-10-01T04:00:00Z',
+          confirmedAt: null,
+          confirmedBy: null,
+          escalatedAt: null,
+        },
+      ],
+      [],
+      [{ site: plantaEste, startedAt: '2026-10-01T04:00:00Z', responses: [] }],
+    ),
+    previousTotals: computeResponseTimes([], [], []).totals,
+  };
+  renderTable({ report, times: pendientes });
+  const table = screen.getByRole('table', { name: 'Incidentes y respuesta por predio' });
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: 'Sin confirmar' }));
+  expect(rowsOf(table).map((cells) => cells[0])).toEqual(['Galpón Norte', 'Planta Este']);
+  await user.click(screen.getByRole('button', { name: 'Sin clasificar' }));
+  expect(rowsOf(table).map((cells) => cells[0])).toEqual(['Galpón Norte', 'Planta Este']);
 });

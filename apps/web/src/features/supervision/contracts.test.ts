@@ -1,40 +1,15 @@
-import { delay, foja, shiftDetailSchema, syncLabel, time } from './contracts';
+import { delay, foja, syncLabel, time } from './contracts';
+import { detailWith } from '@/test/supervision-fixtures';
 
-const SCHEDULED = { startsAt: '2030-01-01T20:00:00Z', endsAt: '2030-01-02T08:00:00Z' };
-
-/** Detalle válido según el contrato de la API; lo que no se pasa queda vacío. */
-function detailWith(overrides: Record<string, unknown>) {
-  return shiftDetailSchema.parse({
-    id: 's1',
-    site: {
-      id: 'p1',
-      name: 'Depósito Ruta 9',
-      connectivityType: 'with_signal',
-      minutesToSignal: null,
-    },
-    status: 'in_progress',
-    scheduled: SCHEDULED,
-    actual: {
-      startedAt: SCHEDULED.startsAt,
-      closedAt: null,
-      closedEarly: false,
-      closeReason: null,
-      closedBy: null,
-    },
-    syncStatus: null,
-    phoneWithoutNfc: false,
-    assignments: [],
-    rounds: [],
-    routes: [],
-    windows: [],
-    points: [],
-    route: [],
-    records: [],
-    rejectedAttempts: [],
-    canCover: false,
-    ...overrides,
+describe('time', () => {
+  // Se arma con hora local para no depender de la zona horaria de la máquina.
+  it.each([
+    ['00:05', new Date(2030, 0, 1, 0, 5)],
+    ['23:30', new Date(2030, 0, 1, 23, 30)],
+  ])('muestra %s en formato de 24 horas', (expected, date) => {
+    expect(time(date.toISOString())).toBe(expected);
   });
-}
+});
 
 describe('delay', () => {
   const from = '2030-01-01T20:00:00Z';

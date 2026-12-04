@@ -1,10 +1,9 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { LayoutItem } from '@garita/shared';
-import type { AccountStateResponse } from '@garita/shared';
+import type { AccountStateResponse, LayoutItem } from '@garita/shared';
 import { apiGet, ApiError } from '@/lib/api-client';
 import { renderWithQueryClient } from '@/test/render';
-import { createSummaryApi } from '@/test/summary-api';
+import { setupWidgetApi } from '@/test/widget-api';
 import { AccountWidget } from './account-widget';
 import { IncidentsWidget } from './incidents-widget';
 import { ShiftsTodayWidget } from './shifts-today-widget';
@@ -12,14 +11,14 @@ import { summaryWidget } from './registry';
 
 jest.mock('@/lib/api-client', () => {
   const actual: Record<string, unknown> = jest.requireActual('@/lib/api-client');
-  return { ApiError: actual.ApiError, apiGet: jest.fn(), apiPut: jest.fn(), apiDelete: jest.fn() };
+  return { ApiError: actual.ApiError, apiGet: jest.fn() };
 });
 jest.mock('recharts', () => {
   const Empty = () => null;
   return new Proxy({}, { get: () => Empty });
 });
 
-const api = createSummaryApi();
+const api = setupWidgetApi();
 
 function item(overrides: Partial<LayoutItem> = {}): LayoutItem {
   return {
@@ -47,12 +46,6 @@ const account: AccountStateResponse = {
   guardsCounted: 18,
 };
 
-beforeEach(() => {
-  api.reset();
-  jest.mocked(apiGet).mockReset();
-  jest.mocked(apiGet).mockImplementation((path: string) => api.respond(path));
-});
-
 function mockAccount(overrides: Partial<AccountStateResponse>) {
   jest
     .mocked(apiGet)
@@ -73,6 +66,7 @@ describe('AccountWidget', () => {
   });
 
   it('ofrece reintentar cuando la cuenta no se puede cargar', async () => {
+    const user = userEvent.setup();
     jest
       .mocked(apiGet)
       .mockRejectedValueOnce(new ApiError('falla', 500))
@@ -81,11 +75,11 @@ describe('AccountWidget', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'No pudimos cargar el estado de la cuenta.',
     );
-    await userEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    await user.click(screen.getByRole('button', { name: 'Reintentar' }));
     expect(await screen.findByText('Activa')).toBeInTheDocument();
   });
 
-  it('activa: muestra la tilde, los vigiladores del plan y cuántos lugares quedan', async () => {
+  it('activa: muestra el estado, los vigiladores del plan y cuántos lugares quedan', async () => {
     renderWithQueryClient(<AccountWidget />);
     expect(await screen.findByText('Activa')).toBeInTheDocument();
     expect(screen.getByText('18 / 20')).toBeInTheDocument();
@@ -106,11 +100,11 @@ describe('AccountWidget', () => {
     expect(await screen.findByText('Queda 1')).toBeInTheDocument();
   });
 
-  it('con más vigiladores que el límite no muestra un sello de lugares', async () => {
-    mockAccount({ guardsCounted: 12 });
+  it('con más vigiladores que el límite dice que no quedan lugares', async () => {
+    mockAccount({ guardsCounted: 21 });
     renderWithQueryClient(<AccountWidget />);
-    expect(await screen.findByText('12 / 20')).toBeInTheDocument();
-    expect(screen.queryByText(/Quedan|Queda 1|Sin lugares/)).not.toBeInTheDocument();
+    expect(await screen.findByText('21 / 20')).toBeInTheDocument();
+    expect(screen.getByText('Sin lugares')).toBeInTheDocument();
   });
 
   it('en prueba muestra los días que quedan, en singular para el último', async () => {
@@ -134,7 +128,7 @@ describe('AccountWidget', () => {
     expect(screen.getByText('Quedan 5 días')).toBeInTheDocument();
   });
 
-  it('suspendida no muestra días ni tilde', async () => {
+  it('suspendida no muestra días restantes', async () => {
     mockAccount({ status: 'suspended', suspensionReason: 'grace_expired', guardsCounted: 0 });
     renderWithQueryClient(<AccountWidget />);
     expect(await screen.findByText('Suspendida')).toBeInTheDocument();
@@ -143,14 +137,15 @@ describe('AccountWidget', () => {
 
   it('con límite cero no divide por cero', async () => {
     mockAccount({ guardLimit: 0, guardsCounted: 0 });
-    renderWithQueryClient(<AccountWidget />);
+    const { container } = renderWithQueryClient(<AccountWidget />);
     expect(await screen.findByText('0 / 0')).toBeInTheDocument();
     expect(screen.getByText('Sin lugares')).toBeInTheDocument();
+    expect(container.querySelector('span.h-full')).toHaveStyle({ width: '0%' });
   });
 });
 
 describe('IncidentsWidget', () => {
-  it('muestra el estado de carga y el de error con reintento', async () => {
+  it('muestra el estado de carga y el de error', async () => {
     jest.mocked(apiGet).mockReturnValueOnce(new Promise(() => undefined));
     const { unmount } = renderWithQueryClient(<IncidentsWidget item={item()} />);
     expect(screen.getByRole('status', { name: 'Cargando los incidentes' })).toBeInTheDocument();
@@ -179,7 +174,7 @@ describe('IncidentsWidget', () => {
     expect(names).toEqual(['Persona sospechosa', 'Intrusión']);
   });
 
-  it('avisa los incidentes sin clasificar y usa el singular con un solo incidente', async () => {
+  it('con un solo incidente lo dice en singular y no avisa sin clasificar', async () => {
     jest.mocked(apiGet).mockImplementation((path: string) => {
       if (!path.startsWith('/reportes/incidentes')) return api.respond(path);
       return Promise.resolve({

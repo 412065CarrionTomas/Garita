@@ -76,7 +76,7 @@ it('en tabla muestra la tabla visible, con el valor "Cantidad" por defecto', () 
   const table = screen.getByRole('table', { name: 'Turnos de hoy por estado' });
   expect(table).not.toHaveClass('sr-only');
   expect(within(table).getByRole('columnheader', { name: 'Cantidad' })).toBeInTheDocument();
-  expect(screen.queryByRole('list')).not.toBeInTheDocument();
+  expect(screen.queryByRole('list', { hidden: true })).not.toBeInTheDocument();
 });
 
 it('en torta lista las categorías con su valor y deja la tabla accesible', () => {
@@ -90,7 +90,7 @@ it('en torta lista las categorías con su valor y deja la tabla accesible', () =
   expect(screen.getByRole('table', { name: 'Incidentes por tipo' })).toHaveClass('sr-only');
 });
 
-it('en torta y barras las filas sin tono usan tinta con intensidad decreciente', () => {
+it('en torta, las filas sin tono usan tinta con intensidad decreciente', () => {
   const plain: CategoryRow[] = Array.from({ length: 7 }, (_, index) => ({
     id: `c${index}`,
     name: `Categoría ${index}`,

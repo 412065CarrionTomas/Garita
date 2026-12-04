@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { renderWithQueryClient } from '@/test/render';
 import { apiGet, apiPost } from '@/lib/api-client';
 import { useAuth } from '../auth/auth-context';
+import { fakeTab } from '@/test/fake-tab';
 import { openCheckoutTab, sendToCheckout } from './checkout-redirect';
 import { GraceActions } from './grace-actions';
 
@@ -15,9 +16,11 @@ jest.mock('@/lib/api-client', () => ({
 jest.mock('../auth/auth-context', () => ({ useAuth: jest.fn() }));
 jest.mock('./checkout-redirect', () => ({ openCheckoutTab: jest.fn(), sendToCheckout: jest.fn() }));
 const close = jest.fn();
-const tab = { close } as unknown as Window;
+const tab = fakeTab({ close });
 beforeEach(() => {
   jest.clearAllMocks();
+  // Las colas y errores de un test no deben llegar al siguiente.
+  jest.mocked(apiPost).mockReset();
   jest.mocked(useAuth).mockReturnValue({ user: { role: 'admin' } } as ReturnType<typeof useAuth>);
   jest.mocked(openCheckoutTab).mockReturnValue(tab);
   jest

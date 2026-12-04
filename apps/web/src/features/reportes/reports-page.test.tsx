@@ -273,6 +273,11 @@ it('rechaza un período invertido antes de consultar la API', async () => {
 });
 
 describe('vistas del cumplimiento', () => {
+  const bySiteDefault = report.bySite;
+  afterEach(() => {
+    report.bySite = bySiteDefault;
+    jest.restoreAllMocks();
+  });
   function renderPage() {
     return renderWithQueryClient(
       <MemoryRouter>
@@ -338,7 +343,6 @@ describe('vistas del cumplimiento', () => {
     renderPage();
     await user.click(await screen.findByRole('button', { name: 'Por día' }));
     expect(screen.getByRole('button', { name: 'Por día' })).toHaveAttribute('aria-pressed', 'true');
-    jest.restoreAllMocks();
   });
 
   it('el período rápido consulta el rango elegido', async () => {
@@ -407,14 +411,12 @@ describe('estados del informe y ventanas por indicador', () => {
 
   it('si el informe no carga avisa y lo vuelve a pedir al reintentar', async () => {
     const user = userEvent.setup();
-    const base = jest.mocked(apiGet).getMockImplementation();
     jest.mocked(apiGet).mockImplementationOnce(() => Promise.reject(new Error('falla')));
     renderPage();
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'No pudimos cargar el cumplimiento. Revisá los filtros o intentá de nuevo.',
     );
     expect(screen.queryByText('Evolución diaria')).not.toBeInTheDocument();
-    jest.mocked(apiGet).mockImplementation(base ?? (() => Promise.reject(new Error('sin mock'))));
     await user.click(screen.getByRole('button', { name: 'Reintentar' }));
     expect(await screen.findByText(/18 completas de 20/)).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -492,17 +494,16 @@ describe('estados del informe y ventanas por indicador', () => {
   it('tocar el período rápido ya elegido lo quita y vuelve al período por defecto', async () => {
     const user = userEvent.setup();
     renderPage();
-    await user.click(await screen.findByRole('button', { name: '7 días' }));
-    await waitFor(() => {
-      expect(apiGet).toHaveBeenCalledWith(expect.stringContaining('desde='), expect.anything());
-    });
+    await screen.findByText(/18 completas de 20/);
+    const desdeDefault = screen.getByLabelText('Desde');
+    const valorDefault = (desdeDefault as HTMLInputElement).value;
     await user.click(screen.getByRole('button', { name: '7 días' }));
     await waitFor(() => {
-      expect(apiGet).toHaveBeenLastCalledWith(
-        expect.not.stringContaining('desde='),
-        expect.anything(),
-      );
+      expect(screen.getByLabelText('Desde')).not.toHaveValue(valorDefault);
     });
+    await user.click(screen.getByRole('button', { name: '7 días' }));
+    expect(screen.getByRole('button', { name: '7 días' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByLabelText('Desde')).toHaveValue(valorDefault);
   });
 
   it('no deja elegir un período de más de 12 meses', async () => {
@@ -524,15 +525,18 @@ describe('estados del informe y ventanas por indicador', () => {
     await waitFor(() => {
       expect(apiGet).toHaveBeenCalledWith(expect.stringContaining('predio=p1'), expect.anything());
     });
+    jest.mocked(apiGet).mockClear();
     await user.selectOptions(screen.getByRole('combobox', { name: 'Predio' }), '');
     await waitFor(() => {
-      expect(apiGet).toHaveBeenLastCalledWith(
-        expect.not.stringContaining('predio='),
+      expect(apiGet).toHaveBeenCalledWith(
+        expect.stringContaining('/reportes/rondas?'),
         expect.anything(),
       );
     });
+    const paths = jest.mocked(apiGet).mock.calls.map(([path]) => path);
+    expect(paths.filter((path) => path.includes('predio='))).toEqual([]);
   });
-  it('los incidentes sin vigilador se abren desde la vista por vigilador', async () => {
+  it('las ventanas sin vigilador se abren desde la vista por vigilador', async () => {
     const user = userEvent.setup();
     withReport({
       byGuard: [
@@ -552,16 +556,12 @@ describe('estados del informe y ventanas por indicador', () => {
     );
   });
 
-  it('borrar la fecha de hasta no envía una fecha inválida', async () => {
+  it('borrar la fecha de hasta avisa que faltan las dos y no consulta', async () => {
     renderPage();
     await screen.findByText(/18 completas de 20/);
+    jest.mocked(apiGet).mockClear();
     fireEvent.change(screen.getByLabelText('Hasta'), { target: { value: '' } });
-    await waitFor(() => {
-      expect(apiGet).not.toHaveBeenCalledWith(
-        expect.stringContaining('undefined'),
-        expect.anything(),
-      );
-    });
-    expect(apiGet).not.toHaveBeenCalledWith(expect.stringContaining('Invalid'), expect.anything());
+    expect(await screen.findByRole('alert')).toHaveTextContent('Completá las dos fechas.');
+    expect(apiGet).not.toHaveBeenCalled();
   });
 });

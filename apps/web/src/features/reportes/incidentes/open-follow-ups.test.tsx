@@ -1,9 +1,8 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { computeIncidentReport } from '@garita/shared';
+import { incidentReportData } from '@/test/incident-report-fixtures';
 import { OpenFollowUps } from './open-follow-ups';
 
-const base = computeIncidentReport([], 'UTC', new Date('2026-10-03T02:00:00Z'));
 const followUp = (id: string, lastAction: string | null) => ({
   id,
   type: 'intrusion' as const,
@@ -16,17 +15,12 @@ const followUp = (id: string, lastAction: string | null) => ({
 const withFollowUps = (
   openFollowUps: ReturnType<typeof followUp>[],
   openFollowUpsTotal = openFollowUps.length,
-) => ({
-  ...base,
-  timezone: 'UTC',
-  desde: '2026-10-01',
-  hasta: '2026-11-01',
-  previous: { desde: '2026-08-31', hasta: '2026-10-01', total: 0, highSeverity: 0 },
-  filters: { sites: [], clients: [] },
-  openFollowUpsTotal,
-  openFollowUpsByAge: { week: openFollowUpsTotal, month: 0, older: 0 },
-  openFollowUps,
-});
+) =>
+  incidentReportData([], new Date('2026-10-03T02:00:00Z'), {
+    openFollowUps,
+    openFollowUpsTotal,
+    openFollowUpsByAge: { week: openFollowUpsTotal, month: 0, older: 0 },
+  });
 
 function renderFollowUps(
   report: ReturnType<typeof withFollowUps>,
@@ -63,6 +57,11 @@ it('filtrado por cliente, no promete un número que la lista no filtra', () => {
 it('sin acciones todavía lo dice en la última acción', () => {
   renderFollowUps(withFollowUps([followUp('i1', null)]));
   expect(screen.getByText('Sin acciones todavía')).toBeInTheDocument();
+});
+
+it('si hay más que los que se muestran, dice cuántos son los más antiguos', () => {
+  renderFollowUps(withFollowUps(Array.from({ length: 11 }, (_, i) => followUp(`i${i}`, null))));
+  expect(screen.getByText('Los 10 más antiguos de 11.')).toBeInTheDocument();
 });
 
 it('sin seguimientos abiertos lo explica y no ofrece enlace', () => {

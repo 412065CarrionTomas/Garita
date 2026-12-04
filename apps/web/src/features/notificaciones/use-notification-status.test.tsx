@@ -34,12 +34,14 @@ afterEach(() => {
   Reflect.deleteProperty(navigator, 'permissions');
 });
 
-it('si el navegador avisa del cambio de permiso, el estado se actualiza solo', async () => {
-  const status = new EventTarget();
-  setPermissionsApi(jest.fn().mockResolvedValue(status));
-  const { result } = renderHook(() => useNotificationStatus());
+it('si el navegador avisa del cambio de permiso, el estado se actualiza solo y se deja de escuchar al salir', async () => {
+  const status = Object.assign(new EventTarget(), { state: 'prompt' });
+  const query = jest.fn().mockResolvedValue(status);
+  setPermissionsApi(query);
+  const removeListener = jest.spyOn(status, 'removeEventListener');
+  const { result, unmount } = renderHook(() => useNotificationStatus());
   expect(result.current).toBe('prompt');
-  // Al quedar suscrito al aviso del navegador: sin esperar a que cambie la pestaña.
+  expect(query).toHaveBeenCalledWith({ name: 'notifications' });
   await act(async () => {
     await Promise.resolve();
   });
@@ -48,6 +50,8 @@ it('si el navegador avisa del cambio de permiso, el estado se actualiza solo', a
     status.dispatchEvent(new Event('change'));
   });
   expect(result.current).toBe('blocked');
+  unmount();
+  expect(removeListener).toHaveBeenCalledWith('change', expect.any(Function));
 });
 
 it('sin aviso del navegador, igual se actualiza al volver a la pestaña', async () => {
@@ -67,19 +71,19 @@ it('sin aviso del navegador, igual se actualiza al volver a la pestaña', async 
 it('si se desmonta antes de que responda el navegador, no queda suscrito al aviso', async () => {
   const status = new EventTarget();
   const subscribe = jest.spyOn(status, 'addEventListener');
-  let answer: ((value: unknown) => void) | undefined;
-  setPermissionsApi(
-    jest.fn(
-      () =>
-        new Promise((resolve) => {
-          answer = resolve;
-        }),
-    ),
+  let answer: (value: PermissionStatus) => void = () => undefined;
+  const query = jest.fn(
+    () =>
+      new Promise<PermissionStatus>((resolve) => {
+        answer = resolve;
+      }),
   );
+  setPermissionsApi(query);
   const { unmount } = renderHook(() => useNotificationStatus());
+  expect(query).toHaveBeenCalledWith({ name: 'notifications' });
   unmount();
   await act(async () => {
-    answer?.(status);
+    answer(status as unknown as PermissionStatus);
     await Promise.resolve();
   });
   expect(subscribe).not.toHaveBeenCalled();

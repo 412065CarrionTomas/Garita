@@ -58,6 +58,10 @@ const points = {
   ],
 };
 
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
 beforeEach(() => {
   jest.mocked(apiGet).mockReset();
 });
@@ -72,6 +76,8 @@ function renderPending(enabled = true) {
 
 describe('SupervisorPending', () => {
   it('lista lo pendiente con su antigüedad, y enlaza a cada bandeja', async () => {
+    // La antigüedad se mide contra el momento de la consulta (dataUpdatedAt): se fija Date.now.
+    jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-10-05T12:00:00Z'));
     jest
       .mocked(apiGet)
       .mockImplementation((path) =>
@@ -89,7 +95,9 @@ describe('SupervisorPending', () => {
       'href',
       '/avisos?tipo=shift_unsynced',
     );
-    expect(screen.getByText(/Más antiguo: .+\(hace .+\)/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/^Más antiguo: \d{2}\/10\/2026, \d{2}:\d{2} \(hace 4 d 12 h\)$/),
+    ).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '2 turnos futuros sin vigilador' })).toHaveAttribute(
       'href',
       '/turnos?vista=lista&estado=problema',
