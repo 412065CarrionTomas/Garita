@@ -314,7 +314,7 @@ describe('PlanChangeService ramas del cobro de diferencia', () => {
     ...overrides,
   });
 
-  it('ignora un pago que no es de un cambio de plan', async () => {
+  it('ignora un pago sin referencia de cambio de plan', async () => {
     const { service, systemDb } = setup();
 
     await service.onPayment(payment({ external_reference: undefined }));
