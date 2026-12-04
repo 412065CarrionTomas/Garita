@@ -1,8 +1,9 @@
 import type * as ApiClient from '@/lib/api-client';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AccountStateResponse } from '@garita/shared';
 import { renderWithQueryClient } from '@/test/render';
+import { fakeTab } from '@/test/fake-tab';
 import { ApiError, apiGet, apiPost } from '@/lib/api-client';
 import { openCheckoutTab, sendToCheckout } from './checkout-redirect';
 import { SuspensionPayment } from './suspension-payment';
@@ -15,7 +16,7 @@ jest.mock('@/lib/api-client', () => ({
 jest.mock('./checkout-redirect', () => ({ openCheckoutTab: jest.fn(), sendToCheckout: jest.fn() }));
 
 const close = jest.fn();
-const tab = { close } as unknown as Window;
+const tab = fakeTab({ close });
 
 const plans = [
   { id: 'plan-10', name: 'Hasta 10 vigiladores', monthlyPrice: '45000.00', maxGuards: 10 },
@@ -50,6 +51,8 @@ function mockAccount(overrides: Partial<AccountStateResponse>) {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  // Un error o una respuesta pendiente de un test no debe llegar al siguiente.
+  jest.mocked(apiPost).mockReset();
   jest.mocked(openCheckoutTab).mockReturnValue(tab);
 });
 
@@ -72,14 +75,38 @@ it('pide elegir un plan cuando la suspensión no es por gracia vencida', async (
   expect(screen.queryByRole('button', { name: 'Pagar lo adeudado' })).not.toBeInTheDocument();
 });
 
-it('muestra el monto adeudado, o aclara que está por confirmarse si no hay monto', async () => {
-  mockAccount({ amountDue: '12000.00' });
+it('muestra el monto adeudado en pesos, o aclara que está por confirmarse si no hay monto', async () => {
+  mockAccount({ amountDue: null });
   const { unmount } = renderWithQueryClient(<SuspensionPayment amountDue="12000.00" />);
-  expect(await screen.findByText(/ARS 12000.00, incluidos los días/)).toBeInTheDocument();
+  expect(
+    await screen.findByText(/^Debés el ciclo completo: \$ 12\.000,00, incluidos/),
+  ).toBeInTheDocument();
   unmount();
 
   renderWithQueryClient(<SuspensionPayment />);
-  expect(await screen.findByText(/ARS Por confirmar/)).toBeInTheDocument();
+  expect(await screen.findByText(/Debés el ciclo completo: Por confirmar,/)).toBeInTheDocument();
+});
+
+it('al cambiar de plan descarta la elección de vigiladores y el error anterior', async () => {
+  mockAccount({});
+  jest
+    .mocked(apiPost)
+    .mockRejectedValueOnce(new ApiError('conflicto', 409, guardRequired))
+    .mockRejectedValueOnce(new Error('Fondos insuficientes'))
+    .mockRejectedValueOnce(new ApiError('conflicto', 409, guardRequired));
+  renderWithQueryClient(<SuspensionPayment />);
+  await screen.findByRole('option', { name: 'Hasta 10 vigiladores · hasta 10 vigiladores' });
+  await userEvent.click(screen.getByRole('button', { name: 'Pagar lo adeudado' }));
+  await userEvent.click(await screen.findByRole('checkbox', { name: 'Ana' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Pagar lo adeudado' }));
+  expect(await screen.findByText('Fondos insuficientes')).toBeInTheDocument();
+
+  await userEvent.selectOptions(screen.getByLabelText('Plan al reactivar'), 'plan-25');
+  expect(screen.queryByText('Fondos insuficientes')).not.toBeInTheDocument();
+  expect(screen.queryByText('Elegí qué vigiladores siguen activos')).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole('button', { name: 'Pagar lo adeudado' }));
+  expect(await screen.findByRole('checkbox', { name: 'Ana' })).not.toBeChecked();
 });
 
 it('ofrece conservar el plan y los planes disponibles', async () => {
@@ -124,14 +151,15 @@ it('no envía planId si se conserva el plan actual', async () => {
     .mockResolvedValue({ initPoint: 'https://mp.test/pay', expiresAt: '2030-12-02T15:00:00Z' });
   renderWithQueryClient(<SuspensionPayment />);
   await userEvent.click(await screen.findByRole('button', { name: 'Pagar lo adeudado' }));
-  await waitFor(() => {
-    expect(apiPost).toHaveBeenCalledWith(
-      '/suscripcion/pagar-adeudado',
-      {},
-      expect.anything(),
-      expect.anything(),
-    );
-  });
+  expect(
+    await screen.findByText('Pago abierto en Mercado Pago. Esperando su aprobación.'),
+  ).toBeInTheDocument();
+  expect(apiPost).toHaveBeenCalledWith(
+    '/suscripcion/pagar-adeudado',
+    {},
+    expect.anything(),
+    expect.anything(),
+  );
 });
 
 it('muestra "Preparando el pago" y bloquea el botón mientras se crea el cobro', async () => {
@@ -147,7 +175,9 @@ it('muestra "Preparando el pago" y bloquea el botón mientras se crea el cobro',
   expect(await screen.findByText('Preparando el pago…')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Pagar lo adeudado' })).toBeDisabled();
 
-  finish({ initPoint: 'https://mp.test/pay', expiresAt: '2030-12-02T15:00:00Z' });
+  act(() => {
+    finish({ initPoint: 'https://mp.test/pay', expiresAt: '2030-12-02T15:00:00Z' });
+  });
   expect(
     await screen.findByText('Pago abierto en Mercado Pago. Esperando su aprobación.'),
   ).toBeInTheDocument();
@@ -185,6 +215,9 @@ it('pide la elección de vigiladores cuando el backend la requiere y exige mante
   await userEvent.click(screen.getByRole('button', { name: 'Pagar lo adeudado' }));
 
   expect(await screen.findByText('Elegí qué vigiladores siguen activos')).toBeInTheDocument();
+  // La pestaña que se abrió antes se cierra y no se manda ningún checkout todavía.
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(sendToCheckout).not.toHaveBeenCalled();
   // El mensaje genérico no se muestra: el paso de vigiladores explica qué falta.
   expect(screen.queryByText('conflicto')).not.toBeInTheDocument();
   const pay = screen.getByRole('button', { name: 'Pagar lo adeudado' });
@@ -214,7 +247,9 @@ it('descarta el paso de vigiladores al cambiar de plan', async () => {
   mockAccount({});
   jest.mocked(apiPost).mockRejectedValue(new ApiError('conflicto', 409, guardRequired));
   renderWithQueryClient(<SuspensionPayment />);
-  await userEvent.click(await screen.findByRole('button', { name: 'Pagar lo adeudado' }));
+  await screen.findByRole('option', { name: 'Hasta 10 vigiladores · hasta 10 vigiladores' });
+  await userEvent.selectOptions(screen.getByLabelText('Plan al reactivar'), 'plan-10');
+  await userEvent.click(screen.getByRole('button', { name: 'Pagar lo adeudado' }));
   expect(await screen.findByText('Elegí qué vigiladores siguen activos')).toBeInTheDocument();
 
   await userEvent.selectOptions(screen.getByLabelText('Plan al reactivar'), 'plan-25');
