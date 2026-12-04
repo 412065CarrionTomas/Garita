@@ -830,15 +830,15 @@ describe('ShiftsService ramas de consulta, reemplazo, cancelación y validación
       orden: 'inicio:asc',
       estado: 'programado',
       vigilador: 'previous-guard',
-      desde: '2030-05-01',
-      hasta: '2030-05-31',
-    } as never);
+      desde: '2030-05-01T00:00:00Z',
+      hasta: '2030-05-31T00:00:00Z',
+    });
     await service.list({
       pagina: 1,
       porPagina: 10,
       orden: 'inicio:asc',
       estado: 'finalizado',
-    } as never);
+    });
 
     expect(tenant.user.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -853,7 +853,7 @@ describe('ShiftsService ramas de consulta, reemplazo, cancelación y validación
     tenant.user.findFirst.mockResolvedValueOnce(null);
 
     await expect(
-      service.list({ pagina: 1, porPagina: 10, orden: 'inicio:asc', vigilador: 'ghost' } as never),
+      service.list({ pagina: 1, porPagina: 10, orden: 'inicio:asc', vigilador: 'ghost' }),
     ).rejects.toThrow('Vigilador no encontrado');
   });
 
@@ -948,13 +948,22 @@ describe('ShiftsService ramas de listado con filtros y planilla por origen', () 
     rounds: [],
     ...overrides,
   });
+  // Los mocks de este bloque se comparten entre tests: sin limpiarlos, cada test lee llamadas ajenas.
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
 
   describe('listado de auditoría', () => {
     const findMany = jest.fn().mockResolvedValue([]);
     const count = jest.fn().mockResolvedValue(0);
     const findOwnedOrThrow = jest.fn().mockResolvedValue(undefined);
     const service = new ShiftsService(
-      { tenantPrisma: { shift: { findMany, count } } } as unknown as PrismaService,
+      {
+        tenantPrisma: {
+          shift: { findMany, count },
+          user: { findFirst: jest.fn().mockResolvedValue({ id: 'g1', status: 'active' }) },
+        },
+      } as unknown as PrismaService,
       { findOwnedOrThrow } as unknown as TenantResourceService,
       { now: () => now },
       notifications,
@@ -962,45 +971,68 @@ describe('ShiftsService ramas de listado con filtros y planilla por origen', () 
       realtime,
     );
 
+    // Cláusulas AND del where de la última consulta de turnos.
+    const clausesOf = () =>
+      (findMany.mock.calls.at(-1) as [{ where: { AND: Record<string, unknown>[] } }])[0].where.AND;
+    const page = { pagina: 1, porPagina: 10, orden: 'inicio:asc' } as const;
+
     it('el estado finalizado excluye los turnos no cubiertos', async () => {
-      await service.list({
-        estado: 'finalizado',
-        pagina: 1,
-        porPagina: 10,
-        orden: 'inicio:asc',
-      } as never);
+      await service.list({ ...page, estado: 'finalizado' });
 
-      expect(
-        JSON.stringify((findMany.mock.calls.at(-1) as [{ where: unknown }])[0].where),
-      ).toContain('"NOT"');
-    });
-
-    it('filtra por rango de inicio con las fechas pedidas', async () => {
-      await service.list({
-        desde: '2026-11-20',
-        hasta: '2026-11-30',
-        pagina: 1,
-        porPagina: 10,
-        orden: 'inicio:asc',
-      } as never);
-
-      const where = JSON.stringify((findMany.mock.calls.at(-1) as [{ where: unknown }])[0].where);
-      expect(where).toContain('"gte"');
-      expect(where).toContain('"lte"');
+      expect(clausesOf()).toContainEqual({
+        AND: [
+          { status: { in: ['closed', 'auto_closed'] } },
+          { NOT: expect.any(Object) as unknown },
+        ],
+      });
     });
 
     it('filtra por predio validando que sea del usuario', async () => {
-      await service.list({
-        predio: 'site-b',
-        pagina: 1,
-        porPagina: 10,
-        orden: 'inicio:asc',
-      } as never);
+      await service.list({ ...page, predio: 'site-b' });
 
       expect(findOwnedOrThrow).toHaveBeenCalledWith('Site', 'site-b');
-      expect(
-        JSON.stringify((findMany.mock.calls.at(-1) as [{ where: unknown }])[0].where),
-      ).toContain('"siteId":"site-b"');
+      expect(clausesOf()).toContainEqual({ siteId: 'site-b' });
+    });
+
+    it('filtra por vigilador con su asignación vigente', async () => {
+      await service.list({ ...page, vigilador: 'g1' });
+
+      expect(clausesOf()).toContainEqual({
+        assignments: { some: { guardId: 'g1', isCurrent: true } },
+      });
+    });
+
+    it('desde y hasta acotan el inicio de los turnos en ambos sentidos', async () => {
+      await service.list({
+        ...page,
+        desde: '2026-11-20T00:00:00Z',
+        hasta: '2026-11-30T00:00:00Z',
+      });
+
+      expect(clausesOf()).toContainEqual({
+        startsAt: {
+          gte: new Date('2026-11-20T00:00:00Z'),
+          lte: new Date('2026-11-30T00:00:00Z'),
+        },
+      });
+    });
+
+    it('solo desde acota desde abajo y solo hasta acota desde arriba', async () => {
+      await service.list({ ...page, desde: '2026-11-20T00:00:00Z' });
+      expect(clausesOf()).toContainEqual({
+        startsAt: { gte: new Date('2026-11-20T00:00:00Z') },
+      });
+
+      await service.list({ ...page, hasta: '2026-11-30T00:00:00Z' });
+      expect(clausesOf()).toContainEqual({
+        startsAt: { lte: new Date('2026-11-30T00:00:00Z') },
+      });
+    });
+
+    it('sin fechas el listado no filtra por inicio', async () => {
+      await service.list(page);
+
+      expect(clausesOf().some((clause) => 'startsAt' in clause)).toBe(false);
     });
   });
 
@@ -1037,6 +1069,7 @@ describe('ShiftsService ramas de listado con filtros y planilla por origen', () 
       { id: 'sin-version', currentVersion: null },
     ]);
     const siteFindMany = jest.fn().mockResolvedValue([{ id: 'site-b', name: 'Barrio' }]);
+    const findOwnedOrThrow = jest.fn().mockResolvedValue(undefined);
     const service = new ShiftsService(
       {
         tenantPrisma: {
@@ -1051,7 +1084,7 @@ describe('ShiftsService ramas de listado con filtros y planilla por origen', () 
         },
       } as unknown as PrismaService,
       {
-        findOwnedOrThrow: jest.fn().mockResolvedValue(undefined),
+        findOwnedOrThrow,
       } as unknown as TenantResourceService,
       { now: () => now },
       notifications,
@@ -1061,24 +1094,29 @@ describe('ShiftsService ramas de listado con filtros y planilla por origen', () 
 
     it('muestra el origen de cada turno y los minutos hasta la señal en predios sin señal', async () => {
       const board = await service.board({ semana: '2026-11-23' }, user);
-      const text = JSON.stringify(board);
+      const cells = board.sites.flatMap((site) => site.days.flat());
 
-      expect(text).toContain('"origin":"manual"');
-      expect(text).toContain('"origin":"modified"');
-      expect(text).toContain('"minutesToSignal":15');
+      expect(cells).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'manual', origin: 'manual' }),
+          expect.objectContaining({ id: 'modified', origin: 'modified' }),
+          expect.objectContaining({ id: 'sin-senal', minutesToSignal: 15 }),
+        ]),
+      );
       // El cancelado aparece en la grilla, pero no cuenta en el resumen.
-      expect(text).toContain('"total":3');
+      expect(cells).toHaveLength(4);
+      expect(board.summary.total).toBe(3);
     });
 
     it('filtra la planilla por predio y valida que sea del usuario', async () => {
       await service.board({ semana: '2026-11-23', predio: 'site-b' }, user);
 
+      expect(findOwnedOrThrow).toHaveBeenCalledWith('Site', 'site-b');
       expect(siteFindMany).toHaveBeenCalledWith(
         expect.objectContaining({ where: expect.objectContaining({ id: 'site-b' }) as unknown }),
       );
-      expect(
-        JSON.stringify((findMany.mock.calls.at(-1) as [{ where: unknown }])[0].where),
-      ).toContain('"siteId":"site-b"');
+      const { AND } = (findMany.mock.calls.at(-1) as [{ where: { AND: unknown[] } }])[0].where;
+      expect(AND).toContainEqual({ siteId: 'site-b' });
     });
 
     it('una planilla sin turnos ni predios activos no cuenta ventanas faltantes', async () => {
@@ -1088,58 +1126,8 @@ describe('ShiftsService ramas de listado con filtros y planilla por origen', () 
       const board = await service.board({ semana: '2026-11-23' }, user);
 
       expect(board.sites).toEqual([]);
+      expect(board.summary.windowsWithoutShift).toBe(0);
+      expect(roundFindMany).not.toHaveBeenCalled();
     });
-  });
-});
-
-describe('shifts: rango de fechas del listado de auditoría', () => {
-  const now = new Date('2030-05-10T22:30:00Z');
-  function listWith(query: Record<string, unknown>) {
-    const findMany = jest.fn().mockResolvedValue([]);
-    const count = jest.fn().mockResolvedValue(0);
-    const service = new ShiftsService(
-      { tenantPrisma: { shift: { findMany, count } } } as unknown as PrismaService,
-      {} as TenantResourceService,
-      { now: () => now },
-      { notifyUsers: jest.fn(), notifySiteStaff: jest.fn() },
-      { resolve: jest.fn(), raise: jest.fn() },
-      { emitToSite: jest.fn() },
-    );
-    return {
-      service,
-      findMany,
-      run: () => service.list({ pagina: 1, porPagina: 10, orden: 'inicio:asc', ...query } as never),
-    };
-  }
-  const whereOf = (findMany: jest.Mock) =>
-    JSON.stringify((findMany.mock.calls as unknown[][]).at(-1)?.[0] ?? {});
-
-  it('desde y hasta acotan el inicio de los turnos en ambos sentidos', async () => {
-    const { findMany, run } = listWith({ desde: '2030-05-01', hasta: '2030-05-31' });
-
-    await run();
-
-    expect(whereOf(findMany)).toContain(
-      '"startsAt":{"gte":"2030-05-01T00:00:00.000Z","lte":"2030-05-31T00:00:00.000Z"}',
-    );
-  });
-
-  it('solo desde acota desde abajo y solo hasta acota desde arriba', async () => {
-    const desde = listWith({ desde: '2030-05-01' });
-    await desde.run();
-    expect(whereOf(desde.findMany)).toContain('"startsAt":{"gte":"2030-05-01T00:00:00.000Z"}');
-
-    const hasta = listWith({ hasta: '2030-05-31' });
-    await hasta.run();
-    expect(whereOf(hasta.findMany)).toContain('"startsAt":{"lte":"2030-05-31T00:00:00.000Z"}');
-  });
-
-  it('sin fechas el listado no filtra por inicio', async () => {
-    const { findMany, run } = listWith({});
-
-    await run();
-
-    expect(whereOf(findMany)).not.toContain('"startsAt":{"gte"');
-    expect(whereOf(findMany)).not.toContain('"lte"');
   });
 });
