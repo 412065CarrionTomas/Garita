@@ -23,8 +23,8 @@ const current = {
   status: 'authorized' as const,
   plan: { id: 'basic', name: 'Inicial', monthlyPrice: '50000.00', maxGuards: 10 },
   payerEmail: 'a@example.invalid',
-  startsAt: '2030-11-01T12:00:00Z',
-  nextChargeAt: '2030-12-01T12:00:00Z',
+  startsAt: '2030-11-01T06:00:00Z',
+  nextChargeAt: '2030-12-01T06:00:00Z',
   lastFailureReason: null,
   cancelAt: null,
   charges: [],
@@ -36,7 +36,7 @@ const plans = [
 const simulation = {
   type: 'upgrade',
   amount: '26666.67',
-  effectiveAt: '2030-11-11T12:00:00Z',
+  effectiveAt: '2030-11-11T06:00:00Z',
   remainingDays: 20,
   cycleDays: 30,
   guardSelectionRequired: null,
@@ -248,7 +248,7 @@ it('si falla el historial avisa, ofrece reintentar y conserva los cobros mensual
             amount: '50000.00',
             status: 'approved',
             statusDetail: 'accredited',
-            chargedAt: '2030-11-01T12:00:00Z',
+            chargedAt: '2030-11-01T06:00:00Z',
           },
         ],
       }}

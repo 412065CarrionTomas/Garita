@@ -48,6 +48,7 @@ const detail = {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  jest.mocked(apiGet).mockReset();
   jest.mocked(apiPost).mockReset();
   // Los mocks con factory conservan su default: se reinstala el de la cuenta activa.
   jest.mocked(useAccountSuspension).mockReturnValue(false);

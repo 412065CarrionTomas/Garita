@@ -26,9 +26,9 @@ const baseWindow: {
   endsAt: '2026-10-01T12:00:00Z',
   status: 'complete',
 };
-const ventana = (overrides: Partial<typeof baseWindow>) => ({ ...baseWindow, ...overrides });
+const roundWindow = (overrides: Partial<typeof baseWindow>) => ({ ...baseWindow, ...overrides });
 
-function detail(items: ReturnType<typeof ventana>[], total = items.length) {
+function detail(items: ReturnType<typeof roundWindow>[], total = items.length) {
   return { total, page: 1, pageSize: 10, items };
 }
 
@@ -58,9 +58,9 @@ it('muestra cada ventana con su vigilador, o avisa si no tiene y si está desact
     .mocked(apiGet)
     .mockResolvedValue(
       detail([
-        ventana({ id: 'w1', guard: { id: 'g1', name: 'Pedro', deactivated: true } }),
-        ventana({ id: 'w2', guard: null }),
-        ventana({ id: 'w3', guard: { id: 'g2', name: 'Ana', deactivated: false } }),
+        roundWindow({ id: 'w1', guard: { id: 'g1', name: 'Pedro', deactivated: true } }),
+        roundWindow({ id: 'w2', guard: null }),
+        roundWindow({ id: 'w3', guard: { id: 'g2', name: 'Ana', deactivated: false } }),
       ]),
     );
   renderDetail();
@@ -74,9 +74,9 @@ it('muestra el estado de cada ventana con su etiqueta', async () => {
     .mocked(apiGet)
     .mockResolvedValue(
       detail([
-        ventana({ id: 'w1', status: 'complete_late' }),
-        ventana({ id: 'w2', status: 'not_done' }),
-        ventana({ id: 'w3', status: 'pending_sync' }),
+        roundWindow({ id: 'w1', status: 'complete_late' }),
+        roundWindow({ id: 'w2', status: 'not_done' }),
+        roundWindow({ id: 'w3', status: 'pending_sync' }),
       ]),
     );
   renderDetail();
@@ -90,9 +90,9 @@ it('pendiente, en curso y atrasada se muestran en castellano, no con el texto t�
     .mocked(apiGet)
     .mockResolvedValue(
       detail([
-        ventana({ id: 'w1', status: 'pending' }),
-        ventana({ id: 'w2', status: 'in_progress' }),
-        ventana({ id: 'w3', status: 'late' }),
+        roundWindow({ id: 'w1', status: 'pending' }),
+        roundWindow({ id: 'w2', status: 'in_progress' }),
+        roundWindow({ id: 'w3', status: 'late' }),
       ]),
     );
   renderDetail();
@@ -103,7 +103,7 @@ it('pendiente, en curso y atrasada se muestran en castellano, no con el texto t�
 });
 
 it('dice cuántas ventanas hay, en singular o en plural', async () => {
-  jest.mocked(apiGet).mockResolvedValue(detail([ventana({ id: 'w1' })], 1));
+  jest.mocked(apiGet).mockResolvedValue(detail([roundWindow({ id: 'w1' })], 1));
   const { unmount } = renderDetail();
   expect(
     await screen.findByText('1 ventana del período elegido, la más reciente primero.'),
@@ -111,7 +111,7 @@ it('dice cuántas ventanas hay, en singular o en plural', async () => {
   unmount();
   jest
     .mocked(apiGet)
-    .mockResolvedValue(detail([ventana({ id: 'w1' }), ventana({ id: 'w2' })], 1234));
+    .mockResolvedValue(detail([roundWindow({ id: 'w1' }), roundWindow({ id: 'w2' })], 1234));
   renderDetail();
   expect(
     await screen.findByText('1.234 ventanas del período elegido, la más reciente primero.'),
@@ -119,14 +119,14 @@ it('dice cuántas ventanas hay, en singular o en plural', async () => {
 });
 
 it('no repite la columna que el título ya dice, pero sí el resto', async () => {
-  jest.mocked(apiGet).mockResolvedValue(detail([ventana({})]));
+  jest.mocked(apiGet).mockResolvedValue(detail([roundWindow({})]));
   renderDetail('predio');
   expect(await screen.findByRole('columnheader', { name: 'Vigilador' })).toBeInTheDocument();
   expect(screen.queryByRole('columnheader', { name: 'Predio' })).not.toBeInTheDocument();
 });
 
 it('con el vigilador fijo, oculta esa columna', async () => {
-  jest.mocked(apiGet).mockResolvedValue(detail([ventana({})]));
+  jest.mocked(apiGet).mockResolvedValue(detail([roundWindow({})]));
   renderDetail('vigilador');
   expect(await screen.findByRole('columnheader', { name: 'Predio' })).toBeInTheDocument();
   expect(screen.queryByRole('columnheader', { name: 'Vigilador' })).not.toBeInTheDocument();
@@ -144,7 +144,7 @@ it('si falla la carga, reintenta y muestra las ventanas', async () => {
   jest
     .mocked(apiGet)
     .mockRejectedValueOnce(new Error('sin red'))
-    .mockResolvedValueOnce(detail([ventana({ roundName: 'Perimetral' })]));
+    .mockResolvedValueOnce(detail([roundWindow({ roundName: 'Perimetral' })]));
   renderDetail();
   expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos cargar el detalle.');
   await user.click(screen.getByRole('button', { name: 'Reintentar' }));
@@ -157,7 +157,7 @@ it('si falla la carga, reintenta y muestra las ventanas', async () => {
 
 it('cambiar la cantidad por página vuelve a la primera hoja', async () => {
   const user = userEvent.setup();
-  jest.mocked(apiGet).mockResolvedValue(detail([ventana({})], 30));
+  jest.mocked(apiGet).mockResolvedValue(detail([roundWindow({})], 30));
   renderDetail();
   await screen.findByRole('link', { name: 'Ver foja →' });
   await user.click(screen.getByRole('button', { name: 'Página 2' }));
@@ -175,7 +175,7 @@ it('cambiar la cantidad por página vuelve a la primera hoja', async () => {
 it('se cierra con Escape y avisa al padre', async () => {
   const user = userEvent.setup();
   const onClose = jest.fn();
-  jest.mocked(apiGet).mockResolvedValue(detail([ventana({})]));
+  jest.mocked(apiGet).mockResolvedValue(detail([roundWindow({})]));
   renderDetail('dia', onClose);
   await screen.findByRole('link', { name: 'Ver foja →' });
   await user.keyboard('{Escape}');

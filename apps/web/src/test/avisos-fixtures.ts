@@ -89,12 +89,16 @@ export function installAvisosApi() {
         resolve(schema.parse(bodyFor(path)));
       }),
   );
-  jest.mocked(apiPost).mockImplementation((path) => {
-    const id = path.split('/')[2];
+  jest.mocked(apiPost).mockImplementation((path, _body, _requestSchema, responseSchema) => {
+    const seen = /^\/avisos\/([^/]+)\/marcar-visto$/.exec(path);
+    if (!seen) throw new Error(`Ruta POST sin respuesta en los tests de avisos: ${path}`);
+    const id = seen[1];
     avisosState.current = avisosState.current.map((item) =>
       item.id === id ? { ...item, seenAt: '2030-01-02T02:00:00Z' } : item,
     );
-    return Promise.resolve(avisosState.current.find((item) => item.id === id) as never);
+    return Promise.resolve(
+      responseSchema.parse(avisosState.current.find((item) => item.id === id)),
+    );
   });
 }
 

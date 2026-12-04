@@ -74,8 +74,8 @@ describe('SubscriptionPage', () => {
     status: 'authorized' as const,
     plan,
     payerEmail: 'buyer@testuser.com',
-    startsAt: '2026-11-15T12:00:00.000Z',
-    nextChargeAt: '2026-12-15T12:00:00.000Z',
+    startsAt: '2026-11-15T06:00:00.000Z',
+    nextChargeAt: '2026-12-15T06:00:00.000Z',
     lastFailureReason: null,
     cancelAt: null,
     charges: [],
@@ -214,8 +214,8 @@ describe('SubscriptionPage', () => {
         status: 'cancelled',
         plan,
         payerEmail: 'buyer@testuser.com',
-        startsAt: '2026-11-15T12:00:00.000Z',
-        nextChargeAt: '2026-11-15T12:00:00.000Z',
+        startsAt: '2026-11-15T06:00:00.000Z',
+        nextChargeAt: '2026-11-15T06:00:00.000Z',
         lastFailureReason: 'cc_rejected_insufficient_amount',
         cancelAt: null,
         charges: [
@@ -224,7 +224,7 @@ describe('SubscriptionPage', () => {
             amount: '45000.00',
             status: 'rejected',
             statusDetail: 'cc_rejected_insufficient_amount',
-            chargedAt: '2026-11-15T12:00:00.000Z',
+            chargedAt: '2026-11-15T06:00:00.000Z',
           },
         ],
       },
@@ -249,7 +249,7 @@ describe('SubscriptionPage', () => {
         status: 'cancelled',
         plan,
         payerEmail: 'buyer@testuser.com',
-        startsAt: '2026-11-15T12:00:00.000Z',
+        startsAt: '2026-11-15T06:00:00.000Z',
         nextChargeAt: null,
         lastFailureReason: null,
         cancelAt: null,
@@ -259,7 +259,7 @@ describe('SubscriptionPage', () => {
             amount: '45000.00',
             status: 'approved',
             statusDetail: 'accredited',
-            chargedAt: '2026-11-15T12:00:00.000Z',
+            chargedAt: '2026-11-15T06:00:00.000Z',
           },
         ],
       },
@@ -282,7 +282,7 @@ describe('SubscriptionPage', () => {
             status: 'pending',
             statusDetail: 'pending_waiting_payment',
             chargedAt: null,
-            createdAt: '2026-12-15T12:00:00.000Z',
+            createdAt: '2026-12-15T06:00:00.000Z',
           },
         ],
       },
@@ -299,8 +299,8 @@ describe('SubscriptionPage', () => {
                 amount: '20000.00',
                 status: 'rejected',
                 rejectionReason: 'cc_rejected_call_for_authorize',
-                createdAt: '2026-11-20T12:00:00.000Z',
-                expiresAt: '2026-11-21T12:00:00.000Z',
+                createdAt: '2026-11-20T06:00:00.000Z',
+                expiresAt: '2026-11-21T06:00:00.000Z',
                 amountUpdatePending: false,
               },
             ],
@@ -329,8 +329,8 @@ describe('SubscriptionPage', () => {
         status: 'authorized',
         plan,
         payerEmail: 'buyer@testuser.com',
-        startsAt: '2026-11-15T12:00:00.000Z',
-        nextChargeAt: '2026-12-15T12:00:00.000Z',
+        startsAt: '2026-11-15T06:00:00.000Z',
+        nextChargeAt: '2026-12-15T06:00:00.000Z',
         lastFailureReason: null,
         cancelAt: null,
         charges: [
@@ -339,7 +339,7 @@ describe('SubscriptionPage', () => {
             amount: '45000.00',
             status: 'approved',
             statusDetail: 'accredited',
-            chargedAt: '2026-11-15T12:00:00.000Z',
+            chargedAt: '2026-11-15T06:00:00.000Z',
           },
         ],
       },
@@ -366,8 +366,8 @@ describe('SubscriptionPage', () => {
                 amount: '20000.00',
                 status: 'approved',
                 rejectionReason: null,
-                createdAt: '2026-11-20T12:00:00.000Z',
-                expiresAt: '2026-11-21T12:00:00.000Z',
+                createdAt: '2026-11-20T06:00:00.000Z',
+                expiresAt: '2026-11-21T06:00:00.000Z',
                 amountUpdatePending: true,
               },
             ],
@@ -384,7 +384,7 @@ describe('SubscriptionPage', () => {
     mockApi({ trialEndsAt: null, subscription: active });
     jest.mocked(apiPost).mockResolvedValue({
       trialEndsAt: null,
-      subscription: { ...active, status: 'paused', cancelAt: '2026-12-15T12:00:00.000Z' },
+      subscription: { ...active, status: 'paused', cancelAt: '2026-12-15T06:00:00.000Z' },
     });
     renderWithQueryClient(<SubscriptionPage />);
 
@@ -409,7 +409,7 @@ describe('SubscriptionPage', () => {
   it('reverts a scheduled cancellation', async () => {
     mockApi({
       trialEndsAt: null,
-      subscription: { ...active, status: 'paused', cancelAt: '2026-12-15T12:00:00.000Z' },
+      subscription: { ...active, status: 'paused', cancelAt: '2026-12-15T06:00:00.000Z' },
     });
     jest.mocked(apiPost).mockResolvedValue({ trialEndsAt: null, subscription: active });
     renderWithQueryClient(<SubscriptionPage />);
@@ -507,7 +507,7 @@ describe('SubscriptionPage', () => {
     mockApi({ trialEndsAt: null, subscription: { ...active, nextChargeAt: null } });
     jest.mocked(apiPost).mockResolvedValue({
       trialEndsAt: null,
-      subscription: { ...active, status: 'paused', cancelAt: '2026-12-15T12:00:00.000Z' },
+      subscription: { ...active, status: 'paused', cancelAt: '2026-12-15T06:00:00.000Z' },
     });
     renderWithQueryClient(<SubscriptionPage />);
     await user.click(await screen.findByRole('button', { name: 'Cancelar suscripción' }));
@@ -546,7 +546,7 @@ describe('SubscriptionPage', () => {
   it('mientras revierte la cancelación, el botón lo dice', async () => {
     mockApi({
       trialEndsAt: null,
-      subscription: { ...active, status: 'paused', cancelAt: '2026-12-15T12:00:00.000Z' },
+      subscription: { ...active, status: 'paused', cancelAt: '2026-12-15T06:00:00.000Z' },
     });
     let release: (value: unknown) => void = () => undefined;
     jest.mocked(apiPost).mockReturnValue(

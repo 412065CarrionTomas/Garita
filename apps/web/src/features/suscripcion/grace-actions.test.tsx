@@ -60,11 +60,12 @@ it('ambas acciones funcionan con teclado y explican el pago único y el reintent
   expect(sendToCheckout).toHaveBeenCalledWith(tab, 'https://mp.test/pay');
 });
 it('muestra el conflicto y cierra la pestaña al fallar', async () => {
+  const user = userEvent.setup();
   jest
     .mocked(apiPost)
     .mockRejectedValue(new Error('El cobro está en proceso en Mercado Pago. Esperá su resultado.'));
   renderWithQueryClient(<GraceActions />);
-  await userEvent.click(await screen.findByRole('button', { name: 'Reintentar cobro' }));
+  await user.click(await screen.findByRole('button', { name: 'Reintentar cobro' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('El cobro está en proceso');
   expect(close).toHaveBeenCalledTimes(1);
 });
@@ -78,6 +79,7 @@ it('no muestra acciones al supervisor', () => {
 });
 
 it('si no puede consultar el medio de pago avisa, cierra la pestaña y no redirige', async () => {
+  const user = userEvent.setup();
   jest
     .mocked(apiGet)
     .mockImplementation((path: string) =>
@@ -86,13 +88,14 @@ it('si no puede consultar el medio de pago avisa, cierra la pestaña y no rediri
         : Promise.reject(new Error('Mercado Pago no responde')),
     );
   renderWithQueryClient(<GraceActions />);
-  await userEvent.click(await screen.findByRole('button', { name: 'Cambiar medio de pago' }));
+  await user.click(await screen.findByRole('button', { name: 'Cambiar medio de pago' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Mercado Pago no responde');
   expect(close).toHaveBeenCalledTimes(1);
   expect(sendToCheckout).not.toHaveBeenCalled();
 });
 
 it('mientras consulta el cobro lo dice y no deja volver a pedirlo', async () => {
+  const user = userEvent.setup();
   let finish: (value: unknown) => void = () => undefined;
   jest.mocked(apiPost).mockReturnValueOnce(
     new Promise((resolve) => {
@@ -100,7 +103,7 @@ it('mientras consulta el cobro lo dice y no deja volver a pedirlo', async () => 
     }),
   );
   renderWithQueryClient(<GraceActions />);
-  await userEvent.click(await screen.findByRole('button', { name: 'Reintentar cobro' }));
+  await user.click(await screen.findByRole('button', { name: 'Reintentar cobro' }));
   expect(await screen.findByRole('status')).toHaveTextContent(
     'Consultando el cobro en Mercado Pago…',
   );

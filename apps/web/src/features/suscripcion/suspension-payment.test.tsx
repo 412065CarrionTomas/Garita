@@ -118,6 +118,7 @@ it('un 409 nuevo con vigiladores descarta la elección anterior', async () => {
   jest.mocked(apiPost).mockRejectedValue(new ApiError('conflicto', 409, guardRequired));
   renderWithQueryClient(<SuspensionPayment />);
   await screen.findByRole('option', { name: 'Hasta 10 vigiladores · hasta 10 vigiladores' });
+  await user.selectOptions(screen.getByLabelText('Plan al reactivar'), 'plan-10');
   await user.click(screen.getByRole('button', { name: 'Pagar lo adeudado' }));
   await user.click(await screen.findByRole('checkbox', { name: 'Ana' }));
   expect(screen.getByRole('checkbox', { name: 'Ana' })).toBeChecked();

@@ -1,12 +1,10 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { apiGet, apiPost, ApiError } from '@/lib/api-client';
+import { apiPost, ApiError } from '@/lib/api-client';
 import { renderWithQueryClient } from '@/test/render';
-import { installAvisosApi } from '@/test/avisos-fixtures';
 import { CloseShiftDialog } from './close-without-data-dialog';
 
 jest.mock('@/lib/api-client', () => ({
-  apiGet: jest.fn(),
   apiPost: jest.fn(),
   ApiError: class extends Error {
     status?: number;
@@ -21,9 +19,7 @@ jest.mock('@/lib/api-client', () => ({
 
 beforeEach(() => {
   // Solo se reinician los mocks de la API: los jest.mock con factory conservan sus implementaciones.
-  jest.mocked(apiGet).mockReset();
   jest.mocked(apiPost).mockReset();
-  installAvisosApi();
 });
 
 it('rechaza 4 caracteres y falta de confirmación, envía el motivo válido y conserva el 409', async () => {
