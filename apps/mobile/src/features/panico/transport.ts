@@ -39,6 +39,8 @@ const defaultTransport: PanicTransportDependencies = {
 let transportOverrides: Partial<PanicTransportDependencies> = {};
 const sending = new Map<string, Promise<void>>();
 const retries = new Map<string, ReturnType<typeof setTimeout>>();
+// Último intento programado por alerta: si no se puede guardar `attempts`, el backoff igual crece.
+const retryAttempts = new Map<string, number>();
 export function setPanicTransportForTesting(next: Partial<PanicTransportDependencies>): void {
   transportOverrides = next;
 }
@@ -47,6 +49,7 @@ export function resetPanicTransportForTesting(): void {
   sending.clear();
   for (const timer of retries.values()) clearTimeout(timer);
   retries.clear();
+  retryAttempts.clear();
 }
 function transport(): PanicTransportDependencies {
   return { ...defaultTransport, ...transportOverrides };
@@ -103,6 +106,7 @@ async function sendPanicAlert(alert: LocalPanicAlert): Promise<void> {
     const retry = retries.get(id);
     if (retry) deps.clearTimeout(retry);
     retries.delete(id);
+    retryAttempts.delete(id);
   } catch {
     await fallback().catch(() => undefined);
   } finally {
@@ -113,24 +117,36 @@ async function sendPanicAlert(alert: LocalPanicAlert): Promise<void> {
       );
       const attempts = (current?.attempts ?? alert.attempts) + 1;
       await repository.patchPanicAlert(id, { attempts });
-      retries.set(
-        id,
-        deps.setTimeout(
-          () => {
-            retries.delete(id);
-            void resumePanicAlerts().catch(() => undefined);
-          },
-          computeSyncBackoff(attempts - 1) * 1000,
-        ),
-      );
+      scheduleRetry(id, attempts);
     }
   }
+}
+
+function scheduleRetry(id: string, attempts: number): void {
+  if (retries.has(id)) return;
+  const deps = transport();
+  const next = Math.max(attempts, (retryAttempts.get(id) ?? 0) + 1);
+  retryAttempts.set(id, next);
+  retries.set(
+    id,
+    deps.setTimeout(
+      () => {
+        retries.delete(id);
+        // Si la reanudación falla (p. ej. el almacenamiento), vuelve a programar el reintento.
+        void resumePanicAlerts().catch(() => scheduleRetry(id, next + 1));
+      },
+      computeSyncBackoff(next - 1) * 1000,
+    ),
+  );
 }
 
 export async function resumePanicAlerts(): Promise<void> {
   const repository = await createDefaultFieldRepository();
   for (const alert of await repository.listPanicAlerts())
-    if (!alert.state && !alert.blockedReason) void dispatchPanicAlert(alert).catch(() => undefined);
+    if (!alert.state && !alert.blockedReason)
+      void dispatchPanicAlert(alert).catch(() =>
+        scheduleRetry(alert.request.alertId, alert.attempts + 1),
+      );
 }
 
 export async function fetchPanicState(alertId: string): Promise<PanicAlertStateResponse> {

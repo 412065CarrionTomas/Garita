@@ -1,5 +1,5 @@
 import { Alert, Platform } from 'react-native';
-import NfcManager, { NfcTech, NfcEvents } from 'react-native-nfc-manager';
+import NfcManager, { Ndef, NfcTech, NfcEvents } from 'react-native-nfc-manager';
 import type * as Nfc from './nfc';
 import { readFactoryUid, readNfcTag, cancelNfcRead, nfcAvailability, openNfcSettings } from './nfc';
 
@@ -132,6 +132,79 @@ describe('lectura del UID NFC', () => {
     await expect(readFactoryUid()).rejects.toThrow('lectura cancelada');
 
     expect(cancelTechnologyRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it('queda lista si el adaptador está encendido y el sistema lo soporta', async () => {
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    await expect(nfcAvailability()).resolves.toBe('ready');
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' });
+    await expect(nfcAvailability()).resolves.toBe('ready');
+  });
+
+  it('reconoce la URI del mensaje por su tipo de texto o de bytes y descarta otros registros', async () => {
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    const sunUri = 'garita:nfc?e=EF963FF7828658A599F3041510671E88&c=94EED9EE65337086';
+    const payload = [0x00, ...Array.from(new TextEncoder().encode(sunUri))];
+    getTag.mockResolvedValueOnce({
+      id: '04DE5F1EACC040',
+      ndefMessage: [{ type: [0x55], payload }],
+    } as never);
+    await expect(readNfcTag()).resolves.toEqual({ uid: '04DE5F1EACC040', sdmMessage: sunUri });
+
+    getTag.mockResolvedValueOnce({
+      id: '04DE5F1EACC041',
+      ndefMessage: [{ type: [0x54], payload }],
+    } as never);
+    await expect(readNfcTag()).resolves.toEqual({ uid: '04DE5F1EACC041', sdmMessage: undefined });
+  });
+
+  it('no toma como SUN una URI ajena a Garita ni una demasiado larga', async () => {
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    const otherUri = [0x00, ...Array.from(new TextEncoder().encode('https://ejemplo.test/x'))];
+    getTag.mockResolvedValueOnce({
+      id: '04DE5F1EACC042',
+      ndefMessage: [{ type: 'U', payload: otherUri }],
+    } as never);
+    await expect(readNfcTag()).resolves.toEqual({ uid: '04DE5F1EACC042', sdmMessage: undefined });
+
+    const longUri = `garita:nfc?${'a'.repeat(600)}`;
+    getTag.mockResolvedValueOnce({
+      id: '04DE5F1EACC043',
+      ndefMessage: [
+        { type: 'U', payload: [0x00, ...Array.from(new TextEncoder().encode(longUri))] },
+      ],
+    } as never);
+    await expect(readNfcTag()).resolves.toEqual({ uid: '04DE5F1EACC043', sdmMessage: undefined });
+  });
+
+  it('si el mensaje NDEF no se puede decodificar, la etiqueta igual se lee por su UID', async () => {
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    jest.mocked(Ndef.uri.decodePayload).mockImplementationOnce(() => {
+      throw new Error('payload corrupto');
+    });
+    getTag.mockResolvedValueOnce({
+      id: '04DE5F1EACC044',
+      ndefMessage: [{ type: 'U', payload: [0x00, 0x01] }],
+    } as never);
+    await expect(readNfcTag()).resolves.toEqual({ uid: '04DE5F1EACC044', sdmMessage: undefined });
+  });
+
+  it('si el sistema no deja registrar la lectura continua, la libera y muestra el error', async () => {
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    jest.mocked(NfcManager.registerTagEvent).mockRejectedValueOnce(new Error('sin adaptador'));
+    await expect(readFactoryUid(() => undefined)).rejects.toThrow('sin adaptador');
+    expect(NfcManager.setEventListener).toHaveBeenLastCalledWith(NfcEvents.DiscoverTag, null);
+    expect(NfcManager.unregisterTagEvent).toHaveBeenCalled();
+  });
+
+  it('un fallo al soltar la lectura no se propaga al cancelar', async () => {
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    await readFactoryUid(() => undefined);
+    jest.mocked(NfcManager.unregisterTagEvent).mockRejectedValueOnce(new Error('ya soltada'));
+    await expect(cancelNfcRead()).resolves.toBeUndefined();
+
+    cancelTechnologyRequest.mockRejectedValueOnce(new Error('sin sesión'));
+    await expect(cancelNfcRead()).resolves.toBeUndefined();
   });
 });
 
