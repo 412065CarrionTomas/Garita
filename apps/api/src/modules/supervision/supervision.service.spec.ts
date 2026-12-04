@@ -341,10 +341,11 @@ describe('supervisión: detalle, filtros de marcas y reglas de cobertura', () =>
 
     const conMarcas = await service.detail('shift', user, { marcados: true });
     expect(conMarcas.records.map((r) => r.id)).toEqual(['grave', 'leve']);
+    // El registro "leve" no tiene coordenadas y no entra al recorrido.
+    expect(conMarcas.route.map((point) => point.checkpointId)).toEqual(['cp-grave']);
 
     const grave = await service.detail('shift', user, { gravedad: 'grave' });
     expect(grave.records.map((r) => r.id)).toEqual(['grave']);
-    // El registro sin coordenadas no entra al recorrido.
     expect(grave.route.map((point) => point.checkpointId)).toEqual(['cp-grave']);
   });
 
@@ -397,6 +398,6 @@ describe('supervisión: detalle, filtros de marcas y reglas de cobertura', () =>
 
     const detail = await service.detail('shift', user, {});
 
-    expect(detail.syncStatus).toBeDefined();
+    expect(detail.syncStatus).toEqual({ status: 'completo' });
   });
 });
