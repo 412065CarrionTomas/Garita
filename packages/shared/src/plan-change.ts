@@ -22,7 +22,7 @@ export const planChangeSimulationSchema = z.object({
   guardSelectionRequired: guardSelectionRequiredSchema.nullable(),
 });
 export const planChangeResponseSchema = z.object({
-  initPoint: z.url().nullable(),
+  initPoint: z.url({ protocol: /^https$/ }).nullable(),
   effectiveAt: z.string(),
 });
 export const SUBSCRIPTION_CHANGE_TYPES = [
