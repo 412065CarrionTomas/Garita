@@ -1,12 +1,15 @@
 import type * as ApiClient from '@/lib/api-client';
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { UserEvent } from '@testing-library/user-event';
 import type { AccountStateResponse } from '@garita/shared';
 import { renderWithQueryClient } from '@/test/render';
 import { fakeTab } from '@/test/fake-tab';
 import { ApiError, apiGet, apiPost } from '@/lib/api-client';
 import { openCheckoutTab, sendToCheckout } from './checkout-redirect';
 import { SuspensionPayment } from './suspension-payment';
+
+let user: UserEvent;
 
 jest.mock('@/lib/api-client', () => ({
   ...jest.requireActual<typeof ApiClient>('@/lib/api-client'),
@@ -50,6 +53,7 @@ function mockAccount(overrides: Partial<AccountStateResponse>) {
 }
 
 beforeEach(() => {
+  user = userEvent.setup();
   jest.clearAllMocks();
   // Un error o una respuesta pendiente de un test no debe llegar al siguiente.
   jest.mocked(apiPost).mockReset();
@@ -87,7 +91,7 @@ it('muestra el monto adeudado en pesos, o aclara que está por confirmarse si no
   expect(await screen.findByText(/Debés el ciclo completo: Por confirmar,/)).toBeInTheDocument();
 });
 
-it('al cambiar de plan descarta la elección de vigiladores y el error anterior', async () => {
+it('al cambiar de plan borra el error anterior y la elección de vigiladores', async () => {
   mockAccount({});
   jest
     .mocked(apiPost)
@@ -96,17 +100,33 @@ it('al cambiar de plan descarta la elección de vigiladores y el error anterior'
     .mockRejectedValueOnce(new ApiError('conflicto', 409, guardRequired));
   renderWithQueryClient(<SuspensionPayment />);
   await screen.findByRole('option', { name: 'Hasta 10 vigiladores · hasta 10 vigiladores' });
-  await userEvent.click(screen.getByRole('button', { name: 'Pagar lo adeudado' }));
-  await userEvent.click(await screen.findByRole('checkbox', { name: 'Ana' }));
-  await userEvent.click(screen.getByRole('button', { name: 'Pagar lo adeudado' }));
+  await user.selectOptions(screen.getByLabelText('Plan al reactivar'), 'plan-10');
+  await user.click(screen.getByRole('button', { name: 'Pagar lo adeudado' }));
+  await user.click(await screen.findByRole('checkbox', { name: 'Ana' }));
+  await user.click(screen.getByRole('button', { name: 'Pagar lo adeudado' }));
   expect(await screen.findByText('Fondos insuficientes')).toBeInTheDocument();
 
-  await userEvent.selectOptions(screen.getByLabelText('Plan al reactivar'), 'plan-25');
+  await user.selectOptions(screen.getByLabelText('Plan al reactivar'), 'plan-25');
   expect(screen.queryByText('Fondos insuficientes')).not.toBeInTheDocument();
-  expect(screen.queryByText('Elegí qué vigiladores siguen activos')).not.toBeInTheDocument();
 
-  await userEvent.click(screen.getByRole('button', { name: 'Pagar lo adeudado' }));
+  await user.click(screen.getByRole('button', { name: 'Pagar lo adeudado' }));
   expect(await screen.findByRole('checkbox', { name: 'Ana' })).not.toBeChecked();
+});
+
+it('un 409 nuevo con vigiladores descarta la elección anterior', async () => {
+  mockAccount({});
+  jest.mocked(apiPost).mockRejectedValue(new ApiError('conflicto', 409, guardRequired));
+  renderWithQueryClient(<SuspensionPayment />);
+  await screen.findByRole('option', { name: 'Hasta 10 vigiladores · hasta 10 vigiladores' });
+  await user.click(screen.getByRole('button', { name: 'Pagar lo adeudado' }));
+  await user.click(await screen.findByRole('checkbox', { name: 'Ana' }));
+  expect(screen.getByRole('checkbox', { name: 'Ana' })).toBeChecked();
+
+  // El servidor vuelve a pedir la decisión sin que cambie el plan: la casilla marcada ya no vale.
+  await user.click(screen.getByRole('button', { name: 'Pagar lo adeudado' }));
+  await waitFor(() => {
+    expect(screen.getByRole('checkbox', { name: 'Ana' })).not.toBeChecked();
+  });
 });
 
 it('ofrece conservar el plan y los planes disponibles', async () => {
@@ -128,8 +148,8 @@ it('abre Mercado Pago con el plan elegido y confirma que el pago quedó abierto'
     .mockResolvedValue({ initPoint: 'https://mp.test/pay', expiresAt: '2030-12-02T15:00:00Z' });
   renderWithQueryClient(<SuspensionPayment />);
   await screen.findByRole('option', { name: 'Hasta 25 vigiladores · hasta 25 vigiladores' });
-  await userEvent.selectOptions(screen.getByLabelText('Plan al reactivar'), 'plan-25');
-  await userEvent.click(screen.getByRole('button', { name: 'Pagar lo adeudado' }));
+  await user.selectOptions(screen.getByLabelText('Plan al reactivar'), 'plan-25');
+  await user.click(screen.getByRole('button', { name: 'Pagar lo adeudado' }));
 
   expect(
     await screen.findByText('Pago abierto en Mercado Pago. Esperando su aprobación.'),
@@ -150,7 +170,7 @@ it('no envía planId si se conserva el plan actual', async () => {
     .mocked(apiPost)
     .mockResolvedValue({ initPoint: 'https://mp.test/pay', expiresAt: '2030-12-02T15:00:00Z' });
   renderWithQueryClient(<SuspensionPayment />);
-  await userEvent.click(await screen.findByRole('button', { name: 'Pagar lo adeudado' }));
+  await user.click(await screen.findByRole('button', { name: 'Pagar lo adeudado' }));
   expect(
     await screen.findByText('Pago abierto en Mercado Pago. Esperando su aprobación.'),
   ).toBeInTheDocument();
@@ -171,13 +191,14 @@ it('muestra "Preparando el pago" y bloquea el botón y el plan mientras se crea 
     }),
   );
   renderWithQueryClient(<SuspensionPayment />);
-  await userEvent.click(await screen.findByRole('button', { name: 'Pagar lo adeudado' }));
+  await user.click(await screen.findByRole('button', { name: 'Pagar lo adeudado' }));
   expect(await screen.findByText('Preparando el pago…')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Pagar lo adeudado' })).toBeDisabled();
   expect(screen.getByLabelText('Plan al reactivar')).toBeDisabled();
 
-  act(() => {
+  await act(async () => {
     finish({ initPoint: 'https://mp.test/pay', expiresAt: '2030-12-02T15:00:00Z' });
+    await Promise.resolve();
   });
   expect(
     await screen.findByText('Pago abierto en Mercado Pago. Esperando su aprobación.'),
@@ -189,7 +210,7 @@ it('muestra el error de la API y cierra la pestaña que se había abierto', asyn
   mockAccount({});
   jest.mocked(apiPost).mockRejectedValue(new Error('Mercado Pago no está disponible'));
   renderWithQueryClient(<SuspensionPayment />);
-  await userEvent.click(await screen.findByRole('button', { name: 'Pagar lo adeudado' }));
+  await user.click(await screen.findByRole('button', { name: 'Pagar lo adeudado' }));
   expect(await screen.findByText('Mercado Pago no está disponible')).toBeInTheDocument();
   expect(close).toHaveBeenCalledTimes(1);
   expect(sendToCheckout).not.toHaveBeenCalled();
@@ -200,7 +221,7 @@ it('muestra el error aunque no haya pestaña abierta, porque el popup fue bloque
   jest.mocked(openCheckoutTab).mockReturnValue(null);
   jest.mocked(apiPost).mockRejectedValue(new ApiError('Sin conexión con la pasarela', 503));
   renderWithQueryClient(<SuspensionPayment />);
-  await userEvent.click(await screen.findByRole('button', { name: 'Pagar lo adeudado' }));
+  await user.click(await screen.findByRole('button', { name: 'Pagar lo adeudado' }));
   expect(await screen.findByText('Sin conexión con la pasarela')).toBeInTheDocument();
   expect(close).not.toHaveBeenCalled();
 });
@@ -213,8 +234,8 @@ it('pide la elección de vigiladores cuando el backend la requiere y exige mante
     .mockResolvedValueOnce({ initPoint: 'https://mp.test/pay', expiresAt: '2030-12-02T15:00:00Z' });
   renderWithQueryClient(<SuspensionPayment />);
   await screen.findByRole('option', { name: 'Hasta 10 vigiladores · hasta 10 vigiladores' });
-  await userEvent.selectOptions(screen.getByLabelText('Plan al reactivar'), 'plan-10');
-  await userEvent.click(screen.getByRole('button', { name: 'Pagar lo adeudado' }));
+  await user.selectOptions(screen.getByLabelText('Plan al reactivar'), 'plan-10');
+  await user.click(screen.getByRole('button', { name: 'Pagar lo adeudado' }));
 
   expect(await screen.findByText('Elegí qué vigiladores siguen activos')).toBeInTheDocument();
   // La pestaña que se abrió antes se cierra y no se manda ningún checkout todavía.
@@ -225,9 +246,9 @@ it('pide la elección de vigiladores cuando el backend la requiere y exige mante
   const pay = screen.getByRole('button', { name: 'Pagar lo adeudado' });
   expect(pay).toBeDisabled();
 
-  await userEvent.click(screen.getByRole('checkbox', { name: 'Ana' }));
+  await user.click(screen.getByRole('checkbox', { name: 'Ana' }));
   expect(pay).toBeEnabled();
-  await userEvent.click(pay);
+  await user.click(pay);
 
   expect(
     await screen.findByText('Pago abierto en Mercado Pago. Esperando su aprobación.'),
@@ -250,10 +271,10 @@ it('descarta el paso de vigiladores al cambiar de plan', async () => {
   jest.mocked(apiPost).mockRejectedValue(new ApiError('conflicto', 409, guardRequired));
   renderWithQueryClient(<SuspensionPayment />);
   await screen.findByRole('option', { name: 'Hasta 10 vigiladores · hasta 10 vigiladores' });
-  await userEvent.selectOptions(screen.getByLabelText('Plan al reactivar'), 'plan-10');
-  await userEvent.click(screen.getByRole('button', { name: 'Pagar lo adeudado' }));
+  await user.selectOptions(screen.getByLabelText('Plan al reactivar'), 'plan-10');
+  await user.click(screen.getByRole('button', { name: 'Pagar lo adeudado' }));
   expect(await screen.findByText('Elegí qué vigiladores siguen activos')).toBeInTheDocument();
 
-  await userEvent.selectOptions(screen.getByLabelText('Plan al reactivar'), 'plan-25');
+  await user.selectOptions(screen.getByLabelText('Plan al reactivar'), 'plan-25');
   expect(screen.queryByText('Elegí qué vigiladores siguen activos')).not.toBeInTheDocument();
 });

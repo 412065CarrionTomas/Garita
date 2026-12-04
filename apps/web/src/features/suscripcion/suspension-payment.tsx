@@ -52,7 +52,10 @@ export function SuspensionPayment({ amountDue }: { amountDue?: string }) {
         const needed = guardSelectionRequiredSchema.safeParse(
           error instanceof ApiError ? error.body : undefined,
         );
-        if (needed.success) setRequired(needed.data);
+        if (needed.success) {
+          setRequired(needed.data);
+          setSelection({ guardsToKeep: [], shiftDecisions: [] });
+        }
         throw error;
       }
     },
