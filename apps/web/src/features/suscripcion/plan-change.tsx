@@ -190,7 +190,10 @@ export function PlanChange({
                 <GuardSelectionStep required={needed} value={selection} onChange={setSelection} />
               </div>
             )}
-            {change.error && <Alert variant="destructive">{errorMessage(change.error)}</Alert>}
+            {change.error &&
+              !guardSelectionRequiredSchema.safeParse(
+                change.error instanceof ApiError ? change.error.body : undefined,
+              ).success && <Alert variant="destructive">{errorMessage(change.error)}</Alert>}
             <Button
               disabled={
                 !planId ||

@@ -1,9 +1,10 @@
 import type * as ApiClient from '@/lib/api-client';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithQueryClient } from '@/test/render';
 import { apiGet, apiPost } from '@/lib/api-client';
 import { useAuth } from '../auth/auth-context';
+import { fakeTab } from '@/test/fake-tab';
 import { openCheckoutTab, sendToCheckout } from './checkout-redirect';
 import { GraceActions } from './grace-actions';
 
@@ -15,9 +16,11 @@ jest.mock('@/lib/api-client', () => ({
 jest.mock('../auth/auth-context', () => ({ useAuth: jest.fn() }));
 jest.mock('./checkout-redirect', () => ({ openCheckoutTab: jest.fn(), sendToCheckout: jest.fn() }));
 const close = jest.fn();
-const tab = { close } as unknown as Window;
+const tab = fakeTab({ close });
 beforeEach(() => {
   jest.clearAllMocks();
+  // Las colas y errores de un test no deben llegar al siguiente.
+  jest.mocked(apiPost).mockReset();
   jest.mocked(useAuth).mockReturnValue({ user: { role: 'admin' } } as ReturnType<typeof useAuth>);
   jest.mocked(openCheckoutTab).mockReturnValue(tab);
   jest
@@ -57,11 +60,12 @@ it('ambas acciones funcionan con teclado y explican el pago único y el reintent
   expect(sendToCheckout).toHaveBeenCalledWith(tab, 'https://mp.test/pay');
 });
 it('muestra el conflicto y cierra la pestaña al fallar', async () => {
+  const user = userEvent.setup();
   jest
     .mocked(apiPost)
     .mockRejectedValue(new Error('El cobro está en proceso en Mercado Pago. Esperá su resultado.'));
   renderWithQueryClient(<GraceActions />);
-  await userEvent.click(await screen.findByRole('button', { name: 'Reintentar cobro' }));
+  await user.click(await screen.findByRole('button', { name: 'Reintentar cobro' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('El cobro está en proceso');
   expect(close).toHaveBeenCalledTimes(1);
 });
@@ -72,4 +76,41 @@ it('no muestra acciones al supervisor', () => {
   renderWithQueryClient(<GraceActions />);
   expect(screen.queryByRole('button')).not.toBeInTheDocument();
   expect(apiGet).not.toHaveBeenCalled();
+});
+
+it('si no puede consultar el medio de pago avisa, cierra la pestaña y no redirige', async () => {
+  const user = userEvent.setup();
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path: string) =>
+      path === '/cuenta/estado'
+        ? Promise.resolve({ status: 'grace' })
+        : Promise.reject(new Error('Mercado Pago no responde')),
+    );
+  renderWithQueryClient(<GraceActions />);
+  await user.click(await screen.findByRole('button', { name: 'Cambiar medio de pago' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Mercado Pago no responde');
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(sendToCheckout).not.toHaveBeenCalled();
+});
+
+it('mientras consulta el cobro lo dice y no deja volver a pedirlo', async () => {
+  const user = userEvent.setup();
+  let finish: (value: unknown) => void = () => undefined;
+  jest.mocked(apiPost).mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  renderWithQueryClient(<GraceActions />);
+  await user.click(await screen.findByRole('button', { name: 'Reintentar cobro' }));
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'Consultando el cobro en Mercado Pago…',
+  );
+  expect(screen.getByRole('button', { name: 'Reintentar cobro' })).toBeDisabled();
+  await act(async () => {
+    finish({ initPoint: 'https://mp.test/pay', expiresAt: '2030-12-02T15:00:00Z' });
+    await Promise.resolve();
+  });
+  expect(await screen.findByText(/Pago único abierto/)).toBeInTheDocument();
 });

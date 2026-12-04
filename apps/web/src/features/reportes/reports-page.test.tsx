@@ -1,3 +1,4 @@
+import type * as React from 'react';
 import { act, render, screen, within, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -9,18 +10,43 @@ import { ReportsPage } from './reports-page';
 
 jest.mock('@/lib/api-client', () => ({ apiGet: jest.fn() }));
 // La geometría SVG depende del layout del navegador; las tablas y acciones se prueban completas.
-jest.mock('recharts', () => ({
-  ResponsiveContainer: () => null,
-  Bar: () => null,
-  Rectangle: () => null,
-  BarChart: () => null,
-  Line: () => null,
-  LineChart: () => null,
-  XAxis: () => null,
-  YAxis: () => null,
-  Tooltip: () => null,
-  CartesianGrid: () => null,
-}));
+jest.mock('recharts', () => {
+  const { createElement } = jest.requireActual<typeof React>('react');
+  return {
+    ResponsiveContainer: ({ children }: { children: unknown }) => children,
+    Line: () => null,
+    ReferenceLine: () => null,
+    // La evolución se toca día por día: cada punto del gráfico es un botón con su rótulo.
+    LineChart: ({
+      data,
+      onClick,
+    }: {
+      data: { label: string }[];
+      onClick: (state: { activeTooltipIndex: number }) => void;
+    }) =>
+      createElement(
+        'div',
+        null,
+        data.map((point, index) =>
+          createElement(
+            'button',
+            {
+              key: index,
+              type: 'button',
+              onClick: () => {
+                onClick({ activeTooltipIndex: index });
+              },
+            },
+            point.label,
+          ),
+        ),
+      ),
+    XAxis: () => null,
+    YAxis: () => null,
+    Tooltip: () => null,
+    CartesianGrid: () => null,
+  };
+});
 const report: ComplianceReport = {
   ...computeCompliance([], 'UTC'),
   desde: '2026-10-01',
@@ -45,6 +71,7 @@ report.daily = [{ id: '2026-10-01', name: '2026-10-01', totals: report.totals }]
 report.bySite = [{ id: 'p1', name: 'Depósito Ruta 9', totals: report.totals }];
 report.byGuard = [{ id: 'g1', name: 'Pedro', deactivated: true, totals: report.totals }];
 beforeEach(() => {
+  jest.mocked(apiGet).mockReset();
   localStorage.clear();
   jest.mocked(apiGet).mockImplementation((path) => {
     if (path.includes('/rondas/detalle'))
@@ -245,6 +272,11 @@ it('rechaza un período invertido antes de consultar la API', async () => {
 });
 
 describe('vistas del cumplimiento', () => {
+  const bySiteDefault = report.bySite;
+  afterEach(() => {
+    report.bySite = bySiteDefault;
+    jest.restoreAllMocks();
+  });
   function renderPage() {
     return renderWithQueryClient(
       <MemoryRouter>
@@ -260,6 +292,7 @@ describe('vistas del cumplimiento', () => {
   });
 
   it('muestra por defecto la tabla por predio y sella REVISAR bajo 90%', async () => {
+    const user = userEvent.setup();
     renderPage();
     const table = await screen.findByRole('table', { name: 'Cumplimiento por predio' });
     const rows = within(table).getAllByRole('row');
@@ -275,11 +308,11 @@ describe('vistas del cumplimiento', () => {
       'aria-pressed',
       'true',
     );
-    await user_clickVer(row(1));
+    await clickVer(user, row(1));
   });
 
-  async function user_clickVer(row: HTMLElement) {
-    await userEvent.click(within(row).getByRole('button', { name: /Ver ventanas/ }));
+  async function clickVer(user: ReturnType<typeof userEvent.setup>, row: HTMLElement) {
+    await user.click(within(row).getByRole('button', { name: /Ver ventanas/ }));
     expect(apiGet).toHaveBeenCalledWith(expect.stringContaining('predio=p2'), expect.anything());
   }
 
@@ -310,7 +343,6 @@ describe('vistas del cumplimiento', () => {
     renderPage();
     await user.click(await screen.findByRole('button', { name: 'Por día' }));
     expect(screen.getByRole('button', { name: 'Por día' })).toHaveAttribute('aria-pressed', 'true');
-    jest.restoreAllMocks();
   });
 
   it('el período rápido consulta el rango elegido', async () => {
@@ -355,4 +387,181 @@ it('cambiar el predio pide cada informe una sola vez, con el período por defect
   ]);
   expect(calls.filter((path) => path.includes('puntos-marcas'))).toHaveLength(1);
   expect(calls.some((path) => path.includes('?&'))).toBe(false);
+});
+
+describe('estados del informe y ventanas por indicador', () => {
+  function renderPage() {
+    return renderWithQueryClient(
+      <MemoryRouter>
+        <ReportsPage />
+      </MemoryRouter>,
+    );
+  }
+  /** Cambia solo el informe de cumplimiento; el resto de las consultas sigue igual. */
+  function withReport(patch: Partial<ComplianceReport>) {
+    const base = jest.mocked(apiGet).getMockImplementation();
+    jest
+      .mocked(apiGet)
+      .mockImplementation((path, schema) =>
+        path.startsWith('/reportes/rondas?')
+          ? Promise.resolve({ ...report, ...patch })
+          : (base?.(path, schema) ?? Promise.reject(new Error(`sin mock: ${path}`))),
+      );
+  }
+
+  it('si el informe no carga avisa y lo vuelve a pedir al reintentar', async () => {
+    const user = userEvent.setup();
+    jest.mocked(apiGet).mockImplementationOnce(() => Promise.reject(new Error('falla')));
+    renderPage();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No pudimos cargar el cumplimiento. Revisá los filtros o intentá de nuevo.',
+    );
+    expect(screen.queryByText('Evolución diaria')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Reintentar' }));
+    expect(await screen.findByText(/18 completas de 20/)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('abre las ventanas incompletas desde su indicador', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole('button', { name: '1 — ver incompletas' }));
+    expect(
+      await screen.findByRole('dialog', { name: 'Ventanas · Incompletas' }),
+    ).toBeInTheDocument();
+    expect(apiGet).toHaveBeenCalledWith(
+      expect.stringMatching(/estado=incomplete/),
+      expect.anything(),
+    );
+  });
+
+  it('con ventanas con demora, el indicador abre las ventanas con demora', async () => {
+    const user = userEvent.setup();
+    withReport({ totals: { ...report.totals, complete_late: 3 } });
+    renderPage();
+    await user.click(await screen.findByRole('button', { name: '3 — ver con demora' }));
+    expect(
+      await screen.findByRole('dialog', { name: 'Ventanas · Con demora' }),
+    ).toBeInTheDocument();
+    expect(apiGet).toHaveBeenCalledWith(
+      expect.stringMatching(/estado=complete_late/),
+      expect.anything(),
+    );
+  });
+
+  it('sin ventanas con demora el indicador no se puede abrir', async () => {
+    renderPage();
+    expect(await screen.findByText(/18 completas de 20/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /ver con demora/ })).not.toBeInTheDocument();
+  });
+
+  it('las ventanas sin sincronizar se abren desde el pie del indicador de fuera del porcentaje', async () => {
+    const user = userEvent.setup();
+    withReport({ totals: { ...report.totals, pending_sync: 3 } });
+    renderPage();
+    await user.click(await screen.findByRole('button', { name: '3 sin sincronizar' }));
+    expect(
+      await screen.findByRole('dialog', { name: 'Ventanas · Sin sincronizar' }),
+    ).toBeInTheDocument();
+    expect(apiGet).toHaveBeenCalledWith(
+      expect.stringMatching(/estado=pending_sync/),
+      expect.anything(),
+    );
+  });
+
+  it('tocar un día de la evolución abre sus ventanas', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByText('01/10', { selector: 'button' }));
+    expect(
+      await screen.findByRole('dialog', { name: 'Ventanas · 01/10/2026' }),
+    ).toBeInTheDocument();
+    expect(apiGet).toHaveBeenCalledWith(expect.stringMatching(/dia=2026-10-01/), expect.anything());
+  });
+
+  it('sin cumplimiento no ofrece ventanas ni cifras para los indicadores en cero', async () => {
+    withReport({
+      totals: { ...report.totals, incomplete: 0, not_done: 0, percentage: null },
+    });
+    renderPage();
+    const kpi = (await screen.findByText('Cumplimiento', { selector: 'dt' })).parentElement;
+    if (!kpi) throw new Error('Falta el indicador de cumplimiento');
+    expect(within(kpi).getByText('Sin datos')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /ver incompletas/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /ver no realizadas/ })).not.toBeInTheDocument();
+  });
+
+  it('tocar el período rápido ya elegido lo quita y vuelve al período por defecto', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText(/18 completas de 20/);
+    const defaultFrom = screen.getByLabelText('Desde');
+    const defaultValue = (defaultFrom as HTMLInputElement).value;
+    await user.click(screen.getByRole('button', { name: '7 días' }));
+    await waitFor(() => {
+      expect(screen.getByLabelText('Desde')).not.toHaveValue(defaultValue);
+    });
+    await user.click(screen.getByRole('button', { name: '7 días' }));
+    expect(screen.getByRole('button', { name: '7 días' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByLabelText('Desde')).toHaveValue(defaultValue);
+  });
+
+  it('no deja elegir un período de más de 12 meses', async () => {
+    renderPage();
+    await screen.findByText(/18 completas de 20/);
+    fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2024-01-01' } });
+    expect(await screen.findByText('Hasta 12 meses.')).toBeInTheDocument();
+    expect(apiGet).not.toHaveBeenCalledWith(
+      expect.stringContaining('desde=2024-01-01'),
+      expect.anything(),
+    );
+  });
+
+  it('volver a Todos en un filtro lo quita de las consultas', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText(/18 completas de 20/);
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Predio' }), 'p1');
+    await waitFor(() => {
+      expect(apiGet).toHaveBeenCalledWith(expect.stringContaining('predio=p1'), expect.anything());
+    });
+    jest.mocked(apiGet).mockClear();
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Predio' }), '');
+    await waitFor(() => {
+      expect(apiGet).toHaveBeenCalledWith(
+        expect.stringContaining('/reportes/rondas?'),
+        expect.anything(),
+      );
+    });
+    const paths = jest.mocked(apiGet).mock.calls.map(([path]) => path);
+    expect(paths.filter((path) => path.includes('predio='))).toEqual([]);
+  });
+  it('las ventanas sin vigilador se abren desde la vista por vigilador', async () => {
+    const user = userEvent.setup();
+    withReport({
+      byGuard: [
+        ...report.byGuard,
+        { id: null, name: 'Sin vigilador', deactivated: false, totals: report.totals },
+      ],
+    });
+    renderPage();
+    await user.click(await screen.findByRole('button', { name: 'Por vigilador' }));
+    await user.click(await screen.findByRole('button', { name: 'Ver ventanas: Sin vigilador' }));
+    expect(
+      await screen.findByRole('dialog', { name: 'Ventanas · Sin vigilador' }),
+    ).toBeInTheDocument();
+    expect(apiGet).toHaveBeenCalledWith(
+      expect.stringMatching(/vigilador=unassigned/),
+      expect.anything(),
+    );
+  });
+
+  it('borrar la fecha de hasta avisa que faltan las dos y no consulta', async () => {
+    renderPage();
+    await screen.findByText(/18 completas de 20/);
+    jest.mocked(apiGet).mockClear();
+    fireEvent.change(screen.getByLabelText('Hasta'), { target: { value: '' } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Completá las dos fechas.');
+    expect(apiGet).not.toHaveBeenCalled();
+  });
 });

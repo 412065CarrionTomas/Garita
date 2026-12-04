@@ -1,16 +1,21 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { UserEvent } from '@testing-library/user-event';
 import { renderWithQueryClient } from '@/test/render';
-import { apiGet, apiPost } from '@/lib/api-client';
+import { fakeTab } from '@/test/fake-tab';
+import type * as ApiClient from '@/lib/api-client';
+import { ApiError, apiGet, apiPost } from '@/lib/api-client';
 import { PlanChange } from './plan-change';
 import { ChangesPanel, ChargesPanel } from './subscription-history';
 import { openCheckoutTab, sendToCheckout } from './checkout-redirect';
 
+let user: UserEvent;
+
 jest.mock('@/lib/api-client', () => ({
+  ...jest.requireActual<typeof ApiClient>('@/lib/api-client'),
   apiGet: jest.fn(),
   apiPost: jest.fn(),
-  ApiError: class extends Error {},
 }));
 jest.mock('./checkout-redirect', () => ({ openCheckoutTab: jest.fn(), sendToCheckout: jest.fn() }));
 const current = {
@@ -18,8 +23,8 @@ const current = {
   status: 'authorized' as const,
   plan: { id: 'basic', name: 'Inicial', monthlyPrice: '50000.00', maxGuards: 10 },
   payerEmail: 'a@example.invalid',
-  startsAt: '2030-11-01T12:00:00Z',
-  nextChargeAt: '2030-12-01T12:00:00Z',
+  startsAt: '2030-11-01T06:00:00Z',
+  nextChargeAt: '2030-12-01T06:00:00Z',
   lastFailureReason: null,
   cancelAt: null,
   charges: [],
@@ -31,14 +36,17 @@ const plans = [
 const simulation = {
   type: 'upgrade',
   amount: '26666.67',
-  effectiveAt: '2030-11-11T12:00:00Z',
+  effectiveAt: '2030-11-11T06:00:00Z',
   remainingDays: 20,
   cycleDays: 30,
   guardSelectionRequired: null,
 };
 const history = { pendingPlan: null, pendingEffectiveAt: null, payments: [], changes: [] };
 beforeEach(() => {
+  user = userEvent.setup();
   jest.clearAllMocks();
+  // Un error o una respuesta pendiente de un test no debe llegar al siguiente.
+  jest.mocked(apiPost).mockReset();
   jest
     .mocked(apiGet)
     .mockImplementation((path) =>
@@ -58,14 +66,14 @@ it('muestra diferencia y fecha antes de confirmar, funciona con teclado y abre e
     expect(screen.getByRole('option', { name: /Ampliado/ })).toBeInTheDocument();
   });
   select.focus();
-  await userEvent.selectOptions(select, 'premium');
+  await user.selectOptions(select, 'premium');
   expect(
     await screen.findByText(/Diferencia a pagar:.*26.666,67.*Rige desde el/),
   ).toHaveTextContent('11/11/2030');
   expect(apiPost).not.toHaveBeenCalled();
-  await userEvent.tab();
+  await user.tab();
   expect(screen.getByRole('button', { name: 'Confirmar cambio de plan' })).toHaveFocus();
-  await userEvent.keyboard('{Enter}');
+  await user.keyboard('{Enter}');
   await waitFor(() => {
     expect(sendToCheckout).toHaveBeenCalledWith(null, 'https://mp.example.invalid/pay');
   });
@@ -151,9 +159,9 @@ it('baja con selección reutiliza las casillas y envía elección sin abrir chec
   await waitFor(() => {
     expect(screen.getByRole('option', { name: /Inicial/ })).toBeInTheDocument();
   });
-  await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Nuevo plan' }), 'basic');
-  await userEvent.click(await screen.findByRole('checkbox', { name: 'Ana' }));
-  await userEvent.click(screen.getByRole('button', { name: 'Confirmar cambio de plan' }));
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Nuevo plan' }), 'basic');
+  await user.click(await screen.findByRole('checkbox', { name: 'Ana' }));
+  await user.click(screen.getByRole('button', { name: 'Confirmar cambio de plan' }));
   await waitFor(() => {
     expect(apiPost).toHaveBeenCalled();
   });
@@ -240,7 +248,7 @@ it('si falla el historial avisa, ofrece reintentar y conserva los cobros mensual
             amount: '50000.00',
             status: 'approved',
             statusDetail: 'accredited',
-            chargedAt: '2030-11-01T12:00:00Z',
+            chargedAt: '2030-11-01T06:00:00Z',
           },
         ],
       }}
@@ -302,11 +310,142 @@ it('si la suscripción se cancela con un plan elegido, deja de simular el cambio
   );
   const { rerender } = render(ui(current));
   await screen.findByRole('option', { name: /Ampliado/ });
-  await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Nuevo plan' }), 'premium');
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Nuevo plan' }), 'premium');
   await screen.findByText(/Diferencia a pagar/);
   rerender(ui({ ...current, cancelAt: simulation.effectiveAt }));
   jest.mocked(apiGet).mockClear();
   await client.invalidateQueries();
   expect(apiGet).toHaveBeenCalledWith('/suscripcion/historial', expect.anything());
   expect(apiGet).not.toHaveBeenCalledWith(expect.stringContaining('simular'), expect.anything());
+});
+
+/** Elige el plan premium y espera la diferencia calculada por la simulación. */
+async function pickPremium() {
+  renderWithQueryClient(<PlanChange subscription={current} />);
+  await waitFor(() => {
+    expect(screen.getByRole('option', { name: /Ampliado/ })).toBeInTheDocument();
+  });
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Nuevo plan' }), 'premium');
+  await screen.findByText(/Diferencia a pagar/);
+}
+
+const confirmButton = () => screen.getByRole('button', { name: 'Confirmar cambio de plan' });
+
+it('si el servidor pide elegir vigiladores, muestra la decisión y no abre el checkout', async () => {
+  const closeTab = jest.fn();
+  jest.mocked(openCheckoutTab).mockReturnValue(fakeTab({ close: closeTab }));
+  jest.mocked(apiPost).mockRejectedValueOnce(
+    new ApiError('decisión requerida', 409, {
+      code: 'guard_selection_required',
+      maxGuards: 1,
+      guards: [
+        { id: 'a', name: 'Ana', futureShiftCount: 0 },
+        { id: 'b', name: 'Bruno', futureShiftCount: 0 },
+      ],
+    }),
+  );
+  await pickPremium();
+  await user.click(confirmButton());
+  expect(await screen.findByRole('checkbox', { name: 'Ana' })).toBeInTheDocument();
+  // El paso de vigiladores explica qué falta; el mensaje técnico del 409 no se muestra.
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(confirmButton()).toBeDisabled();
+  expect(closeTab).toHaveBeenCalledTimes(1);
+  expect(sendToCheckout).not.toHaveBeenCalled();
+});
+
+it('un error sin decisión pendiente solo se muestra y no pide vigiladores', async () => {
+  jest.mocked(apiPost).mockRejectedValueOnce(new Error('El cupo del plan no alcanza'));
+  await pickPremium();
+  await user.click(confirmButton());
+  expect(await screen.findByRole('alert')).toHaveTextContent('El cupo del plan no alcanza');
+  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  expect(confirmButton()).toBeEnabled();
+});
+
+it('mientras registra el cambio lo dice y no lo envía dos veces', async () => {
+  let release: (value: unknown) => void = () => undefined;
+  jest.mocked(apiPost).mockReturnValueOnce(
+    new Promise((resolve) => {
+      release = resolve;
+    }),
+  );
+  await pickPremium();
+  await user.click(confirmButton());
+  expect(await screen.findByRole('button', { name: 'Registrando…' })).toBeDisabled();
+  const form = screen.getByRole('button', { name: 'Registrando…' }).closest('form');
+  if (!form) throw new Error('Falta el formulario');
+  fireEvent.submit(form);
+  expect(apiPost).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    release({ initPoint: null, effectiveAt: simulation.effectiveAt });
+    await Promise.resolve();
+  });
+});
+
+it('no envía el cambio mientras la simulación del plan elegido no llegó', async () => {
+  let release: (value: unknown) => void = () => undefined;
+  jest.mocked(apiGet).mockImplementation((path) =>
+    path.includes('simular')
+      ? new Promise((resolve) => {
+          release = resolve;
+        })
+      : Promise.resolve(path === '/planes' ? plans : history),
+  );
+  renderWithQueryClient(<PlanChange subscription={current} />);
+  await screen.findByRole('option', { name: /Ampliado/ });
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Nuevo plan' }), 'premium');
+  const form = confirmButton().closest('form');
+  if (!form) throw new Error('Falta el formulario');
+  // El botón está deshabilitado; el envío por teclado o por código igual no debe mandar nada.
+  fireEvent.submit(form);
+  expect(apiPost).not.toHaveBeenCalled();
+  await act(async () => {
+    release(simulation);
+    await Promise.resolve();
+  });
+});
+
+it('si el cambio no necesita checkout, cierra la pestaña vacía y avisa desde cuándo rige', async () => {
+  const closeTab = jest.fn();
+  jest.mocked(openCheckoutTab).mockReturnValue(fakeTab({ close: closeTab }));
+  jest
+    .mocked(apiPost)
+    .mockResolvedValueOnce({ initPoint: null, effectiveAt: simulation.effectiveAt });
+  await pickPremium();
+  await user.click(confirmButton());
+  expect(await screen.findByText(/Cambio registrado\. Rige desde el/)).toBeInTheDocument();
+  expect(closeTab).toHaveBeenCalledTimes(1);
+  expect(sendToCheckout).not.toHaveBeenCalled();
+});
+
+it('una baja programada sin fecha dice próximo ciclo y ofrece volver al plan vigente', async () => {
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path) =>
+      Promise.resolve(
+        path === '/planes'
+          ? plans
+          : { ...history, pendingPlan: plans[1], pendingEffectiveAt: null },
+      ),
+    );
+  renderWithQueryClient(<PlanChange subscription={current} />);
+  expect(await screen.findByText(/Baja a Ampliado programada para el próximo ciclo/)).toBeVisible();
+  expect(screen.getByText(/Elegí el plan vigente para anularla/)).toBeVisible();
+});
+
+it('un cambio que no genera diferencia lo aclara antes de confirmar', async () => {
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path) =>
+      Promise.resolve(
+        path === '/planes'
+          ? plans
+          : path.includes('simular')
+            ? { ...simulation, amount: '0.00' }
+            : history,
+      ),
+    );
+  await pickPremium();
+  expect(screen.getByText('No se genera un cobro de diferencia.')).toBeVisible();
 });
