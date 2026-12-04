@@ -982,8 +982,23 @@ describe('ShiftsService ramas de listado con filtros y planilla por origen', () 
       expect(clausesOf()).toContainEqual({
         AND: [
           { status: { in: ['closed', 'auto_closed'] } },
-          { NOT: expect.any(Object) as unknown },
+          {
+            NOT: {
+              status: 'closed',
+              closedEarly: true,
+              endsAt: { gt: now },
+              OR: [{ closeReason: null }, { closeReason: { not: 'baja del predio' } }],
+            },
+          },
         ],
+      });
+    });
+
+    it('el estado programado toma solo los turnos no iniciados que todavía no terminaron', async () => {
+      await service.list({ ...page, estado: 'programado' });
+
+      expect(clausesOf()).toContainEqual({
+        AND: [{ status: { in: ['scheduled'] } }, { endsAt: { gt: now } }],
       });
     });
 
