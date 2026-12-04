@@ -9,6 +9,7 @@ import { apiGet } from '@/lib/api-client';
 import { renderWithQueryClient } from '@/test/render';
 import { PanicListPage } from './panic-list-page';
 import { useActivePanicAlerts } from './queries';
+import { useAccountSuspension } from '../cuenta/suspendida/use-account-suspension';
 
 jest.mock('@/lib/api-client', () => ({ apiGet: jest.fn(), apiPost: jest.fn() }));
 jest.mock('../cuenta/suspendida/use-account-suspension', () => ({
@@ -74,6 +75,8 @@ async function advanceClock(ms: number) {
 
 beforeEach(() => {
   jest.resetAllMocks();
+  // resetAllMocks también borra el valor de la fábrica: se vuelve a fijar sin suspensión.
+  jest.mocked(useAccountSuspension).mockReturnValue(false);
 });
 
 describe('PanicListPage, estados de la lista', () => {
@@ -230,10 +233,11 @@ describe('useActivePanicAlerts', () => {
     jest.useFakeTimers();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     jest.mocked(apiGet).mockResolvedValue(page([alert], 1));
-    const { result, unmount } = renderHook(() => useActivePanicAlerts(true), {
-      wrapper: wrapperFor(client),
-    });
+    let unmount: (() => void) | undefined;
     try {
+      const hook = renderHook(() => useActivePanicAlerts(true), { wrapper: wrapperFor(client) });
+      unmount = hook.unmount;
+      const { result } = hook;
       await advanceClock(0);
       expect(result.current.data?.total).toBe(1);
       expect(apiGet).toHaveBeenCalledWith(
@@ -251,10 +255,13 @@ describe('useActivePanicAlerts', () => {
       expect(apiGet).toHaveBeenCalledTimes(3);
       await advanceClock(15_000);
       expect(apiGet).toHaveBeenCalledTimes(3);
-      await advanceClock(45_000);
+      // El borde exacto: a los 60 s del fallo, ni un milisegundo antes.
+      await advanceClock(44_999);
+      expect(apiGet).toHaveBeenCalledTimes(3);
+      await advanceClock(1);
       expect(apiGet).toHaveBeenCalledTimes(4);
     } finally {
-      unmount();
+      unmount?.();
       jest.useRealTimers();
     }
   });

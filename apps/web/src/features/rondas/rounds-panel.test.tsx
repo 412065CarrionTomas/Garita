@@ -39,6 +39,8 @@ async function openNew() {
 // Las llamadas de un test no cuentan en el siguiente, aunque un expect falle a mitad.
 afterEach(() => {
   jest.clearAllMocks();
+  // Los spies (como window.confirm) vuelven a su implementación real.
+  jest.restoreAllMocks();
   // Un *Once sin consumir no pasa al siguiente test; la API vuelve a su respuesta por defecto.
   jest.mocked(apiPost).mockReset().mockResolvedValue({ id: 'round-1' });
   jest.mocked(apiPatch).mockReset().mockResolvedValue({ id: 'round-1' });

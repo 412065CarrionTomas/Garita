@@ -99,6 +99,7 @@ describe('EditToolbar en edición', () => {
     expect(screen.getByRole('button', { name: 'Guardando…' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Deshacer' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Restablecer diseño' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeDisabled();
   });
 
   it('mientras trae cambios de otra pestaña, todo queda bloqueado sin decir que guarda', () => {

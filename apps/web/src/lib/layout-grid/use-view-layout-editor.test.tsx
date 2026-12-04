@@ -251,6 +251,10 @@ describe('useViewLayoutEditor, conflicto con otra pestaña', () => {
         expect.anything(),
       );
     });
+    // La mutación cierra la edición antes de desmontar.
+    await waitFor(() => {
+      expect(result.current.editing).toBe(false);
+    });
   });
 
   it('quedarse con lo del otro descarta el borrador y muestra lo que guardó el otro', async () => {
