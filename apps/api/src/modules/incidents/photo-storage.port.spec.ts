@@ -60,9 +60,10 @@ describe('CloudinaryPhotoStorage', () => {
       expect(() => storage.signedUrl('incident-photo-123', 'full')).toThrow(
         ServiceUnavailableException,
       );
-      expect(() => storage.authorizeUpload('company-1', 'incident-1')).toThrow(
-        ServiceUnavailableException,
-      );
+      // Sin importar si el error sale síncrono o como rechazo de la promesa, el llamador lo recibe igual.
+      await expect(
+        Promise.resolve().then(() => storage.authorizeUpload('company-1', 'incident-1')),
+      ).rejects.toThrow(ServiceUnavailableException);
       await expect(storage.inspectUpload('incident-photo-123')).rejects.toThrow(
         ServiceUnavailableException,
       );

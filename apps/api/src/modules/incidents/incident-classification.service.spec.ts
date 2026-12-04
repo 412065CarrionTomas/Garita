@@ -30,7 +30,7 @@ describe('IncidentClassificationService ramas de cola, listado, detalle y decisi
   const guard = (status = 'active') => ({ firstName: 'Pedro', lastName: 'Díaz', status });
   const listRow = (overrides: Record<string, unknown> = {}) => ({
     id: 'inc-1',
-    type: 'robo',
+    type: 'open_or_forced_access',
     description: 'Puerta forzada',
     occurredAtDevice: new Date('2030-06-10T10:00:00.000Z'),
     trustedAt: null,
@@ -47,7 +47,7 @@ describe('IncidentClassificationService ramas de cola, listado, detalle y decisi
     id: 'inc-1',
     siteId: 'site-1',
     shiftId: 'shift-1',
-    type: 'robo',
+    type: 'open_or_forced_access',
     description: 'Puerta forzada',
     occurredAtDevice: new Date('2030-06-10T10:00:00.000Z'),
     trustedAt: new Date('2030-06-10T10:01:00.000Z'),
@@ -130,7 +130,13 @@ describe('IncidentClassificationService ramas de cola, listado, detalle y decisi
     const result = await service.queue(admin, 'site-1');
 
     expect(incident.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: expect.objectContaining({ siteId: 'site-1' }) as unknown }),
+      expect.objectContaining({
+        where: expect.objectContaining({
+          classificationStatus: 'pending',
+          siteId: 'site-1',
+        }) as unknown,
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      }),
     );
     expect(result.items[0]).toMatchObject({ id: 'inc-1', guardName: 'Pedro Díaz', overdue: false });
   });
@@ -178,7 +184,7 @@ describe('IncidentClassificationService ramas de cola, listado, detalle y decisi
       hasta: '2030-06-10',
       q: 'puerta  díaz',
       predio: 'site-1',
-      tipo: 'robo',
+      tipo: 'open_or_forced_access',
       clasificacion: 'pending',
       gravedad: 'high',
       seguimiento: 'open',
@@ -188,14 +194,41 @@ describe('IncidentClassificationService ramas de cola, listado, detalle y decisi
       expect.objectContaining({
         where: expect.objectContaining({
           siteId: 'site-1',
-          type: 'robo',
+          type: 'open_or_forced_access',
+          classificationStatus: 'pending',
           severity: 'high',
           followUpStatus: 'open',
+          // Fechas (con OR por hora confiable) y una cláusula por palabra de "q".
+          AND: expect.arrayContaining([
+            expect.objectContaining({
+              OR: expect.arrayContaining([
+                expect.objectContaining({
+                  trustedAt: expect.objectContaining({
+                    gte: expect.any(Date) as unknown,
+                  }) as unknown,
+                }) as unknown,
+              ]) as unknown,
+            }) as unknown,
+            expect.objectContaining({
+              OR: expect.arrayContaining([
+                { description: { contains: 'puerta', mode: 'insensitive' } },
+              ]) as unknown,
+            }) as unknown,
+            expect.objectContaining({
+              OR: expect.arrayContaining([
+                { description: { contains: 'díaz', mode: 'insensitive' } },
+              ]) as unknown,
+            }) as unknown,
+          ]) as unknown,
         }) as unknown,
         skip: 10,
         take: 10,
       }),
     );
+    const listed = (incident.findMany.mock.calls as unknown[][])[0]?.[0] as {
+      where: { AND: unknown[] };
+    };
+    expect(listed.where.AND).toHaveLength(3);
   });
 
   it('el listado muestra el nombre de quien no es vigilador dado de baja sin marcarlo', async () => {
@@ -343,13 +376,13 @@ describe('IncidentClassificationService ramas de cola, listado, detalle y decisi
     incident.findMany.mockResolvedValueOnce([
       {
         id: 'rel-1',
-        type: 'robo',
+        type: 'open_or_forced_access',
         occurredAtDevice: new Date('2030-06-09T00:00:00.000Z'),
         trustedAt: new Date('2030-06-09T01:00:00.000Z'),
       },
       {
         id: 'rel-2',
-        type: 'intrusión',
+        type: 'intrusion',
         occurredAtDevice: new Date('2030-06-08T00:00:00.000Z'),
         trustedAt: null,
       },
@@ -359,13 +392,17 @@ describe('IncidentClassificationService ramas de cola, listado, detalle y decisi
 
     expect(result.timeline.map((entry) => entry.id)).toEqual(['act-1', 'cls-1']);
     expect(result.relatedIncidents).toEqual([
-      { id: 'rel-1', type: 'robo', occurredAt: new Date('2030-06-09T01:00:00.000Z') },
-      { id: 'rel-2', type: 'intrusión', occurredAt: new Date('2030-06-08T00:00:00.000Z') },
+      {
+        id: 'rel-1',
+        type: 'open_or_forced_access',
+        occurredAt: new Date('2030-06-09T01:00:00.000Z'),
+      },
+      { id: 'rel-2', type: 'intrusion', occurredAt: new Date('2030-06-08T00:00:00.000Z') },
     ]);
   });
 
   it('decidir sin motivo exige un incidente pendiente y guarda el comentario sin nota cliente vacía', async () => {
-    const { service, tx } = setup();
+    const { service, tx, systemIncident } = setup();
 
     await service.decide('inc-1', admin, {
       classification: 'client_visible',
@@ -375,6 +412,11 @@ describe('IncidentClassificationService ramas de cola, listado, detalle y decisi
       clientNote: '   ',
     } as never);
 
+    expect(systemIncident.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ classificationStatus: 'pending' }) as unknown,
+      }),
+    );
     expect(tx.incidentClassification.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ clientNote: null }) as unknown,
     });
@@ -432,7 +474,22 @@ describe('IncidentClassificationService ramas de cola, listado, detalle y decisi
     await expect(service.followUp('inc-1', admin, 'close', 'listo')).rejects.toBeInstanceOf(
       ConflictException,
     );
-    await expect(service.followUp('inc-1', admin, 'close', 'listo')).resolves.toBeDefined();
+  });
+
+  it('cerrar un seguimiento abierto lo pasa a cerrado y guarda la acción', async () => {
+    const { service, systemIncident, tx } = setup();
+
+    await service.followUp('inc-1', admin, 'close', 'listo');
+
+    expect(systemIncident.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ followUpStatus: 'open' }) as unknown,
+        data: expect.objectContaining({ followUpStatus: 'closed' }) as unknown,
+      }),
+    );
+    expect(tx.incidentFollowUpAction.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ kind: 'close', text: 'listo' }) as unknown,
+    });
   });
 
   it('reabrir un seguimiento que no está cerrado responde conflicto', async () => {

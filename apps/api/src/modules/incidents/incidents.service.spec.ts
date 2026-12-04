@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client';
 import { IncidentsService } from './incidents.service';
-import { INCIDENT_PHOTO_MAX_BYTES } from './photo-storage.port';
+import { INCIDENT_PHOTO_MAX_BYTES, type PhotoStoragePort } from './photo-storage.port';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { IncidentReport } from '@garita/shared';
 import type { ShiftCredentialPayload } from '../sync/shift-credential.service';
@@ -71,24 +71,33 @@ function setup() {
   const notifications = { notifySiteStaff: jest.fn().mockResolvedValue(undefined) };
   const realtime = { emitToSite: jest.fn() };
   const photos = {
-    authorizeUpload: jest
-      .fn()
-      .mockResolvedValue({ publicId: 'incidentes/c/inc-1/abc', signature: 's', timestamp: 1 }),
-    inspectUpload: jest
-      .fn()
-      .mockResolvedValue({ bytes: 1000, width: 10, height: 10, format: 'jpg' }),
+    authorizeUpload: jest.fn().mockResolvedValue({
+      cloudName: 'garita',
+      apiKey: 'key',
+      publicId: 'incidentes/c/inc-1/abc',
+      timestamp: 1,
+      signature: 's',
+      type: 'authenticated',
+      uploadUrl: 'https://upload.example.invalid',
+    }),
+    // Forma real del puerto: CloudinaryPhotoStorage.inspectUpload no devuelve formato.
+    inspectUpload: jest.fn().mockResolvedValue({ bytes: 1000, width: 10, height: 10 }),
   };
   const service = new IncidentsService(
     prisma,
     { now: () => now },
     notifications as never,
     realtime as never,
-    photos as never,
+    photos as unknown as PhotoStoragePort,
   );
   return { db, service, notifications, photos };
 }
 
 describe('IncidentsService recepción de incidentes', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it('un incidente de otro turno que el de la credencial no se recibe', async () => {
     const { service, db } = setup();
 
@@ -127,7 +136,6 @@ describe('IncidentsService recepción de incidentes', () => {
     expect(warn).toHaveBeenCalledWith(
       expect.objectContaining({ event: 'incident.notification_failed' }),
     );
-    warn.mockRestore();
   });
 });
 
@@ -184,7 +192,6 @@ describe('IncidentsService fotos', () => {
       bytes: INCIDENT_PHOTO_MAX_BYTES + 1,
       width: 10,
       height: 10,
-      format: 'jpg',
     });
 
     await expect(service.registerPhoto('inc-1', credential, 'pid')).rejects.toThrow(
