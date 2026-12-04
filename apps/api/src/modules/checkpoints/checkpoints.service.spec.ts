@@ -174,7 +174,10 @@ describe('CheckpointsService, etiquetas NFC, alta y calcomanías', () => {
     });
 
     const forSupervisor = await service.list('site', true, supervisor);
-    expect(forSupervisor[1]?.etiquetaNfc).not.toHaveProperty('uid');
+    expect(forSupervisor[1]?.etiquetaNfc).toEqual({
+      status: 'active',
+      associatedAt: new Date('2026-11-02T00:00:00Z'),
+    });
     expect(forSupervisor[1]?.tagType).toBe('nfc_secure');
 
     const anonymous = await service.list('site', true);
