@@ -87,7 +87,10 @@ describe('ReportsService.points', () => {
           where: {
             invalidatedAt: null,
             countsForCompliance: true,
-            shift: { siteId: { in: ['s1'] }, status: { not: 'cancelled' } },
+            shift: {
+              siteId: { in: ['s1'] },
+              status: { notIn: ['cancelled', 'cancelled_by_suspension'] },
+            },
             OR: [
               {
                 trustedAt: {
@@ -243,11 +246,14 @@ describe('ReportsService.siteDayGrid', () => {
         ],
       },
     ]);
-    // Solo se leen ventanas de los predios del alcance (el predio pedido).
+    // Solo se leen ventanas de los predios del alcance (el predio pedido), sin turnos cancelados.
     expect(roundWindowFind).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          shift: expect.objectContaining({ siteId: { in: ['s1'] } }) as unknown,
+          shift: {
+            siteId: { in: ['s1'] },
+            status: { notIn: ['cancelled', 'cancelled_by_suspension'] },
+          },
         }) as unknown,
       }),
     );
@@ -477,6 +483,17 @@ describe('ReportsService rondas, detalle y pendientes', () => {
     expect(db.notice.aggregate).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { siteId: { in: ['s1'] }, kind: 'shift_unsynced', status: 'open' },
+      }),
+    );
+    expect(db.roundWindowState.aggregate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          status: 'in_review',
+          shift: {
+            siteId: { in: ['s1'] },
+            status: { notIn: ['cancelled', 'cancelled_by_suspension'] },
+          },
+        },
       }),
     );
     expect(db.shift.aggregate).toHaveBeenCalledWith(
