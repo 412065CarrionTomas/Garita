@@ -15,6 +15,7 @@ import {
 } from './photo-storage.port';
 import { PrismaService } from '../prisma/prisma.service';
 import { CLOCK, type Clock } from '../../common/clock';
+import { isPrismaError } from '../../common/prisma-errors';
 import { clockFields } from '../server-time/clock-fields';
 import { NOTIFICATIONS_PORT, type NotificationsPort } from '../../common/ports/notifications.port';
 import { REALTIME_PORT, type RealtimePort } from '../../common/ports/realtime.port';
@@ -216,8 +217,9 @@ export class IncidentsService {
         });
         return photo;
       });
-    } catch {
-      throw new ConflictException('La foto ya fue registrada o se alcanzó el límite de cinco');
+    } catch (error) {
+      if (isPrismaError(error, 'P2002')) throw new ConflictException('La foto ya fue registrada');
+      throw error;
     }
   }
 

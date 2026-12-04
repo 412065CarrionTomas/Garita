@@ -208,12 +208,39 @@ describe('IncidentsService fotos', () => {
     );
   });
 
-  it('una autorización ya consumida al confirmar responde conflicto', async () => {
+  it('una autorización ya consumida al confirmar responde no encontrado', async () => {
     const { service, db } = setup();
     db.incidentPhotoAuthorization.deleteMany.mockResolvedValueOnce({ count: 0 });
 
     await expect(service.registerPhoto('inc-1', credential, 'pid')).rejects.toThrow(
-      'La foto ya fue registrada o se alcanzó el límite de cinco',
+      NotFoundException,
+    );
+  });
+
+  it('al confirmar, el límite de cinco fotos se propaga con su propio mensaje', async () => {
+    const { service, db } = setup();
+    db.incidentPhoto.count.mockResolvedValueOnce(0).mockResolvedValueOnce(5);
+
+    await expect(service.registerPhoto('inc-1', credential, 'pid')).rejects.toThrow(
+      'El incidente ya tiene cinco fotos',
+    );
+  });
+
+  it('una foto ya registrada (violación de unicidad) responde conflicto', async () => {
+    const { service, db } = setup();
+    db.incidentPhoto.create.mockRejectedValueOnce(uniqueViolation());
+
+    await expect(service.registerPhoto('inc-1', credential, 'pid')).rejects.toThrow(
+      'La foto ya fue registrada',
+    );
+  });
+
+  it('un error de base de datos al registrar la foto se propaga sin disfrazarse de duplicado', async () => {
+    const { service, db } = setup();
+    db.incidentPhoto.create.mockRejectedValueOnce(new Error('caída de base'));
+
+    await expect(service.registerPhoto('inc-1', credential, 'pid')).rejects.toThrow(
+      'caída de base',
     );
   });
 });
