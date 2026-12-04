@@ -257,6 +257,25 @@ describe('supervisión: estados del turno en la lista', () => {
     expect(result).toEqual([expect.objectContaining({ status: 'without_guard' })]);
   });
 
+  it('un turno cerrado no figura sin vigilador si después dieron de baja al vigilador', async () => {
+    const service = build([
+      row({
+        status: 'closed',
+        assignments: [
+          {
+            id: 'assignment',
+            guardId: 'guard',
+            guard: { id: 'guard', firstName: 'Ana', lastName: 'Ruiz', status: 'deactivated' },
+          },
+        ],
+      }),
+    ]);
+
+    const result = await service.list({}, user);
+
+    expect(result).toEqual([expect.objectContaining({ status: 'closed' })]);
+  });
+
   it('un turno cerrado antes de tiempo y que aún no terminó figura como sin cubrir', async () => {
     const service = build([
       row({ status: 'closed', closedEarly: true, closeReason: 'Descompostura' }),
@@ -377,6 +396,27 @@ describe('supervisión: detalle, filtros de marcas y reglas de cobertura', () =>
     const detail = await service.detail('shift', user, {});
 
     expect(detail.canCover).toBe(false);
+  });
+
+  it('el detalle de un turno cerrado no figura sin vigilador si después dieron de baja al vigilador', async () => {
+    const service = buildDetail(
+      detailShift({
+        status: 'closed',
+        assignments: [
+          {
+            id: 'current',
+            isCurrent: true,
+            guardId: 'guard',
+            assignedBy: null,
+            guard: { id: 'guard', firstName: 'Ana', lastName: 'Ruiz', status: 'deactivated' },
+          },
+        ],
+      }),
+    );
+
+    const detail = await service.detail('shift', user, {});
+
+    expect(detail.status).toBe('closed');
   });
 
   it('un turno cerrado antes de tiempo por otro motivo sí se puede cubrir', async () => {
