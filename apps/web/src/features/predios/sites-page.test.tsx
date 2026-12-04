@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { renderWithQueryClient } from '@/test/render';
 import { useAuth } from '../auth/auth-context';
-import { apiGet, apiPut, apiPatch, apiPost } from '@/lib/api-client';
+import { apiGet, apiPut, apiPatch, apiPost, ApiError } from '@/lib/api-client';
 import { fetchSiteAddress } from '../mapa/photon';
 import { SitesPage } from './sites-page';
 
@@ -59,6 +59,24 @@ jest.mock('@/lib/api-client', () => ({
     }
   },
 }));
+
+// resetAllMocks borra las implementaciones de la factoría: se guardan para restaurarlas en cada test.
+const defaults = {
+  apiGet: jest.mocked(apiGet).getMockImplementation(),
+  apiPost: jest.mocked(apiPost).getMockImplementation(),
+  apiPatch: jest.mocked(apiPatch).getMockImplementation(),
+  apiPut: jest.mocked(apiPut).getMockImplementation(),
+  fetchSiteAddress: jest.mocked(fetchSiteAddress).getMockImplementation(),
+};
+
+beforeEach(() => {
+  jest.resetAllMocks();
+  jest.mocked(apiGet).mockImplementation(defaults.apiGet);
+  jest.mocked(apiPost).mockImplementation(defaults.apiPost);
+  jest.mocked(apiPatch).mockImplementation(defaults.apiPatch);
+  jest.mocked(apiPut).mockImplementation(defaults.apiPut);
+  jest.mocked(fetchSiteAddress).mockImplementation(defaults.fetchSiteAddress);
+});
 
 const profile = (role: 'admin' | 'supervisor') =>
   ({
@@ -385,4 +403,336 @@ it('al mover la ubicación completa la dirección, conserva la altura y no pisa 
     await Promise.resolve();
   });
   expect(address).toHaveValue('Ruta 9 km 4');
+});
+
+const SITE = {
+  id: 'site-1',
+  clientId: 'client-1',
+  client: { id: 'client-1', name: 'Cliente desde predio' },
+  name: 'Sede',
+  address: 'Calle 1',
+  latitude: -34,
+  longitude: -58,
+  status: 'active',
+  hasActiveSupervisor: false,
+  supervisors: [{ user: { id: 'supervisor-1' } }],
+};
+
+const SUPERVISORS = [
+  { id: 'supervisor-1', firstName: 'Ana', lastName: 'Gómez' },
+  { id: 'supervisor-2', firstName: 'Bruno', lastName: 'Pérez' },
+];
+
+/** Responde las consultas que cumplan `matches`; el resto sigue con el mock original. */
+function answerGet(matches: (path: string) => boolean, answer: (path: string) => Promise<unknown>) {
+  const original = defaults.apiGet;
+  if (!original) throw new Error('Falta el mock por defecto de apiGet');
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path, schema) => (matches(path) ? answer(path) : original(path, schema)));
+}
+
+const answerSites = (sites: unknown[]) => {
+  answerGet(
+    (path) => path === '/predios',
+    () => Promise.resolve(sites),
+  );
+};
+
+function formOf(button: HTMLElement) {
+  const form = button.closest('form');
+  if (!form) throw new Error('El botón no está dentro de un formulario');
+  return form;
+}
+
+describe('SitesPage: ramas de velocidad, listado, edición, supervisores y baja', () => {
+  it.each([
+    [{ maxSpeedProfile: 'bicycle' }, 'Bicicleta (25 km/h)'],
+    [{ maxSpeedProfile: 'vehicle' }, 'Vehículo (60 km/h)'],
+    [{ maxSpeedProfile: 'custom', maxSpeedKmh: 25 }, 'Personalizado (25 km/h)'],
+    [{ maxSpeedProfile: 'custom', maxSpeedKmh: null }, 'Personalizado (10 km/h)'],
+  ])(
+    'muestra en solo lectura la velocidad del predio a quien no la puede cambiar (%o)',
+    async (speed, label) => {
+      answerSites([{ ...SITE, ...speed }]);
+      jest.mocked(useAuth).mockReturnValue(profile('supervisor'));
+      const user = userEvent.setup();
+      renderWithQueryClient(<SitesPage />);
+      await user.click(await screen.findByRole('tab', { name: 'Configuración' }));
+      expect(await screen.findByText(label)).toBeInTheDocument();
+      expect(
+        screen.queryByRole('combobox', { name: 'Velocidad máxima de recorrido para Sede' }),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it('rechaza una velocidad personalizada fuera de rango antes de guardar', async () => {
+    jest.mocked(useAuth).mockReturnValue(profile('admin'));
+    const user = userEvent.setup();
+    renderWithQueryClient(<SitesPage />);
+    await user.click(await screen.findByRole('tab', { name: 'Configuración' }));
+    await user.selectOptions(
+      await screen.findByRole('combobox', { name: 'Velocidad máxima de recorrido para Sede' }),
+      'custom',
+    );
+    const kmh = screen.getByRole('spinbutton', {
+      name: 'Velocidad personalizada en km/h para Sede',
+    });
+    await user.clear(kmh);
+    await user.type(kmh, '200');
+    fireEvent.submit(formOf(screen.getByRole('button', { name: 'Guardar velocidad' })));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(apiPatch).not.toHaveBeenCalled();
+  });
+
+  it('cierra el aviso de velocidad actualizada', async () => {
+    jest.mocked(useAuth).mockReturnValue(profile('admin'));
+    const user = userEvent.setup();
+    renderWithQueryClient(<SitesPage />);
+    await user.click(await screen.findByRole('tab', { name: 'Configuración' }));
+    await user.selectOptions(
+      await screen.findByRole('combobox', { name: 'Velocidad máxima de recorrido para Sede' }),
+      'bicycle',
+    );
+    await user.click(screen.getByRole('button', { name: 'Guardar velocidad' }));
+    expect(await screen.findByText('Velocidad actualizada.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cerrar aviso' }));
+    await waitFor(() => {
+      expect(screen.queryByText('Velocidad actualizada.')).not.toBeInTheDocument();
+    });
+  });
+
+  it('avisa si no se pudieron cargar los predios', async () => {
+    answerGet(
+      (path) => path === '/predios',
+      () => Promise.reject(new ApiError('HTTP 500', 500)),
+    );
+    jest.mocked(useAuth).mockReturnValue(profile('admin'));
+    renderWithQueryClient(<SitesPage />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No se pudieron cargar los predios.',
+    );
+  });
+
+  it('ofrece crear el primer predio cuando todavía no hay ninguno', async () => {
+    answerSites([]);
+    jest.mocked(useAuth).mockReturnValue(profile('admin'));
+    const user = userEvent.setup();
+    renderWithQueryClient(<SitesPage />);
+    expect(await screen.findByText('Todavía no hay predios')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Nuevo predio' }));
+    expect(await screen.findByRole('dialog', { name: 'Alta de predio' })).toBeInTheDocument();
+  });
+
+  it('muestra un predio dado de baja como inactivo, sin editarlo ni darlo de baja', async () => {
+    answerSites([{ ...SITE, status: 'inactive' }]);
+    jest.mocked(useAuth).mockReturnValue(profile('admin'));
+    const user = userEvent.setup();
+    renderWithQueryClient(<SitesPage />);
+    expect(await screen.findByText('Inactivo')).toBeInTheDocument();
+    expect(screen.getByText(/Cliente desde predio · Inactivo/)).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Configuración' }));
+    expect(screen.queryByRole('button', { name: 'Editar predio' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Dar de baja' })).not.toBeInTheDocument();
+  });
+
+  it('oculta la lista con su botón y con un clic fuera de ella', async () => {
+    jest.mocked(useAuth).mockReturnValue(profile('admin'));
+    const user = userEvent.setup();
+    renderWithQueryClient(<SitesPage />);
+    await user.click(await screen.findByRole('button', { name: 'Ocultar lista de predios' }));
+    expect(screen.queryByRole('navigation', { name: 'Lista de predios' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Mostrar lista de predios' }));
+    const overlay = screen.getByRole('navigation', {
+      name: 'Lista de predios',
+    }).previousElementSibling;
+    if (!(overlay instanceof HTMLElement)) throw new Error('Falta la capa que cierra la lista');
+    await user.click(overlay);
+    expect(screen.queryByRole('navigation', { name: 'Lista de predios' })).not.toBeInTheDocument();
+  });
+
+  it('completa la dirección y la ubicación con la sugerencia elegida y guarda los textos del acceso', async () => {
+    jest.mocked(useAuth).mockReturnValue(profile('admin'));
+    jest.mocked(fetch).mockResolvedValue({
+      ok: true,
+      json: () =>
+        Promise.resolve({
+          features: [
+            {
+              geometry: { coordinates: [-64.18, -31.42] },
+              properties: { name: 'Calle 100', city: 'Córdoba' },
+            },
+          ],
+        }),
+    } as unknown as Response);
+    const user = userEvent.setup();
+    renderWithQueryClient(<SitesPage />);
+    await user.click(await screen.findByRole('button', { name: 'Nuevo predio' }));
+    const dialog = screen.getByRole('dialog', { name: 'Alta de predio' });
+    await user.selectOptions(await within(dialog).findByLabelText('Cliente'), 'client-1');
+    await user.type(within(dialog).getByLabelText('Nombre'), 'Depósito Sur');
+    await user.type(within(dialog).getByRole('combobox', { name: 'Dirección' }), 'Calle');
+    await user.click(await within(dialog).findByRole('option', { name: 'Calle 100, Córdoba' }));
+    expect(within(dialog).getByRole('combobox', { name: 'Dirección' })).toHaveValue(
+      'Calle 100, Córdoba',
+    );
+    expect(within(dialog).getByLabelText('Latitud')).toHaveValue(-31.42);
+    expect(within(dialog).getByLabelText('Longitud')).toHaveValue(-64.18);
+    await user.type(within(dialog).getByLabelText('Instrucciones de acceso'), 'Portón azul');
+    await user.type(within(dialog).getByLabelText('Observaciones'), 'Perro suelto');
+    await user.click(within(dialog).getByRole('button', { name: 'Guardar predio' }));
+    await waitFor(() => {
+      expect(apiPost).toHaveBeenCalledWith(
+        '/predios',
+        expect.objectContaining({
+          name: 'Depósito Sur',
+          clientId: 'client-1',
+          accessInstructions: 'Portón azul',
+          observations: 'Perro suelto',
+        }),
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+  });
+
+  it('valida la edición del predio antes de guardar', async () => {
+    jest.mocked(useAuth).mockReturnValue(profile('admin'));
+    const user = userEvent.setup();
+    renderWithQueryClient(<SitesPage />);
+    await user.click(await screen.findByRole('tab', { name: 'Configuración' }));
+    await user.click(await screen.findByRole('button', { name: 'Editar predio' }));
+    const dialog = screen.getByRole('dialog', { name: 'Editar predio' });
+    await user.clear(within(dialog).getByLabelText('Nombre'));
+    fireEvent.submit(formOf(within(dialog).getByRole('button', { name: 'Guardar cambios' })));
+    expect(await within(dialog).findByRole('alert')).toBeInTheDocument();
+    expect(apiPatch).not.toHaveBeenCalled();
+  });
+
+  it('muestra el conflicto de nombre que devuelve la API al editar', async () => {
+    jest.mocked(useAuth).mockReturnValue(profile('admin'));
+    jest.mocked(apiPatch).mockRejectedValueOnce(new ApiError('HTTP 409', 409));
+    const user = userEvent.setup();
+    renderWithQueryClient(<SitesPage />);
+    await user.click(await screen.findByRole('tab', { name: 'Configuración' }));
+    await user.click(await screen.findByRole('button', { name: 'Editar predio' }));
+    const dialog = screen.getByRole('dialog', { name: 'Editar predio' });
+    await user.click(within(dialog).getByRole('button', { name: 'Guardar cambios' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'Ya existe un predio con ese nombre en el cliente',
+    );
+  });
+
+  it('vuelve a cargar el listado después de guardar la conectividad', async () => {
+    jest.mocked(useAuth).mockReturnValue(profile('admin'));
+    const user = userEvent.setup();
+    renderWithQueryClient(<SitesPage />);
+    await user.click(await screen.findByRole('tab', { name: 'Configuración' }));
+    await user.click(await screen.findByRole('button', { name: 'Guardar conectividad' }));
+    await waitFor(() => {
+      expect(apiPut).toHaveBeenCalledWith(
+        '/predios/site-1/conectividad',
+        expect.anything(),
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+    await waitFor(() => {
+      expect(jest.mocked(apiGet).mock.calls.filter(([path]) => path === '/predios')).toHaveLength(
+        2,
+      );
+    });
+  });
+
+  it('muestra sin asignar a un predio que no trae supervisores', async () => {
+    answerSites([{ ...SITE, supervisors: undefined }]);
+    jest.mocked(useAuth).mockReturnValue(profile('admin'));
+    const user = userEvent.setup();
+    renderWithQueryClient(<SitesPage />);
+    await user.click(await screen.findByRole('tab', { name: 'Configuración' }));
+    expect(await screen.findByRole('checkbox', { name: 'Ana Gómez' })).not.toBeChecked();
+  });
+
+  it('suma un supervisor a la asignación del predio', async () => {
+    answerGet(
+      (path) => path === '/predios/supervisores-disponibles',
+      () => Promise.resolve(SUPERVISORS),
+    );
+    jest.mocked(useAuth).mockReturnValue(profile('admin'));
+    const user = userEvent.setup();
+    renderWithQueryClient(<SitesPage />);
+    await user.click(await screen.findByRole('tab', { name: 'Configuración' }));
+    await user.click(await screen.findByRole('checkbox', { name: 'Bruno Pérez' }));
+    await waitFor(() => {
+      expect(apiPut).toHaveBeenCalledWith(
+        '/predios/site-1/supervisores',
+        { supervisorIds: ['supervisor-1', 'supervisor-2'] },
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+  });
+
+  it('revierte la asignación y avisa si el supervisor no se pudo guardar', async () => {
+    answerGet(
+      (path) => path === '/predios/supervisores-disponibles',
+      () => Promise.resolve(SUPERVISORS),
+    );
+    jest.mocked(apiPut).mockRejectedValueOnce(new Error('Sin respuesta del servidor'));
+    jest.mocked(useAuth).mockReturnValue(profile('admin'));
+    const user = userEvent.setup();
+    renderWithQueryClient(<SitesPage />);
+    await user.click(await screen.findByRole('tab', { name: 'Configuración' }));
+    const bruno = await screen.findByRole('checkbox', { name: 'Bruno Pérez' });
+    await user.click(bruno);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Sin respuesta del servidor');
+    await waitFor(() => {
+      expect(screen.getByRole('checkbox', { name: 'Bruno Pérez' })).not.toBeChecked();
+    });
+  });
+
+  it('avisa si no se pudo consultar el impacto de la baja y no deja confirmarla', async () => {
+    answerGet(
+      (path) => path.endsWith('/impacto-baja'),
+      () => Promise.reject(new ApiError('HTTP 500', 500)),
+    );
+    jest.mocked(useAuth).mockReturnValue(profile('admin'));
+    const user = userEvent.setup();
+    renderWithQueryClient(<SitesPage />);
+    await user.click(await screen.findByRole('tab', { name: 'Configuración' }));
+    await user.click(await screen.findByRole('button', { name: 'Dar de baja' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo consultar el impacto');
+    expect(screen.getByRole('button', { name: 'Confirmar baja' })).toBeDisabled();
+  });
+
+  it('muestra el error si la baja no se pudo confirmar', async () => {
+    jest.mocked(apiPost).mockRejectedValueOnce(new Error('No se pudo dar de baja el predio'));
+    jest.mocked(useAuth).mockReturnValue(profile('admin'));
+    const user = userEvent.setup();
+    renderWithQueryClient(<SitesPage />);
+    await user.click(await screen.findByRole('tab', { name: 'Configuración' }));
+    await user.click(await screen.findByRole('button', { name: 'Dar de baja' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Confirmar baja' })).toBeEnabled();
+    });
+    await user.click(screen.getByRole('button', { name: 'Confirmar baja' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo dar de baja el predio');
+  });
+
+  it('ajusta la columna de supervisores al alto disponible cuando la pantalla lo puede medir', async () => {
+    // jsdom no tiene layout: se simula un elemento visible para que el hook mida una altura.
+    const visible = jest
+      .spyOn(Element.prototype, 'getClientRects')
+      .mockReturnValue([{}] as unknown as DOMRectList);
+    try {
+      jest.mocked(useAuth).mockReturnValue(profile('admin'));
+      const user = userEvent.setup();
+      renderWithQueryClient(<SitesPage />);
+      await user.click(await screen.findByRole('tab', { name: 'Configuración' }));
+      const supervisors = await screen.findByRole('group', { name: 'Supervisores asignados' });
+      expect(supervisors.parentElement).toHaveClass('xl:max-h-(--side-height)');
+    } finally {
+      visible.mockRestore();
+    }
+  });
 });

@@ -7,7 +7,14 @@ import type { ShiftExecutionService } from '../shift-execution/shift-execution.s
 import type { UsersService } from '../users/users.service';
 import type { FirebaseIdentityProvider } from '../auth/auth.types';
 
-function setup() {
+// Métodos de Prisma que un test reemplaza para su caso (p. ej. findFirst o create).
+interface Overrides {
+  client?: Record<string, jest.Mock>;
+  site?: Record<string, jest.Mock>;
+  siteSupervisor?: Record<string, jest.Mock>;
+}
+
+function setup(overrides: Overrides = {}) {
   const shifts = [{ id: 'shift', assignments: [] }];
   const db = {
     site: {
@@ -15,6 +22,7 @@ function setup() {
       update: jest.fn().mockResolvedValue({ id: 'site' }),
       updateMany: jest.fn(),
       create: jest.fn(),
+      ...overrides.site,
     },
     client: {
       findUniqueOrThrow: jest
@@ -24,6 +32,7 @@ function setup() {
       update: jest.fn().mockResolvedValue({ id: 'client' }),
       count: jest.fn().mockResolvedValue(7),
       findMany: jest.fn().mockResolvedValue([]),
+      ...overrides.client,
     },
     user: {
       count: jest.fn().mockResolvedValue(2),
@@ -41,7 +50,7 @@ function setup() {
       updateMany: jest.fn(),
     },
     shiftAssignment: { updateMany: jest.fn() },
-    siteSupervisor: { deleteMany: jest.fn() },
+    siteSupervisor: { deleteMany: jest.fn(), ...overrides.siteSupervisor },
     invitation: { updateMany: jest.fn() },
     notificationDevice: { deleteMany: jest.fn() },
     nfcTag: { updateMany: jest.fn() },
@@ -100,6 +109,10 @@ function setup() {
   return { service, db, resources, firebase, users, systemUser };
 }
 describe('SitesService audit regressions', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it('pagina clientes buscando cada palabra y no ordena por predios al supervisor', async () => {
     const { service, db } = setup();
     db.client.count.mockResolvedValueOnce(14).mockResolvedValueOnce(3);
@@ -294,33 +307,6 @@ describe('contacto único del cliente', () => {
     );
     expect(firebase.setEmail).toHaveBeenLastCalledWith('f1', 'old@example.invalid');
   });
-
-  it('reactiva cliente, predios y contacto; informa la falla de acceso sin deshacer el cliente', async () => {
-    const { service, db, users } = setup();
-    db.user.findFirst.mockResolvedValue(contact);
-    await expect(service.reactivateClient('client', 'admin')).resolves.toMatchObject({
-      access: 'restored',
-    });
-    expect(db.site.updateMany).toHaveBeenCalledWith({
-      where: { clientId: 'client' },
-      data: { status: 'active' },
-    });
-    expect(users.reactivate).toHaveBeenCalledTimes(1);
-    users.detail.mockResolvedValueOnce({ status: 'invitation_pending' });
-    await expect(service.reactivateClient('client', 'admin')).resolves.toMatchObject({
-      access: 'invited',
-    });
-    const logger = jest.spyOn(Logger.prototype, 'error').mockImplementation();
-    users.reactivate.mockRejectedValueOnce(new Error('Firebase'));
-    await expect(service.reactivateClient('client', 'admin')).resolves.toMatchObject({
-      access: 'failed',
-    });
-    logger.mockRestore();
-    db.client.updateMany.mockResolvedValueOnce({ count: 0 });
-    await expect(service.reactivateClient('client', 'admin')).rejects.toMatchObject({
-      status: 409,
-    });
-  });
 });
 
 describe('sites for the guard', () => {
@@ -389,5 +375,555 @@ describe('sites for the guard', () => {
         nextShiftAt: '2026-11-14T03:00:00.000Z',
       },
     ]);
+  });
+});
+
+describe('SitesService ramas de clientes, predios y supervisores', () => {
+  beforeEach(() => {
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  const clientInput = {
+    name: 'Ferretería Sur',
+    firstName: 'Ana',
+    lastName: 'Pérez',
+    phone: '+54 11 5555-1234',
+    email: 'ana@example.invalid',
+    taxId: '30714200123',
+  };
+  const prismaConflict = (meta?: Record<string, unknown>) =>
+    new Prisma.PrismaClientKnownRequestError('duplicado', {
+      code: 'P2002',
+      clientVersion: '7.0.0',
+      ...(meta ? { meta } : {}),
+    });
+
+  it.each([
+    ['recientes', 'desc', [{ createdAt: 'desc' }, { id: 'asc' }]],
+    [
+      'contacto',
+      'desc',
+      [{ firstName: 'desc' }, { lastName: 'desc' }, { name: 'asc' }, { id: 'asc' }],
+    ],
+    ['telefono', 'asc', [{ phone: 'asc' }, { name: 'asc' }, { id: 'asc' }]],
+    ['estado', 'desc', [{ status: 'desc' }, { name: 'asc' }, { id: 'asc' }]],
+    ['nombre', 'desc', [{ name: 'desc' }, { id: 'asc' }]],
+  ] as const)('ordena clientes por %s en sentido %s', async (orden, sentido, expected) => {
+    const { service, db } = setup();
+
+    await service.listClients({ orden, sentido, pagina: 1, porPagina: 10 }, {
+      role: 'admin',
+      userId: 'admin',
+    } as never);
+
+    const args = (db.client.findMany.mock.calls as unknown[][])[0]?.[0] as { orderBy: unknown };
+    expect(args.orderBy).toEqual(expected);
+  });
+
+  it('busca el CUIT sin guiones cuando el término es numérico', async () => {
+    const { service, db } = setup();
+
+    await service.listClients({ buscar: '30-7142', orden: 'nombre', pagina: 1, porPagina: 10 }, {
+      role: 'admin',
+      userId: 'admin',
+    } as never);
+
+    const args = (db.client.findMany.mock.calls as unknown[][])[0]?.[0] as {
+      where: { AND: { OR: object[] }[] };
+    };
+    expect(args.where.AND[0]?.OR).toContainEqual({ taxId: { contains: '307142' } });
+  });
+
+  it.each([
+    ['active', 14],
+    ['inactive', 3],
+    [undefined, 17],
+  ] as const)('el total con estado %s es %i', async (estado, expectedTotal) => {
+    const { service, db } = setup();
+    db.client.count.mockResolvedValueOnce(14).mockResolvedValueOnce(3);
+
+    const page = await service.listClients({ estado, orden: 'nombre', pagina: 1, porPagina: 10 }, {
+      role: 'admin',
+      userId: 'admin',
+    } as never);
+
+    expect(page.total).toBe(expectedTotal);
+    expect(page.paginas).toBe(Math.ceil(expectedTotal / 10));
+  });
+
+  it.each([
+    ['taxId', { taxId: '30714200123' }, 'Ya existe un cliente con ese CUIT'],
+    ['email', { email: ['ana@example.invalid'] }, 'Ese correo ya está en uso'],
+    ['nombre', undefined, 'Ya existe un cliente con ese nombre'],
+  ] as const)('traduce el duplicado de %s a un conflicto', async (_label, meta, message) => {
+    const create = jest
+      .fn()
+      .mockRejectedValue(prismaConflict(meta ? { target: Object.keys(meta) } : undefined));
+    const { service, users, db } = setup({ client: { create } });
+    users.create.mockImplementation(
+      async (
+        _data: unknown,
+        _admin: unknown,
+        _company: unknown,
+        action: (tx: unknown) => Promise<unknown>,
+      ) => {
+        await action(db);
+        return { invitationStatus: 'sent' };
+      },
+    );
+
+    await expect(service.createClient(clientInput as never, 'admin', 'c1')).rejects.toThrow(
+      message,
+    );
+  });
+
+  it('guarda el cargo y el CUIT del cliente al darlo de alta', async () => {
+    const create = jest.fn().mockResolvedValue({ id: 'client-9', name: 'Ferretería Sur' });
+    const { service, users, db } = setup({ client: { create } });
+    db.client.findUniqueOrThrow.mockResolvedValueOnce({ id: 'client-9', name: 'Ferretería Sur' });
+    users.create.mockImplementation(
+      async (
+        _data: unknown,
+        _admin: unknown,
+        _company: unknown,
+        action: (tx: unknown) => Promise<unknown>,
+      ) => {
+        await action(db);
+        return { invitationStatus: 'sent' };
+      },
+    );
+
+    const client = await service.createClient(
+      { ...clientInput, position: 'Gerente' },
+      'admin',
+      'c1',
+    );
+
+    expect(users.create).toHaveBeenCalledWith(
+      expect.objectContaining({ role: 'client', email: 'ana@example.invalid' }),
+      'admin',
+      'c1',
+      expect.any(Function),
+    );
+    expect(create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        position: 'Gerente',
+        taxId: '30714200123',
+        companyId: 'c1',
+      }) as unknown,
+    });
+    // El cliente que se devuelve es el que se creó, leído por su id.
+    expect(db.client.findUniqueOrThrow).toHaveBeenCalledWith({ where: { id: 'client-9' } });
+    expect(client).toMatchObject({ id: 'client-9', invitationStatus: 'sent' });
+  });
+
+  it('rechaza un correo que Firebase ya usa para otra cuenta', async () => {
+    const { service, db, firebase } = setup();
+    db.user.findFirst.mockResolvedValueOnce({
+      id: 'u9',
+      email: 'vieja@example.invalid',
+      firebaseUid: 'f9',
+    });
+    firebase.setEmail.mockRejectedValueOnce(
+      Object.assign(new Error('exists'), { code: 'auth/email-already-exists' }),
+    );
+
+    await expect(service.updateClient('client', clientInput as never, 'admin')).rejects.toThrow(
+      'Ese correo ya está en uso',
+    );
+  });
+
+  it('propaga otra falla de Firebase al cambiar el correo sin tocar la base', async () => {
+    const { service, db, firebase } = setup();
+    db.user.findFirst.mockResolvedValueOnce({
+      id: 'u9',
+      email: 'vieja@example.invalid',
+      firebaseUid: 'f9',
+    });
+    firebase.setEmail.mockRejectedValueOnce(new Error('firebase caído'));
+
+    await expect(service.updateClient('client', clientInput as never, 'admin')).rejects.toThrow(
+      'firebase caído',
+    );
+    expect(db.client.update).not.toHaveBeenCalled();
+  });
+
+  it('devuelve el correo anterior a Firebase si la base falla al editar', async () => {
+    const { service, db, firebase } = setup();
+    db.user.findFirst.mockResolvedValueOnce({
+      id: 'u9',
+      email: 'vieja@example.invalid',
+      firebaseUid: 'f9',
+    });
+    db.client.update.mockRejectedValueOnce(new Error('base caída'));
+
+    await expect(service.updateClient('client', clientInput as never, 'admin')).rejects.toThrow(
+      'base caída',
+    );
+    expect(firebase.setEmail).toHaveBeenLastCalledWith('f9', 'vieja@example.invalid');
+  });
+
+  it('registra la falla de la compensación en Firebase y devuelve el error original', async () => {
+    const { service, db, firebase } = setup();
+    db.user.findFirst.mockResolvedValueOnce({
+      id: 'u9',
+      email: 'vieja@example.invalid',
+      firebaseUid: 'f9',
+    });
+    db.client.update.mockRejectedValueOnce(new Error('base caída'));
+    firebase.setEmail.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('sin red'));
+    const logger = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+    await expect(service.updateClient('client', clientInput as never, 'admin')).rejects.toThrow(
+      'base caída',
+    );
+    expect(logger).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'client_email_rollback_failed',
+        userId: 'u9',
+        error: 'sin red',
+      }),
+    );
+  });
+
+  it('reactiva cliente y predios, y restaura el acceso del contacto', async () => {
+    const { service, db, users } = setup();
+    db.user.findFirst.mockResolvedValueOnce({
+      id: 'u9',
+      email: 'old@example.invalid',
+      firebaseUid: 'f9',
+    });
+
+    const client = await service.reactivateClient('client', 'admin');
+
+    expect(client.access).toBe('restored');
+    expect(db.site.updateMany).toHaveBeenCalledWith({
+      where: { clientId: 'client' },
+      data: { status: 'active' },
+    });
+    expect(users.reactivate).toHaveBeenCalledWith('u9', 'admin');
+  });
+
+  it('informa que el acceso no se restauró si el cliente no tiene contacto', async () => {
+    const { service } = setup();
+
+    const client = await service.reactivateClient('client', 'admin');
+
+    expect(client.access).toBe('none');
+  });
+
+  it('pide reenviar la invitación si la cuenta sigue pendiente tras reactivar', async () => {
+    const { service, db, users } = setup();
+    db.user.findFirst.mockResolvedValueOnce({
+      id: 'u9',
+      email: 'old@example.invalid',
+      firebaseUid: 'f9',
+    });
+    users.detail.mockResolvedValueOnce({ status: 'invitation_pending' });
+    users.resend.mockResolvedValueOnce({ invitationStatus: 'sent' });
+
+    const client = await service.reactivateClient('client', 'admin');
+
+    expect(client.access).toBe('invited');
+    expect(users.resend).toHaveBeenCalledWith('u9', 'admin');
+  });
+
+  it('registra el error y marca el acceso como fallido si no puede reactivar al contacto', async () => {
+    const { service, db, users } = setup();
+    db.user.findFirst.mockResolvedValueOnce({
+      id: 'u9',
+      email: 'old@example.invalid',
+      firebaseUid: 'f9',
+    });
+    users.reactivate.mockRejectedValueOnce(new Error('acceso caído'));
+    const logger = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+    const client = await service.reactivateClient('client', 'admin');
+
+    expect(client.access).toBe('failed');
+    expect(logger).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'client_access_restore_failed', error: 'acceso caído' }),
+    );
+  });
+
+  it('reactivar un cliente que ya no está inactivo responde conflicto', async () => {
+    const { service, db } = setup();
+    db.client.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    await expect(service.reactivateClient('client', 'admin')).rejects.toMatchObject({
+      status: 409,
+    });
+  });
+
+  it('registra qué operación de Firebase falló al dar de baja al cliente', async () => {
+    const { service, firebase } = setup();
+    firebase.revokeRefreshTokens.mockRejectedValueOnce(new Error('revocación fallida'));
+    const logger = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+    await service.deactivateClient('client', true, 'admin');
+
+    expect(logger).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'client_user_firebase_deactivation_failed',
+        operation: 'revoke_sessions',
+        userId: 'u1',
+      }),
+    );
+  });
+
+  it('muestra al supervisor solo sus predios y el conteo de los que ve', async () => {
+    const findFirst = jest.fn().mockResolvedValue({ id: 'client', sites: [{ id: 's1' }] });
+    const { service } = setup({ client: { findFirst } });
+
+    const client = await service.getClient('client', {
+      role: 'supervisor',
+      userId: 'sup',
+    } as never);
+
+    expect(findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        include: {
+          sites: {
+            where: { status: 'active', supervisors: { some: { userId: 'sup' } } },
+          },
+        },
+      }),
+    );
+    expect(client).toMatchObject({ _count: { sites: 1 } });
+  });
+
+  it('devuelve al administrador el cliente con todos sus predios activos', async () => {
+    const { service } = setup({
+      client: {
+        findFirst: jest
+          .fn()
+          .mockResolvedValue({ id: 'client', sites: [{ id: 's1' }, { id: 's2' }] }),
+      },
+    });
+
+    const client = await service.getClient('client', { role: 'admin', userId: 'admin' } as never);
+
+    expect(client).not.toHaveProperty('_count');
+    expect(client).toMatchObject({ sites: [{ id: 's1' }, { id: 's2' }] });
+  });
+
+  it('responde 404 si el cliente no existe', async () => {
+    const { service } = setup({ client: { findFirst: jest.fn().mockResolvedValue(null) } });
+
+    await expect(
+      service.getClient('client', { role: 'admin', userId: 'admin' } as never),
+    ).rejects.toThrow('Recurso no encontrado');
+  });
+
+  it('calcula el próximo turno del vigilador con su hora de entrada cuando el turno no tiene asignación propia', async () => {
+    const { service, db } = setup();
+    db.site.findMany.mockResolvedValueOnce([
+      {
+        id: 's1',
+        name: 'Predio Norte',
+        address: 'Calle 1',
+        latitude: { toNumber: () => -34.6 },
+        longitude: { toNumber: () => -58.4 },
+        accessInstructions: null,
+        supervisors: [],
+        rounds: [],
+        shifts: [{ startsAt: new Date('2026-11-14T08:00:00.000Z'), assignments: [] }],
+      },
+    ]);
+
+    const [site] = await service.listForGuard({ userId: 'guard', role: 'guard' } as never);
+
+    expect(site?.nextShiftAt).toBe('2026-11-14T08:00:00.000Z');
+  });
+
+  it('lista los predios de un supervisor marcando si tiene otro supervisor activo', async () => {
+    const { service, db } = setup();
+    db.site.findMany.mockResolvedValueOnce([
+      {
+        id: 'a',
+        supervisors: [
+          { userId: 'sup', user: { id: 'sup', status: 'active' } },
+          { userId: 'other', user: { id: 'other', status: 'active' } },
+        ],
+      },
+      {
+        id: 'b',
+        supervisors: [
+          { userId: 'sup', user: { id: 'sup', status: 'active' } },
+          { userId: 'other', user: { id: 'other', status: 'deactivated' } },
+        ],
+      },
+    ]);
+
+    const sites = await service.sitesForSupervisor('sup');
+
+    expect(sites.map((site) => [site.id, site.hasOtherActiveSupervisor])).toEqual([
+      ['a', true],
+      ['b', false],
+    ]);
+  });
+
+  it('encuentra los predios que quedan sin supervisor activo al dar de baja a uno', async () => {
+    const { service } = setup({
+      siteSupervisor: {
+        findMany: jest
+          .fn()
+          .mockResolvedValue([
+            { site: { id: 's1', supervisors: [{ user: { status: 'deactivated' } }] } },
+            { site: { id: 's2', supervisors: [{ user: { status: 'active' } }] } },
+          ]),
+      },
+    });
+
+    const sites = await service.findSitesLeftWithoutActiveSupervisor('sup');
+
+    expect(sites.map((site) => site.id)).toEqual(['s1']);
+  });
+
+  it('informa el predio no encontrado y expone su estado con supervisores', async () => {
+    const findFirst = jest
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        id: 's1',
+        supervisors: [{ user: { status: 'active' } }],
+      });
+    const { service } = setup({ site: { findFirst } });
+
+    await expect(service.getSite('s1')).rejects.toThrow('Recurso no encontrado');
+    await expect(service.getSite('s1')).resolves.toMatchObject({ hasActiveSupervisor: true });
+  });
+
+  it('crea el predio, traduce el nombre repetido y propaga otras fallas', async () => {
+    const { service, db } = setup();
+    db.site.create
+      .mockResolvedValueOnce({ id: 's1' })
+      .mockRejectedValueOnce(prismaConflict())
+      .mockRejectedValueOnce(new Error('disco lleno'));
+
+    await expect(
+      service.createSite({ clientId: 'client', name: 'Predio Norte' } as never),
+    ).resolves.toEqual({ id: 's1' });
+    await expect(
+      service.createSite({ clientId: 'client', name: 'Predio Norte' } as never),
+    ).rejects.toThrow('Ya existe un predio con ese nombre en el cliente');
+    await expect(
+      service.createSite({ clientId: 'client', name: 'Predio Norte' } as never),
+    ).rejects.toThrow('disco lleno');
+  });
+
+  it('valida el cliente nuevo al mover un predio y traduce el nombre repetido', async () => {
+    const { service, db, resources } = setup();
+    db.site.update.mockRejectedValueOnce(prismaConflict()).mockResolvedValueOnce({ id: 'site' });
+
+    await expect(
+      service.updateSite('site', { clientId: 'client-2', name: 'Predio Sur' }),
+    ).rejects.toThrow('Ya existe un predio con ese nombre en el cliente');
+    await expect(service.updateSite('site', { name: 'Predio Sur' })).resolves.toEqual({
+      id: 'site',
+    });
+    expect(resources.findOwnedOrThrow).toHaveBeenCalledWith('Client', 'client-2');
+  });
+
+  it('responde 404 al predio que no está activo y no deja reemplazar supervisores', async () => {
+    const { service } = setup({ site: { findFirst: jest.fn().mockResolvedValueOnce(null) } });
+
+    await expect(service.replaceSupervisors('site', ['u1'])).rejects.toThrow(
+      'Recurso no encontrado',
+    );
+  });
+
+  it('no reemplaza supervisores si alguno no existe o no está habilitado', async () => {
+    const { service, db } = setup({
+      site: { findFirst: jest.fn().mockResolvedValue({ id: 'site', companyId: 'c1' }) },
+    });
+    db.user.findMany.mockResolvedValueOnce([]);
+
+    await expect(service.replaceSupervisors('site', ['u1', 'u1'])).rejects.toThrow(
+      'Supervisor no encontrado',
+    );
+  });
+
+  it('reemplaza los supervisores del predio sin duplicados', async () => {
+    const createMany = jest.fn().mockResolvedValue({ count: 2 });
+    const findMany = jest.fn().mockResolvedValue([{ userId: 'u1' }, { userId: 'u2' }]);
+    const { service, db } = setup({
+      site: { findFirst: jest.fn().mockResolvedValue({ id: 'site', companyId: 'c1' }) },
+      siteSupervisor: { createMany, findMany },
+    });
+    db.user.findMany.mockResolvedValueOnce([{ id: 'u1' }, { id: 'u2' }]);
+
+    const result = await service.replaceSupervisors('site', ['u1', 'u2', 'u1']);
+
+    expect(createMany).toHaveBeenCalledWith({
+      data: [
+        { companyId: 'c1', siteId: 'site', userId: 'u1' },
+        { companyId: 'c1', siteId: 'site', userId: 'u2' },
+      ],
+    });
+    expect(result).toEqual([{ userId: 'u1' }, { userId: 'u2' }]);
+  });
+
+  it('devuelve al reemplazar solo los campos de supervisor, sin datos privados del usuario', async () => {
+    const findMany = jest.fn().mockResolvedValue([]);
+    const { service, db } = setup({
+      site: { findFirst: jest.fn().mockResolvedValue({ id: 'site', companyId: 'c1' }) },
+      siteSupervisor: { createMany: jest.fn(), findMany },
+    });
+    db.user.findMany.mockResolvedValueOnce([{ id: 'u1' }]);
+
+    await service.replaceSupervisors('site', ['u1']);
+
+    expect(findMany).toHaveBeenCalledWith({
+      where: { siteId: 'site' },
+      include: { user: { select: { id: true, firstName: true, lastName: true, status: true } } },
+    });
+  });
+
+  it('consulta los supervisores activos del predio', async () => {
+    const findMany = jest.fn().mockResolvedValue([{ userId: 'u1' }]);
+    const { service } = setup({ siteSupervisor: { findMany } });
+
+    await expect(service.activeSupervisors('site')).resolves.toEqual([{ userId: 'u1' }]);
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { siteId: 'site', user: { status: 'active' } } }),
+    );
+  });
+
+  it('exige predio activo y, para el supervisor, que esté asignado al predio', async () => {
+    const findFirst = jest.fn().mockResolvedValueOnce(null);
+    const supervisorFindFirst = jest.fn().mockResolvedValue(null);
+    const { service } = setup({
+      site: { findFirst },
+      siteSupervisor: { findFirst: supervisorFindFirst },
+    });
+
+    await expect(
+      service.assertSiteIsActive('site', { role: 'admin', userId: 'admin' } as never),
+    ).rejects.toThrow('Recurso no encontrado');
+
+    const siteFound = { id: 'site', companyId: 'c1' };
+    findFirst.mockResolvedValue(siteFound);
+    await expect(
+      service.assertSiteIsActive('site', { role: 'supervisor', userId: 'sup' } as never),
+    ).rejects.toThrow('Recurso no encontrado');
+
+    supervisorFindFirst.mockResolvedValue({ siteId: 'site', userId: 'sup' });
+    await expect(
+      service.assertSiteIsActive('site', { role: 'supervisor', userId: 'sup' } as never),
+    ).resolves.toEqual(siteFound);
+  });
+
+  it('lista los supervisores asignados al predio', async () => {
+    const findMany = jest.fn().mockResolvedValue([{ userId: 'u1' }]);
+    const { service, resources } = setup({ siteSupervisor: { findMany } });
+
+    await expect(service.getSupervisors('site')).resolves.toEqual([{ userId: 'u1' }]);
+    expect(resources.findOwnedOrThrow).toHaveBeenCalledWith('Site', 'site');
   });
 });

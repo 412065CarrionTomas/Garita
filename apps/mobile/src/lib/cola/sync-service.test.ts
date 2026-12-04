@@ -97,7 +97,7 @@ class MockMemoryDatabase implements FieldDatabase, MigrationDatabase {
       ({ id, type }) =>
         !this.sent.has(id) &&
         !this.rejected.has(id) &&
-        (type === 'checkpoint_record' || type === 'shift_close'),
+        (type === 'checkpoint_record' || type === 'shift_close' || type === 'incident'),
     ).length;
   }
   async readEvents(limit?: number) {
@@ -106,7 +106,7 @@ class MockMemoryDatabase implements FieldDatabase, MigrationDatabase {
         ({ id, type }) =>
           !this.sent.has(id) &&
           !this.rejected.has(id) &&
-          (type === 'checkpoint_record' || type === 'shift_close'),
+          (type === 'checkpoint_record' || type === 'shift_close' || type === 'incident'),
       )
       .sort((a, b) => {
         const timeDiff = Date.parse(a.occurredAtDevice) - Date.parse(b.occurredAtDevice);
@@ -1442,6 +1442,189 @@ describe('SyncService (HU-13)', () => {
       await processSyncQueue();
       await processSyncQueue();
       expect(fetchShiftStatusMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('caminos de borde del envío', () => {
+    const acceptedFor = (id: string) => ({
+      status: 'accepted' as const,
+      eventId: id,
+      outcome: {
+        result: 'recorded' as const,
+        recordId: id,
+        checkpointId: 'cp-1',
+        countedFor: [],
+        outOfWindow: false,
+      },
+    });
+
+    it('informa sin conexión y no envía si la red cae al revisar un lote', async () => {
+      for (let index = 0; index < 101; index++)
+        await addCheckpointEvent(
+          `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+          '2026-10-14T08:10:00.000Z',
+        );
+      sendBatchMock.mockImplementationOnce(async (req: SyncBatchRequest) => {
+        onlineStatus = false;
+        return {
+          results: req.events.map((e) => acceptedFor((e.payload as { recordId: string }).recordId)),
+          receivedAt: '2026-10-14T10:00:00.000Z',
+        };
+      });
+
+      const outcome = await processSyncQueue();
+
+      expect(sendBatchMock).toHaveBeenCalledTimes(1);
+      expect(outcome).toMatchObject({ batchesSent: 1, success: false });
+      expect((await getSyncSnapshot()).isOffline).toBe(true);
+    });
+
+    it('guarda la hora del servidor que llega con el lote', async () => {
+      await addCheckpointEvent('00000000-0000-4000-8000-000000000001', '2026-10-14T08:30:00.000Z');
+      sendBatchMock.mockImplementationOnce(async (req: SyncBatchRequest) => ({
+        serverTime: '2026-10-14T10:00:05.000Z',
+        results: req.events.map((e) => acceptedFor((e.payload as { recordId: string }).recordId)),
+        receivedAt: '2026-10-14T10:00:00.000Z',
+      }));
+
+      await processSyncQueue();
+
+      expect(await repo.countPendingEvents()).toBe(0);
+      const stored = await repo.getSyncMeta('time_reference');
+      expect(stored ? (JSON.parse(stored) as unknown) : null).toMatchObject({
+        bootId: 'test-boot',
+        serverTime: '2026-10-14T10:00:05.000Z',
+        offsetMs: expect.any(Number),
+      });
+    });
+
+    it('trata un error de API sin estado HTTP como fallo de conexión y reintenta', async () => {
+      await addCheckpointEvent('00000000-0000-4000-8000-000000000001', '2026-10-14T08:30:00.000Z');
+      sendBatchMock.mockRejectedValueOnce(new ApiError('respuesta ilegible'));
+
+      const outcome = await processSyncQueue();
+
+      expect(outcome).toMatchObject({ success: false, rejected: 0 });
+      expect((await getSyncSnapshot()).serverUnreachable).toBe(false);
+      expect(timersScheduled).toHaveLength(1);
+      expect(await repo.countPendingEvents()).toBe(1);
+    });
+
+    it('marca el servidor como caído ante un 5xx y reintenta sin tocar los eventos', async () => {
+      await addCheckpointEvent('00000000-0000-4000-8000-000000000001', '2026-10-14T08:30:00.000Z');
+      sendBatchMock.mockRejectedValueOnce(new ApiError('Falla', 503, { message: 'Falla' }));
+
+      await processSyncQueue();
+
+      expect((await getSyncSnapshot()).serverUnreachable).toBe(true);
+      expect(timersScheduled).toHaveLength(1);
+    });
+
+    it('descarta el reintento pendiente cuando el servidor rechaza el turno', async () => {
+      await addCheckpointEvent('00000000-0000-4000-8000-000000000001', '2026-10-14T08:30:00.000Z');
+      sendBatchMock.mockRejectedValueOnce(new TypeError('Network request failed'));
+      await processSyncQueue();
+      expect(timersScheduled).toHaveLength(1);
+
+      sendBatchMock.mockRejectedValueOnce(
+        new ApiError('Credencial de turno no válida o vencida', 401, {
+          code: 'INVALID_SHIFT_CREDENTIAL',
+          message: 'Credencial de turno no válida o vencida',
+        }),
+      );
+      await processSyncQueue();
+
+      expect(await repo.getShiftData()).toBeNull();
+      expect((await getSyncSnapshot()).notice).toContain('Credencial de turno');
+    });
+
+    it('avisa que el cierre fue rechazado cuando el servidor no acepta el evento de cierre', async () => {
+      await repo.addPendingEvent({
+        id: '00000000-0000-4000-8000-000000000998',
+        type: 'shift_close',
+        payload: { shiftId: 'shift-100' },
+        occurredAtDevice: '2026-10-14T10:01:00Z',
+        createdAt: '2026-10-14T10:01:00Z',
+      });
+      sendBatchMock.mockRejectedValueOnce(
+        new ApiError('Cierre inválido', 422, { code: 'SHIFT_CLOSE_INVALID', message: 'x' }),
+      );
+
+      const outcome = await processSyncQueue();
+
+      expect(outcome.rejected).toBe(1);
+      expect(await repo.getShiftData()).toBeNull();
+      expect(deleteCredentialMock).toHaveBeenCalled();
+      expect((await getSyncSnapshot()).notice).toContain('rechazó el cierre del turno');
+    });
+
+    it('libera el turno cerrado cuando la cola quedó vacía', async () => {
+      await repo.setSyncMeta('shift_closed_done', 'true');
+
+      await processSyncQueue();
+
+      expect(await repo.getShiftData()).toBeNull();
+      expect(deleteCredentialMock).toHaveBeenCalled();
+    });
+
+    it('envía los incidentes junto con los registros del lote', async () => {
+      await repo.addPendingEvent({
+        id: '00000000-0000-4000-8000-000000000e01',
+        type: 'incident',
+        payload: { eventId: '00000000-0000-4000-8000-000000000e01', shiftId: 'shift-100' },
+        occurredAtDevice: '2026-10-14T08:40:00.000Z',
+        createdAt: '2026-10-14T08:40:00.000Z',
+      } as never);
+
+      await processSyncQueue();
+
+      expect(sendBatchMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          events: [expect.objectContaining({ type: 'incident' })],
+        }),
+        'cred-token-abc',
+      );
+    });
+
+    it('reintenta sin enviar si el reloj de un evento no se puede preparar', async () => {
+      await repo.addPendingEvent({
+        id: '00000000-0000-4000-8000-000000000001',
+        type: 'checkpoint_record',
+        payload: {
+          recordId: '00000000-0000-4000-8000-000000000001',
+          shiftId: 'shift-100',
+          clock: { roto: true },
+        },
+        occurredAtDevice: '2026-10-14T08:30:00.000Z',
+        createdAt: '2026-10-14T08:30:00.000Z',
+      } as never);
+
+      const outcome = await processSyncQueue();
+
+      expect(outcome.success).toBe(false);
+      expect(sendBatchMock).not.toHaveBeenCalled();
+      expect(timersScheduled).toHaveLength(1);
+    });
+
+    it('usa el turno del primer evento cuando el celular no tiene el turno cargado', async () => {
+      await repo.clearShiftData();
+      await addCheckpointEvent('00000000-0000-4000-8000-000000000001', '2026-10-14T08:30:00.000Z');
+
+      await processSyncQueue();
+
+      expect(sendBatchMock).toHaveBeenCalledWith(
+        expect.objectContaining({ shiftId: 'shift-100' }),
+        'cred-token-abc',
+      );
+    });
+
+    it('consulta el estado del turno y lo da por terminado si el servidor devuelve un estado desconocido', async () => {
+      fetchShiftStatusMock.mockResolvedValueOnce('archivado');
+
+      await processSyncQueue();
+
+      expect(await repo.getShiftData()).toBeNull();
+      expect((await getSyncSnapshot()).notice).toBe('El turno ya no está en curso en el servidor.');
     });
   });
 });

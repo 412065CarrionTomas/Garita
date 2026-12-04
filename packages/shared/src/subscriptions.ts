@@ -83,7 +83,7 @@ export const plansResponseSchema = z.array(planResponseSchema);
 
 export const createSubscriptionResponseSchema = z.object({
   /** Mercado Pago page where the admin loads the card and authorizes the debit. */
-  initPoint: z.url(),
+  initPoint: z.url({ protocol: /^https$/ }),
 });
 export type CreateSubscriptionResponse = z.infer<typeof createSubscriptionResponseSchema>;
 

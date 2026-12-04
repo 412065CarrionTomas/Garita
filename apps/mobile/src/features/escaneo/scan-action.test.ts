@@ -8,6 +8,11 @@ import { readClock } from '@/lib/clock/clock';
 import type { LocalCheckpointRecord } from '@/lib/db/database';
 import { parseAndValidateQr } from './qr-parser';
 import { sendableEvents } from '@/lib/cola/held-events';
+import * as Network from 'expo-network';
+import { checkFieldPermissions } from '@/features/permisos/permissions';
+import type * as LocationModule from '@/lib/location';
+import { getCurrentLocation, LocationError } from '@/lib/location';
+import { nfcAvailability } from '@/lib/nfc';
 import { processScan, resetScanActionsForTesting, setScanActionsForTesting } from './scan-action';
 jest.mock('@/lib/clock/clock', () => ({
   readClock: jest.fn(async (_repository: unknown, deviceTime: string) => ({
@@ -22,6 +27,18 @@ jest.mock('@/lib/clock/clock', () => ({
 
 jest.mock('@/lib/nfc', () => ({
   nfcAvailability: jest.fn(async () => 'ready'),
+}));
+
+// Los defaults de ubicación, permisos y red solo se ejercitan en el bloque final del archivo.
+jest.mock('@/features/permisos/permissions', () => ({
+  checkFieldPermissions: jest.fn(async () => 'ok'),
+}));
+jest.mock('@/lib/location', () => ({
+  ...jest.requireActual<typeof LocationModule>('@/lib/location'),
+  getCurrentLocation: jest.fn(),
+}));
+jest.mock('expo-network', () => ({
+  getNetworkStateAsync: jest.fn(async () => ({ isConnected: true, isInternetReachable: true })),
 }));
 
 // Shift with rounds:
@@ -861,5 +878,317 @@ describe('scan-action: processScan', () => {
     });
     await processScan('GQR1.cp-porton.1.sig', shiftData);
     expect(mockRepo.meta.get('synced_until')).toBeUndefined();
+  });
+});
+
+describe('scan-action: dependencias por defecto y ramas de respuesta', () => {
+  const validQr = 'GQR1.cp-porton.1.sig1234567890123456789012345678901234567890';
+  const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  let mockRepo: ReturnType<typeof createMockRepository>;
+  let send: jest.Mock<Promise<CheckpointRecordResponse>, [CheckpointRecordRequest]>;
+
+  function recorded(
+    request: CheckpointRecordRequest,
+    checkpointId = 'cp-porton',
+  ): CheckpointRecordResponse {
+    return {
+      result: 'recorded',
+      recordId: request.recordId,
+      checkpointId,
+      countedFor: [],
+      outOfWindow: false,
+    };
+  }
+
+  function payloadLocation() {
+    return (mockRepo.pendingEvents.at(-1)?.payload as CheckpointRecordRequest | undefined)
+      ?.location;
+  }
+
+  beforeEach(() => {
+    mockRepo = createMockRepository();
+    send = jest.fn(async (request: CheckpointRecordRequest) => recorded(request));
+    jest.mocked(getCurrentLocation).mockReset();
+    jest.mocked(checkFieldPermissions).mockReset().mockResolvedValue('ok');
+    jest
+      .mocked(Network.getNetworkStateAsync)
+      .mockReset()
+      .mockResolvedValue({ isConnected: true, isInternetReachable: true } as never);
+    jest.mocked(nfcAvailability).mockReset().mockResolvedValue('ready');
+    resetScanActionsForTesting();
+    setScanActionsForTesting({
+      now: () => new Date('2026-10-14T22:30:00.000Z'),
+      repository: async () => mockRepo as never,
+      send,
+      feedback: async () => undefined,
+      triggerSync: jest.fn(),
+    });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    resetScanActionsForTesting();
+  });
+
+  it.each([
+    [{ isConnected: false, isInternetReachable: true }, 0],
+    [{ isConnected: true, isInternetReachable: false }, 0],
+    [{ isConnected: true, isInternetReachable: null }, 1],
+  ])('decide si envía en línea según el estado de red %j', async (networkState, sends) => {
+    jest.mocked(Network.getNetworkStateAsync).mockResolvedValueOnce(networkState as never);
+    await processScan(validQr, shiftData);
+    expect(send).toHaveBeenCalledTimes(sends);
+  });
+
+  it('usa randomUUID del entorno como identificador de la lectura', async () => {
+    const id = '0199c2c6-958d-7a4a-9f4f-f2ca1b852077';
+    const original = globalThis.crypto;
+    Object.defineProperty(globalThis, 'crypto', {
+      value: { randomUUID: () => id },
+      configurable: true,
+    });
+    try {
+      expect(await processScan(validQr, shiftData)).toMatchObject({ recordId: id });
+    } finally {
+      Object.defineProperty(globalThis, 'crypto', { value: original, configurable: true });
+    }
+  });
+
+  it('genera un UUID v4 válido aunque el entorno no tenga crypto', async () => {
+    const original = globalThis.crypto;
+    Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true });
+    try {
+      expect(await processScan(validQr, shiftData)).toMatchObject({
+        recordId: expect.stringMatching(UUID_V4),
+      });
+    } finally {
+      Object.defineProperty(globalThis, 'crypto', { value: original, configurable: true });
+    }
+  });
+
+  it.each([
+    ['ready', 'on'],
+    ['disabled', 'off'],
+    ['unsupported', 'unsupported'],
+  ] as const)('traduce el estado de NFC %s a %s', async (state, expected) => {
+    jest.mocked(nfcAvailability).mockResolvedValueOnce(state);
+    await processScan(validQr, shiftData);
+    expect(mockRepo.pendingEvents.at(-1)?.payload).toMatchObject({ phoneNfc: expected });
+  });
+
+  it('si no se puede leer el NFC, lo informa como no soportado', async () => {
+    jest.mocked(nfcAvailability).mockRejectedValueOnce(new Error('sin módulo'));
+    await processScan(validQr, shiftData);
+    expect(mockRepo.pendingEvents.at(-1)?.payload).toMatchObject({ phoneNfc: 'unsupported' });
+  });
+
+  it.each(['location_denied', 'location_approximate', 'location_services_off'] as const)(
+    'no pide la posición cuando el permiso está en %s',
+    async (permission) => {
+      jest.mocked(checkFieldPermissions).mockResolvedValueOnce(permission);
+      await processScan(validQr, shiftData);
+      expect(getCurrentLocation).not.toHaveBeenCalled();
+      expect(payloadLocation()).toMatchObject({ status: 'disabled', latitude: null });
+    },
+  );
+
+  it('trata como denegado el permiso que no se puede consultar', async () => {
+    jest.mocked(checkFieldPermissions).mockRejectedValueOnce(new Error('sin permisos'));
+    await processScan(validQr, shiftData);
+    expect(getCurrentLocation).not.toHaveBeenCalled();
+    expect(payloadLocation()).toMatchObject({ status: 'disabled' });
+  });
+
+  it('toma la posición con un tope de 5 segundos y la guarda como ok', async () => {
+    jest.mocked(getCurrentLocation).mockResolvedValueOnce({
+      latitude: -34.6,
+      longitude: -58.4,
+      accuracyMeters: 8,
+      timestamp: '2026-10-14T22:30:00.000Z',
+      simulation: 'not_simulated',
+    });
+    await processScan(validQr, shiftData);
+    expect(getCurrentLocation).toHaveBeenCalledWith({ timeoutMs: 5000 });
+    expect(payloadLocation()).toEqual({
+      status: 'ok',
+      latitude: -34.6,
+      longitude: -58.4,
+      accuracyMeters: 8,
+      simulation: 'not_simulated',
+      takenAt: '2026-10-14T22:30:00.000Z',
+    });
+  });
+
+  it.each([
+    ['PERMISSION_DENIED', 'disabled'],
+    ['LOCATION_TIMEOUT', 'unverifiable'],
+  ] as const)('traduce el error de ubicación %s a estado %s', async (code, status) => {
+    jest.mocked(getCurrentLocation).mockRejectedValueOnce(new LocationError(code, 'sin ubicación'));
+    await processScan(validQr, shiftData);
+    expect(payloadLocation()).toMatchObject({ status });
+  });
+
+  it('si la ubicación falla por otra causa, guarda la lectura como sin verificar', async () => {
+    jest.mocked(getCurrentLocation).mockRejectedValueOnce(new Error('sensor roto'));
+    await processScan(validQr, shiftData);
+    expect(payloadLocation()).toMatchObject({ status: 'unverifiable', latitude: null });
+  });
+
+  it('si la ubicación no llega, envía la lectura igual sin ella', async () => {
+    setScanActionsForTesting({
+      location: async () => {
+        throw new Error('sin GPS');
+      },
+    });
+    await processScan(validQr, shiftData);
+    expect(send.mock.calls[0]?.[0].location.status).toBe('unverifiable');
+  });
+
+  it('si no se puede guardar la lectura local, falla sin enviarla ni retenerla', async () => {
+    const id = '0199c2c6-958d-7a4a-9f4f-f2ca1b852041';
+    setScanActionsForTesting({ uuid: () => id });
+    mockRepo.addPendingEvent.mockRejectedValueOnce(new Error('disco lleno'));
+    await expect(processScan(validQr, shiftData)).rejects.toThrow('disco lleno');
+    expect(send).not.toHaveBeenCalled();
+    expect(sendableEvents([{ id }])).toEqual([{ id }]);
+  });
+
+  it('si avisar a la cola falla, la lectura queda guardada y la siguiente espera detrás', async () => {
+    const triggerSync = jest.fn().mockImplementationOnce(() => {
+      throw new Error('cola no disponible');
+    });
+    setScanActionsForTesting({ online: async () => false, triggerSync });
+    const first = await processScan(validQr, shiftData);
+    expect(first).toMatchObject({ status: 'counted', checkpointId: 'cp-porton' });
+    expect(mockRepo.checkpointRecords).toHaveLength(1);
+    expect(mockRepo.pendingEvents).toHaveLength(1);
+    expect(triggerSync).toHaveBeenCalledTimes(1);
+
+    setScanActionsForTesting({ online: async () => true });
+    const second = await processScan(
+      'GQR1.cp-galpon.1.sig1234567890123456789012345678901234567890',
+      shiftData,
+    );
+    expect(second).toMatchObject({ status: 'counted', checkpointId: 'cp-galpon' });
+    expect(send).not.toHaveBeenCalled();
+    expect(mockRepo.pendingEvents).toHaveLength(2);
+    expect(triggerSync).toHaveBeenCalledTimes(2);
+  });
+
+  it('si avisar a la cola falla después de entregar en línea, la lectura queda entregada y el resultado llega igual', async () => {
+    // Otra lectura queda pendiente mientras se envía la actual: el aviso a la cola se hace igual.
+    send.mockImplementationOnce(async (req) => {
+      mockRepo.pendingEvents.push({
+        id: '00000000-0000-4000-8000-000000000001',
+        type: 'checkpoint_record',
+        payload: {},
+        occurredAtDevice: '2026-10-14T22:40:00.000Z',
+        createdAt: '2026-10-14T22:40:00.000Z',
+      });
+      return {
+        result: 'recorded',
+        recordId: req.recordId,
+        checkpointId: 'cp-porton',
+        countedFor: [{ roundId: 'round-perimetral', windowIndex: 0, late: false }],
+        outOfWindow: false,
+      };
+    });
+    const triggerSync = jest.fn(() => {
+      throw new Error('cola no disponible');
+    });
+    setScanActionsForTesting({ triggerSync });
+    const result = await processScan('GQR1.cp-porton.1.sig', shiftData);
+    expect(result).toMatchObject({ status: 'counted', checkpointId: 'cp-porton' });
+    expect(mockRepo.checkpointRecords[0]?.serverResult).toBe('recorded');
+    expect(mockRepo.sentEvents.size).toBe(1);
+    expect(triggerSync).toHaveBeenCalledTimes(1);
+  });
+
+  it('si el envío no responde en 15 segundos, la lectura queda pendiente y la cola la reintenta', async () => {
+    jest.useFakeTimers();
+    send.mockImplementation(() => new Promise<CheckpointRecordResponse>(() => undefined));
+    const triggerSync = jest.fn();
+    setScanActionsForTesting({ triggerSync });
+    const scan = processScan(validQr, shiftData);
+    await jest.advanceTimersByTimeAsync(15_000);
+    await expect(scan).resolves.toMatchObject({ status: 'counted' });
+    expect(mockRepo.sentEvents.size).toBe(0);
+    expect(triggerSync).toHaveBeenCalledTimes(1);
+  });
+
+  it('no adelanta la sincronización si hay un evento anterior pendiente sin hora confiable', async () => {
+    mockRepo.addPendingEvent.mockImplementationOnce(async (event: PendingFieldEvent) => {
+      mockRepo.pendingEvents.push(event, {
+        id: '0199c2c6-958d-7a4a-9f4f-f2ca1b852099',
+        type: 'shift_close',
+        payload: {},
+        occurredAtDevice: '2026-10-14T21:00:00.000Z',
+        createdAt: '2026-10-14T21:00:00.000Z',
+      });
+    });
+    const triggerSync = jest.fn();
+    setScanActionsForTesting({ triggerSync });
+    await processScan(validQr, shiftData);
+    expect(mockRepo.meta.has('synced_until')).toBe(false);
+    expect(mockRepo.meta.get('last_sync_at')).toBe('2026-10-14T22:30:00.000Z');
+    expect(triggerSync).toHaveBeenCalledTimes(1);
+  });
+
+  it('guarda el mensaje SDM tanto en lecturas válidas como en intentos inválidos', async () => {
+    await processScan(validQr, shiftData, 'qr', undefined, 'sdm-valido');
+    await processScan('CORRUPTED_CODE', shiftData, 'qr', undefined, 'sdm-invalido');
+    expect(mockRepo.pendingEvents.map((event) => event.payload)).toMatchObject([
+      { sdmMessage: 'sdm-valido' },
+      { sdmMessage: 'sdm-invalido' },
+    ]);
+  });
+
+  it('usa un nombre genérico cuando el servidor confirma un punto que no está en el turno', async () => {
+    send.mockImplementationOnce(async (request) => recorded(request, 'cp-desconocido'));
+    expect(await processScan(validQr, shiftData)).toMatchObject({
+      status: 'counted',
+      checkpointId: 'cp-desconocido',
+      checkpointName: 'Punto de control',
+      message: 'Punto de control registrado',
+    });
+  });
+
+  it('informa el reintento cuando el servidor rechaza un punto por tiempo', async () => {
+    send.mockImplementationOnce(async (request) => ({
+      result: 'not_generated',
+      recordId: request.recordId,
+      cause: 'too_soon',
+      retryAfterUtc: '2026-10-14T22:45:00.000Z',
+    }));
+    expect(await processScan(validQr, shiftData)).toMatchObject({
+      status: 'too_soon',
+      checkpointName: 'Portón trasero',
+      retryAfterUtc: '2026-10-14T22:45:00.000Z',
+      message: 'Este punto se registró hace poco. Esperá antes de volver a registrarlo.',
+    });
+  });
+
+  it('si el servidor dice too_soon sin hora de reintento, lo trata como ya registrado', async () => {
+    send.mockImplementationOnce(async (request) => ({
+      result: 'not_generated',
+      recordId: request.recordId,
+      cause: 'too_soon',
+      retryAfterUtc: null,
+    }));
+    expect(await processScan(validQr, shiftData)).toMatchObject({ status: 'already_recorded' });
+  });
+
+  it('no inventa punto cuando el servidor no genera registro para un intento inválido', async () => {
+    send.mockImplementationOnce(async (request) => ({
+      result: 'not_generated',
+      recordId: request.recordId,
+      cause: 'already_recorded',
+      retryAfterUtc: null,
+    }));
+    expect(await processScan('CORRUPTED_CODE', shiftData)).toMatchObject({
+      status: 'already_recorded',
+      checkpointId: '',
+      checkpointName: 'Punto de control',
+    });
   });
 });

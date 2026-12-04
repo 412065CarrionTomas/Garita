@@ -1,10 +1,12 @@
-import { chainSections, type LngLat } from '@garita/shared';
-import { routeCacheKey } from './route-cache';
+import { Logger } from '@nestjs/common';
+import { chainSections, ROUTE_LIMITS, type LngLat } from '@garita/shared';
+import { routeCacheKey, type RouteCache } from './route-cache';
 import {
   NullRouting,
   OpenRouteServiceRouting,
   ORS_MAX_COORDINATES,
   ORS_TIMEOUT_MS,
+  routingProvider,
 } from './routing.port';
 
 const a: LngLat = [-58.38, -34.6];
@@ -259,5 +261,81 @@ describe('routeCacheKey', () => {
     expect(routeCacheKey('walking', [[-58.3800001, -34.6], b])).toBe(key);
     expect(routeCacheKey('vehicle', [a, b])).not.toBe(key);
     expect(key).toMatch(/^routing:v1:[0-9a-f]{64}$/);
+  });
+});
+
+describe('OpenRouteServiceRouting ramas de respuesta, errores y configuración', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.useRealTimers();
+  });
+
+  it('una respuesta sin rutas informa servicio no disponible', async () => {
+    const { fetchMock, routing } = setup();
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ type: 'FeatureCollection', features: [] }), { status: 200 }),
+    );
+
+    await expect(routing.route('walking', [[a, b]])).resolves.toEqual([{ failure: 'unavailable' }]);
+  });
+
+  it('una línea que supera el tope de geometría de la sección no se guarda', async () => {
+    const { cache, fetchMock, routing } = setup();
+    const long: LngLat[] = Array.from({ length: ROUTE_LIMITS.geometryPerSection + 1 }, (_, i) => [
+      -58.38 + i * 1e-6,
+      -34.6,
+    ]);
+    fetchMock.mockReturnValue(feature(long, [0, ROUTE_LIMITS.geometryPerSection]));
+
+    await expect(routing.route('walking', [[a, b]])).resolves.toEqual([{ failure: 'unavailable' }]);
+    expect(cache.set).not.toHaveBeenCalled();
+  });
+
+  it('un error de red que no es abortado se registra como falla y no como tiempo agotado', async () => {
+    const { fetchMock, routing } = setup();
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    fetchMock.mockRejectedValueOnce(new TypeError('red caída'));
+
+    await expect(routing.route('walking', [[a, b]])).resolves.toEqual([{ failure: 'unavailable' }]);
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'routing.ors_failed', error: 'TypeError' }),
+    );
+    warn.mockRestore();
+  });
+
+  it('un rechazo que no es Error se registra sin nombre de error', async () => {
+    const { fetchMock, routing } = setup();
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    fetchMock.mockRejectedValueOnce('sin detalle');
+
+    await routing.route('walking', [[a, b]]);
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ error: 'unknown' }));
+    warn.mockRestore();
+  });
+
+  it('un error de punto sin mensaje marca todo el pedido con el motivo, sin localizar la sección', async () => {
+    const { fetchMock, routing } = setup();
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ error: { code: 2009 } }), { status: 404 }),
+    );
+
+    await expect(
+      routing.route('walking', [
+        [a, b],
+        [b, c],
+      ]),
+    ).resolves.toEqual([{ failure: 'no_route' }, { failure: 'no_route' }]);
+  });
+
+  it('sin clave configurada la fábrica usa la rutina nula', () => {
+    const cache = { get: jest.fn(), set: jest.fn() } as unknown as RouteCache;
+    const noKey = routingProvider({ get: () => undefined } as never, cache);
+    const withKey = routingProvider(
+      { get: (name: string) => (name === 'ORS_API_KEY' ? 'clave' : 'https://ors.test') } as never,
+      cache,
+    );
+
+    expect(noKey).toBeInstanceOf(NullRouting);
+    expect(withKey).toBeInstanceOf(OpenRouteServiceRouting);
   });
 });

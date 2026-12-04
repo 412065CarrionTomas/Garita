@@ -351,7 +351,10 @@ export class UsersService {
           code: 'UNASSIGNED_COUNT_MISMATCH',
           unassignedCount: futureShifts.length,
         });
-      unassignedCount = choice.leaveUnassigned ? futureShifts.length : 0;
+      // Cuenta solo lo que el bucle modifica: se saltan los turnos sin asignación vigente.
+      unassignedCount = choice.leaveUnassigned
+        ? futureShifts.filter((shift) => shift.assignments[0]).length
+        : 0;
       await this.prisma.tenantPrisma.$transaction(async (tx) => {
         if (choice.leaveUnassigned) {
           for (const shift of futureShifts) {

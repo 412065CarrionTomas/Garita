@@ -51,4 +51,39 @@ describe('NTAG 424 DNA crypto', () => {
     expect(verifySun(message, '04DE5F1EACC041', zero, zero, null).result).toBe('invalid_signature');
     expect(verifySun(undefined, '04DE5F1EACC040', zero, zero, null).result).toBe('missing');
   });
+
+  it('rechaza un mensaje con otro formato o un PICCData que no empieza por 0xC7', () => {
+    const message = 'garita:nfc?e=EF963FF7828658A599F3041510671E88&c=94EED9EE65337086';
+    expect(
+      verifySun('garita:nfc?e=CORTO&c=94EED9EE65337086', '04DE5F1EACC040', zero, zero, null).result,
+    ).toBe('invalid_signature');
+    // Misma longitud y firma, pero el descifrado no empieza por la cabecera de la tarjeta.
+    expect(verifySun(message, '04DE5F1EACC040', Buffer.alloc(16, 1), zero, null).result).toBe(
+      'invalid_signature',
+    );
+  });
+
+  it('acepta un contador mayor que el último registrado y no marca replay', () => {
+    const message = 'garita:nfc?e=EF963FF7828658A599F3041510671E88&c=94EED9EE65337086';
+    expect(verifySun(message, '04DE5F1EACC040', zero, zero, 60)).toEqual({
+      result: 'valid',
+      counter: 61,
+    });
+  });
+
+  it('CMAC de NIST SP 800-38B: mensajes vacío, de un bloque, parcial y de varios bloques', () => {
+    const key = Buffer.from('2b7e151628aed2a6abf7158809cf4f3c', 'hex');
+    const message = Buffer.from(
+      '6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710',
+      'hex',
+    );
+    expect(aesCmac(key, Buffer.alloc(0)).toString('hex')).toBe('bb1d6929e95937287fa37d129b756746');
+    expect(aesCmac(key, message.subarray(0, 16)).toString('hex')).toBe(
+      '070a16b46b4d4144f79bdd9dd04a287c',
+    );
+    expect(aesCmac(key, message.subarray(0, 40)).toString('hex')).toBe(
+      'dfa66747de9ae63030ca32611497c827',
+    );
+    expect(aesCmac(key, message).toString('hex')).toBe('51f0bebf7e3b9d92fc49741779363cfe');
+  });
 });

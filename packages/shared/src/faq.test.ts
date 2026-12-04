@@ -126,3 +126,11 @@ describe('contenido', () => {
     expect(faqEntries.some((entry) => entry.audiences.includes(audience))).toBe(true);
   });
 });
+
+describe('faqForRole sin entradas propias', () => {
+  it('sin sesión muestra todo lo público del catálogo, en su orden', () => {
+    const publicOnly = faqEntries.filter((entry) => entry.audiences.includes('public'));
+    expect(faqForRole(null)).toEqual(publicOnly);
+    expect(faqForApp(null)).toEqual(publicOnly);
+  });
+});

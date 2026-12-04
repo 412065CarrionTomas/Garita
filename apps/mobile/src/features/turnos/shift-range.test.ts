@@ -149,3 +149,17 @@ it('el día en que termina se calcula en la zona del predio', () => {
 it('con una zona inválida usa el día del celular en vez de fallar', () => {
   expect(dayIn(new Date(2026, 10, 26, 12), 'Zona/Inexistente')).toBe('2026-11-26');
 });
+
+it('cada estado del turno tiene su sello, incluido el cancelado por suspensión', () => {
+  expect(shiftStamp(shift({ status: 'in_progress' }))).toEqual({ label: 'En curso', tone: 'info' });
+  expect(shiftStamp(shift({ status: 'unassigned' })).label).toBe('Programado');
+  expect(shiftStamp(shift({ status: 'uncovered' })).label).toBe('Ausente');
+  expect(shiftStamp(shift({ status: 'cancelled' })).label).toBe('Cancelado');
+  expect(shiftStamp(shift({ status: 'cancelled_by_suspension' })).label).toBe('Cancelado');
+});
+
+it('al mover el hasta antes del desde, el desde lo acompaña', () => {
+  expect(
+    withEdge({ desde: '2026-05-10', hasta: '2026-05-20' }, 'hasta', '2026-05-01', 365),
+  ).toEqual({ desde: '2026-05-01', hasta: '2026-05-01' });
+});

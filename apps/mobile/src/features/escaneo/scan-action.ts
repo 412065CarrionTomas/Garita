@@ -445,7 +445,11 @@ async function deliverScan(
   // Se libera antes de avisar: si no, la cola podría correr con la lectura todavía retenida.
   const resync = () => {
     releaseEvent(request.recordId);
-    d.triggerSync();
+    try {
+      d.triggerSync();
+    } catch {
+      // La lectura ya quedó guardada; la cola reintenta sola.
+    }
   };
   try {
     // Con algo anterior sin enviar, va todo por la cola, que respeta el orden.

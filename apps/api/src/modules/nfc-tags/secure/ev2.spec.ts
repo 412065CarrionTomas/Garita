@@ -1,6 +1,7 @@
 import { aesBlock, aesCbc } from './crypto';
 import {
   FACTORY_KEY,
+  apdu,
   changeKey,
   authContinue,
   authFirst,
@@ -83,3 +84,82 @@ it.each([Buffer.alloc(16), Buffer.from('F3847D627727ED3BC9C4CC050489B966', 'hex'
     expect(plain.subarray(16, 21).toString('hex').toUpperCase()).toBe('01789DFADC');
   },
 );
+
+describe('EV2 ramas de validación y de sesión', () => {
+  const state = { rndA: '00'.repeat(16), rndB: '11'.repeat(16), ti: '01020304' };
+
+  it('rechaza datos de APDU que no caben en un solo comando', () => {
+    expect(() => apdu(0xaf, Buffer.alloc(256))).toThrow('APDU demasiado largo');
+  });
+
+  it('rechaza una respuesta de primera autenticación con otra longitud o sin el estado 91AF', () => {
+    expect(() => authContinue(Buffer.alloc(10), FACTORY_KEY)).toThrow(
+      'Respuesta de autenticación inválida',
+    );
+    expect(() => authContinue(Buffer.alloc(18), FACTORY_KEY)).toThrow(
+      'Respuesta de autenticación inválida',
+    );
+  });
+
+  it('rechaza la respuesta final con otra longitud o sin el estado 9100', () => {
+    expect(() => finishAuth(Buffer.alloc(10), FACTORY_KEY, state)).toThrow(
+      'Respuesta final de autenticación inválida',
+    );
+    expect(() => finishAuth(Buffer.alloc(34), FACTORY_KEY, state)).toThrow(
+      'Respuesta final de autenticación inválida',
+    );
+  });
+
+  it('deriva claves de sesión de 16 bytes, distintas para cifrado y MAC', () => {
+    const keys = sessionKeys(FACTORY_KEY, state);
+    expect(keys.enc).toHaveLength(16);
+    expect(keys.mac).toHaveLength(16);
+    expect(keys.enc.equals(keys.mac)).toBe(false);
+  });
+
+  it('no envía un comando seguro sin sesión autenticada', () => {
+    expect(() =>
+      fullCommand(
+        0x0f,
+        Buffer.from([0]),
+        Buffer.alloc(0),
+        0,
+        { rndA: state.rndA, rndB: state.rndB },
+        FACTORY_KEY,
+      ),
+    ).toThrow('Sesión no autenticada');
+  });
+
+  it('rechaza una respuesta segura sin sesión, con otra longitud o con estado distinto de 9100', () => {
+    // Largo 10 y terminada en 9100: lo único que la hace inválida es no tener sesión.
+    const response = Buffer.concat([Buffer.alloc(8), Buffer.from('9100', 'hex')]);
+    expect(() => {
+      checkFullResponse(response, 0, { rndA: state.rndA, rndB: state.rndB }, FACTORY_KEY);
+    }).toThrow('Respuesta segura inválida');
+    expect(() => {
+      checkFullResponse(Buffer.alloc(8), 0, state, FACTORY_KEY);
+    }).toThrow('Respuesta segura inválida');
+    expect(() => {
+      checkFullResponse(Buffer.alloc(10), 0, state, FACTORY_KEY);
+    }).toThrow('Respuesta segura inválida');
+  });
+
+  it('cambia la clave de aplicación sin enmascarar, con la versión al final del payload', () => {
+    const newKey = Buffer.alloc(16, 1);
+    // Clave anterior no nula: si la rama de la clave 0 enmascarara, el bloque cambiaría.
+    const command = Buffer.from(
+      changeKey(0, newKey, 1, 0, state, FACTORY_KEY, Buffer.alloc(16, 0xff)),
+      'hex',
+    );
+    const { enc } = sessionKeys(FACTORY_KEY, state);
+    // IV del comando seguro: 'A55A' + TI + contador (0) + 8 bytes en cero.
+    const iv = aesBlock(
+      enc,
+      Buffer.concat([Buffer.from('A55A', 'hex'), Buffer.from(state.ti, 'hex'), Buffer.alloc(10)]),
+    );
+    // Sin cabecera de 6 bytes (CLA..Lc y número de clave) ni firma de 8 bytes más Le.
+    const plain = aesCbc(enc, iv, command.subarray(6, -9), true);
+    // Bloque completo de 32 bytes: clave, versión, padding ISO (0x80 y ceros); sin CRC32.
+    expect(plain).toEqual(Buffer.concat([newKey, Buffer.from([1, 0x80]), Buffer.alloc(14)]));
+  });
+});

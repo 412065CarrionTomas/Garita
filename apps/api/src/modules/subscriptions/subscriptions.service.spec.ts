@@ -1,5 +1,5 @@
 import type { PlanChangeService } from './plan-change.service';
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { ConflictException, Logger, NotFoundException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { Prisma } from '../../generated/prisma/client';
 import type { Env } from '../../config/env';
@@ -490,5 +490,459 @@ describe('entrega de efectos después del commit', () => {
     await f.service.syncPreapproval('mp-1');
     expect(f.effects.onChargeRejected).toHaveBeenCalledTimes(2);
     expect(f.db.subscriptionCharge.updateMany).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('SubscriptionsService ramas de alta, sincronización y cancelación', () => {
+  const duplicate = () =>
+    new Prisma.PrismaClientKnownRequestError('duplicado', {
+      code: 'P2002',
+      clientVersion: '7.0.0',
+    });
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  const localOpen = {
+    id: 'sub-1',
+    companyId: 'company-1',
+    status: 'pending',
+    mpPreapprovalId: 'mp-1',
+  };
+  const payment = (overrides: Record<string, unknown>) => ({
+    id: '77',
+    preapproval_id: 'mp-1',
+    transaction_amount: 45000,
+    date_created: '2026-11-15T12:00:00.000Z',
+    payment: { id: '88', status: 'approved', status_detail: 'accredited' },
+    ...overrides,
+  });
+
+  it('rechaza el alta si el plan no existe o no está activo', async () => {
+    const { service, db } = setup();
+    db.plan.findFirst.mockResolvedValueOnce(null);
+
+    await expect(service.create('company-1', request, 'admin')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+  });
+
+  it('si otra solicitud abrió la suscripción en el mismo instante, responde conflicto', async () => {
+    const { service, db } = setup();
+    db.subscription.create.mockRejectedValueOnce(duplicate());
+
+    await expect(service.create('company-1', request, 'admin')).rejects.toThrow(
+      'La empresa ya tiene una suscripción en curso',
+    );
+  });
+
+  it('propaga un error ajeno al duplicado al abrir la suscripción', async () => {
+    const { service, db, mercadoPago } = setup();
+    db.subscription.create.mockRejectedValueOnce(new Error('sin conexión'));
+
+    await expect(service.create('company-1', request, 'admin')).rejects.toThrow('sin conexión');
+    expect(mercadoPago.createPreapproval).not.toHaveBeenCalled();
+  });
+
+  it('cancela la fila local si Mercado Pago no devuelve el enlace de pago', async () => {
+    const { service, db, mercadoPago } = setup();
+    mercadoPago.createPreapproval.mockResolvedValueOnce({ id: 'mp-new', status: 'pending' });
+
+    await expect(service.create('company-1', request, 'admin')).rejects.toThrow(
+      'Mercado Pago no devolvió el enlace de pago',
+    );
+    expect(db.subscription.update).toHaveBeenCalledWith({
+      where: { id: 'sub-new' },
+      data: { status: 'cancelled', lastFailureReason: 'No se pudo crear en Mercado Pago' },
+    });
+  });
+
+  it('reemplaza un checkout pendiente sin id de Mercado Pago sin llamar a Mercado Pago para cancelarlo', async () => {
+    const { service, mercadoPago } = setup({
+      open: { id: 'sub-old', status: 'pending', mpPreapprovalId: null },
+    });
+
+    await expect(service.create('company-1', request, 'admin')).resolves.toEqual({
+      initPoint: 'https://mp/checkout',
+    });
+    expect(mercadoPago.cancelPreapproval).not.toHaveBeenCalled();
+  });
+
+  it('si Mercado Pago no puede cancelar el checkout reemplazado, igual abre el nuevo', async () => {
+    const { service, mercadoPago } = setup({
+      open: { id: 'sub-old', status: 'pending', mpPreapprovalId: 'mp-old' },
+    });
+    mercadoPago.getPreapproval.mockResolvedValue({ id: 'mp-old', status: 'pending' });
+    mercadoPago.cancelPreapproval.mockRejectedValueOnce(new Error('MP caído'));
+
+    await expect(service.create('company-1', request, 'admin')).resolves.toEqual({
+      initPoint: 'https://mp/checkout',
+    });
+  });
+
+  it('un estado remoto desconocido conserva el estado guardado', async () => {
+    const { service, db, mercadoPago } = setup({ local: localOpen });
+    mercadoPago.getPreapproval.mockResolvedValue({ id: 'mp-1', status: 'in_review' });
+
+    await service.syncPreapproval('mp-1');
+
+    expect(db.subscription.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: 'pending' }) as unknown }),
+    );
+  });
+
+  it('un cobro cancelado en Mercado Pago cuenta como rechazado', async () => {
+    const { service, db, mercadoPago } = setup({ local: localOpen });
+    mercadoPago.getPreapproval.mockResolvedValue({ id: 'mp-1', status: 'pending' });
+    mercadoPago.searchAuthorizedPayments.mockResolvedValue([
+      payment({ payment: { id: '88', status: 'cancelled', status_detail: 'by_admin' } }),
+    ]);
+
+    await service.syncPreapproval('mp-1');
+
+    expect(db.subscriptionCharge.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        update: expect.objectContaining({ status: 'rejected' }) as unknown,
+      }),
+    );
+  });
+
+  it('un cobro sin datos de pago queda pendiente y sin id de pago', async () => {
+    const { service, db, mercadoPago } = setup({ local: localOpen });
+    mercadoPago.getPreapproval.mockResolvedValue({ id: 'mp-1', status: 'pending' });
+    mercadoPago.searchAuthorizedPayments.mockResolvedValue([payment({ payment: undefined })]);
+
+    await service.syncPreapproval('mp-1');
+
+    expect(db.subscriptionCharge.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        update: expect.objectContaining({ status: 'pending', mpPaymentId: null }) as unknown,
+      }),
+    );
+  });
+
+  it('elige el motivo del último cobro liquidado aunque algunas fechas falten o no sean válidas', async () => {
+    const { service, db, mercadoPago } = setup({ local: localOpen });
+    mercadoPago.getPreapproval.mockResolvedValue({ id: 'mp-1', status: 'pending' });
+    mercadoPago.searchAuthorizedPayments.mockResolvedValue([
+      payment({
+        id: 'p1',
+        date_created: undefined,
+        payment: { id: 'x1', status: 'rejected', status_detail: 'sin_fecha' },
+      }),
+      payment({
+        id: 'p2',
+        date_created: 'no-es-fecha',
+        payment: { id: 'x2', status: 'approved', status_detail: 'ok' },
+      }),
+      payment({
+        id: 'p3',
+        date_created: '2026-11-15T12:00:00.000Z',
+        payment: { id: 'x3', status: 'rejected', status_detail: 'ultimo' },
+      }),
+    ]);
+
+    await service.syncPreapproval('mp-1');
+
+    expect(db.subscription.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ lastFailureReason: 'ultimo' }) as unknown,
+      }),
+    );
+  });
+
+  it('un cobro de otra suscripción en la búsqueda aborta la sincronización', async () => {
+    const { service, mercadoPago } = setup({ local: localOpen });
+    mercadoPago.getPreapproval.mockResolvedValue({ id: 'mp-1', status: 'pending' });
+    mercadoPago.searchAuthorizedPayments.mockResolvedValue([
+      payment({ preapproval_id: 'mp-otra' }),
+    ]);
+
+    await expect(service.syncPreapproval('mp-1')).rejects.toThrow(
+      'El cobro pertenece a otra suscripción',
+    );
+  });
+
+  it('el cobro informado por el webhook se suma a la búsqueda cuando no estaba en ella', async () => {
+    const { service, db, mercadoPago } = setup({ local: localOpen });
+    mercadoPago.getPreapproval.mockResolvedValue({ id: 'mp-1', status: 'pending' });
+    mercadoPago.searchAuthorizedPayments.mockResolvedValue([]);
+    (mercadoPago as unknown as { getAuthorizedPayment: jest.Mock }).getAuthorizedPayment = jest
+      .fn()
+      .mockResolvedValue(payment({ id: '99' }));
+
+    await service.syncPreapproval('mp-1', 'corr-1', '99');
+
+    expect(db.subscriptionCharge.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { mpAuthorizedPaymentId: '99' } }),
+    );
+  });
+
+  it('el cobro del webhook reemplaza la versión buscada cuando ya estaba en la búsqueda', async () => {
+    const { service, db, mercadoPago } = setup({ local: localOpen });
+    mercadoPago.getPreapproval.mockResolvedValue({ id: 'mp-1', status: 'pending' });
+    mercadoPago.searchAuthorizedPayments.mockResolvedValue([payment({ id: '77' })]);
+    (mercadoPago as unknown as { getAuthorizedPayment: jest.Mock }).getAuthorizedPayment = jest
+      .fn()
+      .mockResolvedValue(payment({ id: '77', transaction_amount: 50000 }));
+
+    await service.syncPreapproval('mp-1', 'corr-1', '77');
+
+    expect(db.subscriptionCharge.upsert).toHaveBeenCalledTimes(1);
+    expect(db.subscriptionCharge.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        update: expect.objectContaining({ amount: new Prisma.Decimal('50000') }) as unknown,
+      }),
+    );
+  });
+
+  it('si el efecto de un cobro falla con un valor que no es Error, la sincronización lo reporta como Error', async () => {
+    const { service, db, mercadoPago, effects } = setup({
+      local: { ...localOpen, status: 'authorized' },
+    });
+    mercadoPago.getPreapproval.mockResolvedValue({ id: 'mp-1', status: 'authorized' });
+    mercadoPago.searchAuthorizedPayments.mockResolvedValue([payment({})]);
+    db.subscriptionCharge.findMany.mockResolvedValueOnce([
+      { id: 'charge', status: 'approved', effectsAppliedStatus: null },
+    ]);
+    effects.onChargeApproved.mockRejectedValueOnce('efecto caído');
+
+    await expect(service.syncPreapproval('mp-1')).rejects.toThrow('efecto caído');
+  });
+
+  it('el diagnóstico de reconciliación con fecha de próximo cobro informada registra la corrección', async () => {
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { service, mercadoPago, db } = setup({ local: localOpen });
+    mercadoPago.getPreapproval.mockResolvedValue({
+      id: 'mp-1',
+      status: 'authorized',
+      next_payment_date: '2026-12-15T12:00:00.000Z',
+    });
+
+    await expect(
+      service.syncPreapproval('mp-1', 'corr-2', undefined, true),
+    ).resolves.toBeUndefined();
+
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'subscription.reconciliation_diff',
+        corrected: { status: 'authorized', nextChargeAt: '2026-12-15T12:00:00.000Z' },
+      }),
+    );
+    expect(db.subscription.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: 'authorized' }) as unknown,
+      }),
+    );
+  });
+
+  it('el diagnóstico de reconciliación sin fecha informada registra el cambio de estado igual', async () => {
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { service, mercadoPago } = setup({ local: localOpen });
+    mercadoPago.getPreapproval.mockResolvedValue({ id: 'mp-1', status: 'authorized' });
+
+    await expect(
+      service.syncPreapproval('mp-1', 'corr-3', undefined, true),
+    ).resolves.toBeUndefined();
+
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'subscription.reconciliation_diff',
+        corrected: { status: 'authorized', nextChargeAt: null },
+      }),
+    );
+  });
+
+  it('cancelar sin suscripción abierta responde 404', async () => {
+    const { service } = setup({ open: null });
+
+    await expect(service.cancel('company-1', 'user-1', undefined)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+  });
+
+  it('cancelar una suscripción pendiente la cierra localmente y cancela el checkout en Mercado Pago', async () => {
+    const { service, db, mercadoPago } = setup({
+      open: {
+        id: 'sub-1',
+        status: 'pending',
+        mpPreapprovalId: 'mp-p',
+        cancelAt: null,
+        planId: plan.id,
+      },
+    });
+    jest.spyOn(service, 'get').mockResolvedValue({ trialEndsAt: null, subscription: null });
+
+    await service.cancel('company-1', 'user-1', 'Cambié de idea');
+
+    expect(mercadoPago.cancelPreapproval).toHaveBeenCalledWith('mp-p');
+    expect(db.subscription.update).toHaveBeenCalledWith({
+      where: { id: 'sub-1' },
+      data: {
+        status: 'cancelled',
+        changes: expect.objectContaining({
+          create: expect.objectContaining({
+            type: 'cancellation',
+            reason: 'Cambié de idea',
+          }) as unknown,
+        }) as unknown,
+      },
+    });
+  });
+
+  it('cancelar una suscripción pendiente que no es de Mercado Pago no llama a Mercado Pago', async () => {
+    const { service, mercadoPago } = setup({
+      open: {
+        id: 'sub-1',
+        status: 'pending',
+        mpPreapprovalId: null,
+        cancelAt: null,
+        planId: plan.id,
+      },
+    });
+    jest.spyOn(service, 'get').mockResolvedValue({ trialEndsAt: null, subscription: null });
+
+    await service.cancel('company-1', 'user-1', undefined);
+
+    expect(mercadoPago.cancelPreapproval).not.toHaveBeenCalled();
+  });
+
+  it('si Mercado Pago falla al cancelar un checkout pendiente, deja aviso y cierra igual', async () => {
+    const { service, db, mercadoPago } = setup({
+      open: {
+        id: 'sub-1',
+        status: 'pending',
+        mpPreapprovalId: 'mp-p',
+        cancelAt: null,
+        planId: plan.id,
+      },
+    });
+    jest.spyOn(service, 'get').mockResolvedValue({ trialEndsAt: null, subscription: null });
+    mercadoPago.cancelPreapproval.mockRejectedValueOnce(new Error('MP caído'));
+
+    await service.cancel('company-1', 'user-1', undefined);
+
+    expect(db.subscription.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'sub-1' } }),
+    );
+  });
+
+  it('no cancela un estado distinto de autorizado o pausado sin ciclo cobrado', async () => {
+    const { service } = setup({
+      open: {
+        id: 'sub-1',
+        status: 'paused',
+        mpPreapprovalId: 'mp-1',
+        cancelAt: null,
+        planId: plan.id,
+      },
+    });
+    const { service: noMp } = setup({
+      open: {
+        id: 'sub-2',
+        status: 'authorized',
+        mpPreapprovalId: null,
+        cancelAt: null,
+        planId: plan.id,
+      },
+    });
+
+    await expect(service.cancel('company-1', 'user-1', undefined)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    await expect(noMp.cancel('company-1', 'user-1', undefined)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+  });
+
+  it('si la suscripción se canceló mientras se esperaba la transacción, responde conflicto', async () => {
+    const { service, db } = setup({
+      open: {
+        id: 'sub-1',
+        status: 'authorized',
+        mpPreapprovalId: 'mp-1',
+        cancelAt: null,
+        planId: plan.id,
+      },
+    });
+    jest.spyOn(service, 'syncPreapproval').mockResolvedValue();
+    db.subscription.findUniqueOrThrow.mockResolvedValue({
+      nextChargeAt: null,
+      planId: plan.id,
+      mpPreapprovalId: 'mp-1',
+      cancelAt: NOW,
+    });
+
+    await expect(service.cancel('company-1', 'user-1', undefined)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+  });
+
+  it('sin próximo cobro conocido la cancelación toma efecto ya', async () => {
+    const { service, db } = setup({
+      open: {
+        id: 'sub-1',
+        status: 'authorized',
+        mpPreapprovalId: 'mp-1',
+        cancelAt: null,
+        planId: plan.id,
+      },
+    });
+    jest.spyOn(service, 'syncPreapproval').mockResolvedValue();
+    jest.spyOn(service, 'get').mockResolvedValue({ trialEndsAt: null, subscription: null });
+    db.subscription.findUniqueOrThrow.mockResolvedValue({
+      nextChargeAt: null,
+      planId: plan.id,
+      mpPreapprovalId: 'mp-1',
+      cancelAt: null,
+    });
+
+    await service.cancel('company-1', 'user-1', undefined);
+
+    expect(db.subscription.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ cancelAt: NOW }) as unknown }),
+    );
+  });
+
+  it('si la suscripción pierde su id de Mercado Pago antes de cancelar, responde conflicto sin pausarla', async () => {
+    const { service, db, mercadoPago } = setup({
+      open: {
+        id: 'sub-1',
+        status: 'authorized',
+        mpPreapprovalId: 'mp-1',
+        cancelAt: null,
+        planId: plan.id,
+      },
+    });
+    jest.spyOn(service, 'syncPreapproval').mockResolvedValue();
+    db.subscription.findUniqueOrThrow.mockResolvedValue({
+      nextChargeAt: null,
+      planId: plan.id,
+      mpPreapprovalId: null,
+      cancelAt: null,
+    });
+
+    await expect(service.cancel('company-1', 'user-1', undefined)).rejects.toThrow(
+      'Falta la suscripción en Mercado Pago.',
+    );
+    expect(mercadoPago.setPreapprovalStatus).not.toHaveBeenCalled();
+    expect(db.subscription.update).not.toHaveBeenCalled();
+  });
+
+  it('finalizar una cancelación sin id de Mercado Pago no lo llama, pero sí suspende una cuenta activa', async () => {
+    const { service, mercadoPago, account } = setup();
+
+    await service.finishDueCancellation({
+      id: 'sub-1',
+      companyId: 'company-1',
+      status: 'paused',
+      cancelAt: new Date('2026-11-01T00:00:00.000Z'),
+      mpPreapprovalId: null,
+    });
+
+    expect(mercadoPago.cancelPreapproval).not.toHaveBeenCalled();
+    expect(account.transition).toHaveBeenCalledWith(
+      expect.objectContaining({ companyId: 'company-1', to: 'suspended' }),
+    );
   });
 });
