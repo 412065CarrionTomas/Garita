@@ -146,12 +146,23 @@ describe('SmsInboundService.receive', () => {
 
   it('un SMS sin hora usa la recepción como instante del pánico', async () => {
     const text = 'GARITA PANICO 1A2B3C4D T:ABC123';
-    const { panic, service, input } = setup({ row: { text } });
+    const { db, panic, service, input } = setup({ row: { text } });
 
     await service.receive({ ...input, text });
 
-    const [alert] = panic.create.mock.calls[0] as [{ occurredAtDevice: string }];
+    const [alert, , meta] = panic.create.mock.calls[0] as [
+      { occurredAtDevice: string },
+      unknown,
+      { unverified: boolean },
+    ];
     expect(alert.occurredAtDevice).toBe(NOW.toISOString());
+    // Sin hora el texto no cumple el patrón de pánico: entra por el teléfono como no verificado.
+    expect(meta).toMatchObject({ unverified: true });
+    expect(db.smsInbound.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ result: 'unverified' }) as unknown,
+      }),
+    );
   });
 
   it('un teléfono que coincide con un único vigilador sin código queda no verificado y avisa', async () => {

@@ -19,18 +19,23 @@ const row = (id: string, shiftId: string | null, receivedAt: string) => ({
 });
 
 describe('SmsInboundService.list', () => {
-  const db = {
-    smsInbound: { findMany: jest.fn(), count: jest.fn() },
-    shift: { findMany: jest.fn() },
-    user: { findMany: jest.fn() },
-  };
-  const service = new SmsInboundService(
-    { tenantPrisma: db } as unknown as PrismaService,
-    {} as PanicService,
-    { now: () => new Date() },
-  );
+  // Una base y un servicio nuevos por prueba: los mocks no se comparten entre tests.
+  function setup() {
+    const db = {
+      smsInbound: { findMany: jest.fn(), count: jest.fn() },
+      shift: { findMany: jest.fn() },
+      user: { findMany: jest.fn() },
+    };
+    const service = new SmsInboundService(
+      { tenantPrisma: db } as unknown as PrismaService,
+      {} as PanicService,
+      { now: () => new Date() },
+    );
+    return { db, service };
+  }
 
   it('busca por palabra, pagina y nombra al vigilador asignado cuando llegó el SMS', async () => {
+    const { db, service } = setup();
     db.smsInbound.findMany.mockResolvedValue([
       row('a', 'shift-1', '2026-11-20T10:00:00Z'),
       row('b', null, '2026-11-20T11:00:00Z'),
@@ -93,6 +98,7 @@ describe('SmsInboundService.list', () => {
   });
 
   it('ordena por estado, cuenta solo el estado pedido y resuelve remitentes sin alerta', async () => {
+    const { db, service } = setup();
     db.smsInbound.findMany.mockResolvedValue([
       row('sin-turno', null, '2026-11-20T10:00:00Z'),
       row('turno-tardio', 'shift-2', '2026-11-20T09:00:00Z'),
@@ -123,7 +129,7 @@ describe('SmsInboundService.list', () => {
       porPagina: 10,
     });
 
-    const args = (db.smsInbound.findMany.mock.calls as unknown[][]).at(-1)?.[0] as {
+    const args = (db.smsInbound.findMany.mock.calls as unknown[][])[0]?.[0] as {
       where: { result: string };
       orderBy: object[];
     };
