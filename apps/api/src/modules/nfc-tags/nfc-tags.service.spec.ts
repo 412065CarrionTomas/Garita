@@ -176,12 +176,12 @@ describe('NfcTagsService verificación de lecturas', () => {
     await expect(service.verifyRead('tag', uid, sunMessage(61))).resolves.toBe('replayed');
   });
 
-  it('un error al actualizar el contador deja la lectura como firma inválida', async () => {
+  it('un error de base al actualizar el contador se propaga y no marca la etiqueta como falsa', async () => {
     const { service, db, secureTag } = setup();
     db.nfcTag.findFirst.mockResolvedValue(secureTag);
     db.nfcTag.updateMany.mockRejectedValueOnce(new Error('base caída'));
 
-    await expect(service.verifyRead('tag', uid, sunMessage(61))).resolves.toBe('invalid_signature');
+    await expect(service.verifyRead('tag', uid, sunMessage(61))).rejects.toThrow('base caída');
   });
 });
 

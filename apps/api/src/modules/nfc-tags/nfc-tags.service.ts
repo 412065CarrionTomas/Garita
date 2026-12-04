@@ -53,28 +53,30 @@ export class NfcTagsService {
       }
       return 'missing';
     }
+    // Solo lo criptográfico es firma inválida; un error de base no debe marcar la etiqueta como falsa.
+    let result: ReturnType<typeof verifySun>;
     try {
       const master = Buffer.from(masterHex, 'hex');
       const uidBytes = Buffer.from(uid, 'hex');
-      const result = verifySun(
+      result = verifySun(
         message ?? undefined,
         uid,
         deriveTagKey(master, uidBytes, 2, currentVersion),
         deriveTagKey(master, uidBytes, 1, currentVersion),
         tag.lastCounter,
       );
-      if (result.result !== 'valid') return result.result;
-      const updated = await this.prisma.tenantPrisma.nfcTag.updateMany({
-        where: {
-          id: tagId,
-          OR: [{ lastCounter: null }, { lastCounter: { lt: result.counter } }],
-        },
-        data: { lastCounter: result.counter },
-      });
-      return updated.count === 1 ? 'valid' : 'replayed';
     } catch {
       return 'invalid_signature';
     }
+    if (result.result !== 'valid') return result.result;
+    const updated = await this.prisma.tenantPrisma.nfcTag.updateMany({
+      where: {
+        id: tagId,
+        OR: [{ lastCounter: null }, { lastCounter: { lt: result.counter } }],
+      },
+      data: { lastCounter: result.counter },
+    });
+    return updated.count === 1 ? 'valid' : 'replayed';
   }
 
   async configurationSites(_user: AuthenticatedUser) {
