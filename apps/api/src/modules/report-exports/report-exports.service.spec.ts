@@ -7,6 +7,7 @@ import type { PortalService } from '../portal/portal.service';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { TenantContext } from '../auth/tenant-context';
 import { ReportExportsService } from './report-exports.service';
+import { pdfPageTexts } from '../../../test/pdf-text';
 
 it('registra y mide una falla del servicio conservando usuario, rol, predio y período', async () => {
   const create = jest
@@ -203,7 +204,7 @@ const createMocks = () => {
     timezone: TZ,
     total: 3,
     byType: [{ id: 'intrusion', name: 'Intrusión', value: 2 }],
-    byTimeBand: Array.from({ length: 6 }, (_, index) => ({
+    byTimeBand: Array.from({ length: 12 }, (_, index) => ({
       id: `band-${index}`,
       name: `${String(index * 2).padStart(2, '0')}-${String(index * 2 + 2).padStart(2, '0')} h`,
       value: index,
@@ -248,7 +249,8 @@ const createMocks = () => {
     }),
     previousTotals: responseTimes(),
     bySite: [{ id: 'site-1', name: SITE.name, times: responseTimes() }],
-    bySupervisor: [{ id: 'supervisor', name: 'Supervisora', times: responseTimes() }],
+    // Al supervisor el servicio le entrega solo sus tiempos (`own`); la comparación es del admin.
+    own: { id: 'supervisor', name: 'Supervisora', times: responseTimes() },
   };
   const panicReport = {
     desde: '2026-10-01',
@@ -583,6 +585,55 @@ describe('ReportExportsService exportaciones', () => {
       expect(mocks.create).toHaveBeenCalledWith({
         data: expect.objectContaining({ reportType: 'incidents', result: 'ok' }) as unknown,
       });
+      const lines = pdfPageTexts(download.pdf).join('\n').split('\n');
+      expect(lines).toEqual(
+        expect.arrayContaining([
+          '00',
+          '02',
+          '04',
+          '06',
+          '08',
+          '10',
+          '12',
+          '14',
+          '16',
+          '18',
+          '20',
+          '22',
+        ]),
+      );
+    });
+
+    it('al supervisor le muestra sus propios tiempos y no la comparación por supervisor', async () => {
+      const mocks = createMocks();
+      const service = createService(mocks);
+
+      const download = await service.export('incidents', RAW_PERIOD, supervisor);
+      const text = pdfPageTexts(download.pdf).join('\n');
+
+      expect(text).toContain('Tus tiempos');
+      expect(text).not.toContain('Comparación por supervisor');
+    });
+
+    it('al administrador le muestra la comparación por supervisor y no sus tiempos propios', async () => {
+      const mocks = createMocks();
+      mocks.incidentsResponseTimes.mockResolvedValueOnce({
+        desde: '2026-10-01',
+        hasta: '2026-11-01',
+        timezone: TZ,
+        totals: responseTimes(),
+        previousTotals: responseTimes(),
+        bySite: [],
+        bySupervisor: [{ id: 'supervisor', name: 'Supervisora', times: responseTimes() }],
+      });
+      const service = createService(mocks);
+      const admin: AuthenticatedUser = { ...supervisor, userId: 'admin', role: 'admin' };
+
+      const download = await service.export('incidents', RAW_PERIOD, admin);
+      const text = pdfPageTexts(download.pdf).join('\n');
+
+      expect(text).toContain('Comparación por supervisor');
+      expect(text).not.toContain('Tus tiempos');
     });
   });
 
@@ -627,6 +678,9 @@ describe('ReportExportsService exportaciones', () => {
 
       expect(download.pdf.subarray(0, 4).toString()).toBe('%PDF');
       expect(mocks.portalEmergencies).toHaveBeenCalledTimes(1);
+      const text = pdfPageTexts(download.pdf).join('\n');
+      expect(text).toContain('Sin datos');
+      expect(text).not.toContain('NaN');
     });
 
     it('responde 404 si el cliente de la sesión ya no está activo', async () => {
