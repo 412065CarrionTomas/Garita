@@ -199,12 +199,12 @@ describe('IncidentsService fotos', () => {
     );
   });
 
-  it('si se alcanzó el límite de fotos al confirmar, responde conflicto', async () => {
+  it('al confirmar, si el incidente ya tiene cinco fotos responde conflicto con su mensaje', async () => {
     const { service, db } = setup();
     db.incidentPhoto.count.mockResolvedValueOnce(0).mockResolvedValueOnce(5);
 
-    await expect(service.registerPhoto('inc-1', credential, 'pid')).rejects.toBeInstanceOf(
-      ConflictException,
+    await expect(service.registerPhoto('inc-1', credential, 'pid')).rejects.toThrow(
+      new ConflictException('El incidente ya tiene cinco fotos'),
     );
   });
 
@@ -217,21 +217,12 @@ describe('IncidentsService fotos', () => {
     );
   });
 
-  it('al confirmar, el límite de cinco fotos se propaga con su propio mensaje', async () => {
-    const { service, db } = setup();
-    db.incidentPhoto.count.mockResolvedValueOnce(0).mockResolvedValueOnce(5);
-
-    await expect(service.registerPhoto('inc-1', credential, 'pid')).rejects.toThrow(
-      'El incidente ya tiene cinco fotos',
-    );
-  });
-
   it('una foto ya registrada (violación de unicidad) responde conflicto', async () => {
     const { service, db } = setup();
     db.incidentPhoto.create.mockRejectedValueOnce(uniqueViolation());
 
     await expect(service.registerPhoto('inc-1', credential, 'pid')).rejects.toThrow(
-      'La foto ya fue registrada',
+      new ConflictException('La foto ya fue registrada'),
     );
   });
 
