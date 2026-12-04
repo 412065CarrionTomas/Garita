@@ -162,7 +162,7 @@ it('no envía planId si se conserva el plan actual', async () => {
   );
 });
 
-it('muestra "Preparando el pago" y bloquea el botón mientras se crea el cobro', async () => {
+it('muestra "Preparando el pago" y bloquea el botón y el plan mientras se crea el cobro', async () => {
   mockAccount({});
   let finish: (value: { initPoint: string; expiresAt: string }) => void = () => undefined;
   jest.mocked(apiPost).mockReturnValue(
@@ -174,6 +174,7 @@ it('muestra "Preparando el pago" y bloquea el botón mientras se crea el cobro',
   await userEvent.click(await screen.findByRole('button', { name: 'Pagar lo adeudado' }));
   expect(await screen.findByText('Preparando el pago…')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Pagar lo adeudado' })).toBeDisabled();
+  expect(screen.getByLabelText('Plan al reactivar')).toBeDisabled();
 
   act(() => {
     finish({ initPoint: 'https://mp.test/pay', expiresAt: '2030-12-02T15:00:00Z' });
@@ -181,6 +182,7 @@ it('muestra "Preparando el pago" y bloquea el botón mientras se crea el cobro',
   expect(
     await screen.findByText('Pago abierto en Mercado Pago. Esperando su aprobación.'),
   ).toBeInTheDocument();
+  expect(screen.getByLabelText('Plan al reactivar')).toBeEnabled();
 });
 
 it('muestra el error de la API y cierra la pestaña que se había abierto', async () => {

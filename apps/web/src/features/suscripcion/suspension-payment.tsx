@@ -79,6 +79,7 @@ export function SuspensionPayment({ amountDue }: { amountDue?: string }) {
         <NativeSelect
           id="suspension-plan"
           value={planId}
+          disabled={pay.isPending}
           onChange={(event) => {
             setPlanId(event.target.value);
             setRequired(null);
