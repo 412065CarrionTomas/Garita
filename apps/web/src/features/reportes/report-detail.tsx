@@ -174,4 +174,7 @@ const states: Record<string, { label: string; tone: StatusTone } | undefined> = 
   not_done: { label: 'No realizada', tone: 'danger' },
   in_review: { label: 'En revisión', tone: 'neutral' },
   pending_sync: { label: 'Sin sincronizar', tone: 'neutral' },
+  pending: { label: 'Pendiente', tone: 'neutral' },
+  in_progress: { label: 'En curso', tone: 'neutral' },
+  late: { label: 'Atrasada', tone: 'warning' },
 };

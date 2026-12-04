@@ -7,7 +7,16 @@ import { ReportDetail } from './report-detail';
 
 jest.mock('@/lib/api-client', () => ({ apiGet: jest.fn() }));
 
-const ventana = (overrides: Record<string, unknown>) => ({
+const ventanaBase: {
+  id: string;
+  shiftId: string;
+  roundName: string;
+  site: { id: string; name: string };
+  guard: { id: string; name: string; deactivated: boolean } | null;
+  startsAt: string;
+  endsAt: string;
+  status: string;
+} = {
   id: 'w1',
   shiftId: 's1',
   roundName: 'Perimetral',
@@ -16,8 +25,8 @@ const ventana = (overrides: Record<string, unknown>) => ({
   startsAt: '2026-10-01T10:00:00Z',
   endsAt: '2026-10-01T12:00:00Z',
   status: 'complete',
-  ...overrides,
-});
+};
+const ventana = (overrides: Partial<typeof ventanaBase>) => ({ ...ventanaBase, ...overrides });
 
 function detail(items: ReturnType<typeof ventana>[], total = items.length) {
   return { total, page: 1, pageSize: 10, items };
@@ -74,6 +83,23 @@ it('muestra el estado de cada ventana con su etiqueta', async () => {
   expect(await screen.findByText('Con demora')).toBeInTheDocument();
   expect(screen.getByText('No realizada')).toBeInTheDocument();
   expect(screen.getByText('Sin sincronizar')).toBeInTheDocument();
+});
+
+it('pendiente, en curso y atrasada se muestran en castellano, no con el texto técnico', async () => {
+  jest
+    .mocked(apiGet)
+    .mockResolvedValue(
+      detail([
+        ventana({ id: 'w1', status: 'pending' }),
+        ventana({ id: 'w2', status: 'in_progress' }),
+        ventana({ id: 'w3', status: 'late' }),
+      ]),
+    );
+  renderDetail();
+  expect(await screen.findByText('Atrasada')).toBeInTheDocument();
+  expect(screen.getByText('Pendiente')).toBeInTheDocument();
+  expect(screen.getByText('En curso')).toBeInTheDocument();
+  expect(screen.queryByText(/^(pending|in_progress|late)$/)).not.toBeInTheDocument();
 });
 
 it('dice cuántas ventanas hay, en singular o en plural', async () => {
@@ -134,6 +160,11 @@ it('cambiar la cantidad por página vuelve a la primera hoja', async () => {
   jest.mocked(apiGet).mockResolvedValue(detail([ventana({})], 30));
   renderDetail();
   await screen.findByRole('link', { name: 'Ver foja →' });
+  await user.click(screen.getByRole('button', { name: 'Página 2' }));
+  expect(apiGet).toHaveBeenLastCalledWith(
+    expect.stringMatching(/orden=desc&page=2&pageSize=10$/),
+    expect.anything(),
+  );
   await user.selectOptions(screen.getByLabelText('Por página'), '20');
   expect(apiGet).toHaveBeenLastCalledWith(
     expect.stringMatching(/desde=2026-10-01&hasta=2026-11-01&orden=desc&page=1&pageSize=20$/),
