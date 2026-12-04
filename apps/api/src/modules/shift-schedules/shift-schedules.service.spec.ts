@@ -400,86 +400,79 @@ describe('ShiftSchedulesService ramas de filtros, horarios y resúmenes', () => 
     );
   });
 
-  it('el cálculo de días ya iniciados devuelve vacío cuando el horario no existe', () => {
-    const { service } = build();
-    const helpers = service as unknown as {
-      startedDates(input: unknown, timezone: string): Set<string>;
-    };
+  it('regenerar en un horario que no existe en la zona responde 400, no un error interno', async () => {
+    const loadValidation = jest.fn().mockResolvedValue({
+      site: { company: { timezone: 'America/New_York' } },
+      guard: null,
+      rounds: [],
+    });
+    const { service, tx } = build(loadValidation);
+    tx.shiftSchedule.findUniqueOrThrow.mockResolvedValueOnce({
+      ...stored(),
+      company: { timezone: 'America/New_York' },
+    });
 
-    const dst = {
-      ...baseInput,
-      weekdays: [0],
-      startDate: '2027-03-14',
-      endDate: '2027-03-14',
-      startTime: '02:30',
-      endTime: '03:30',
-    };
-    expect(helpers.startedDates(dst, 'America/New_York').size).toBe(0);
+    await expect(
+      service.previewEdit(
+        'schedule',
+        {
+          ...baseInput,
+          weekdays: [0],
+          startDate: '2027-03-14',
+          endDate: '2027-03-14',
+          startTime: '02:30',
+          endTime: '03:30',
+        },
+        user,
+      ),
+    ).rejects.toThrow(BadRequestException);
   });
 
   it('el resumen no avisa si no se generó ningún turno', async () => {
-    const { service, notify } = build();
-    const helpers = service as unknown as {
-      summary(result: unknown, user: unknown, guardId: string, operation?: string): Promise<void>;
-    };
-    const preview = { timezone, shifts: [] as unknown[] };
+    const { service, tx, notify } = build();
+    // Un vigilador ya ocupado en todo el período: cada turno choca y no se genera ninguno.
+    tx.user.findUniqueOrThrow.mockResolvedValueOnce({
+      shiftAssignments: [
+        {
+          shiftId: 'otro',
+          startsAt: new Date('2026-12-03T00:00:00Z'),
+          endsAt: new Date('2026-12-05T00:00:00Z'),
+        },
+      ],
+    });
+    tx.shiftSchedule.create.mockResolvedValueOnce(stored());
 
-    await helpers.summary(
-      { generated: [], conflicts: [], preview, schedule: { id: 's' } },
-      user,
-      'guard',
-    );
+    const result = await service.create(baseInput, user);
 
+    expect(result.generated).toEqual([]);
     expect(notify.notifyUsers).not.toHaveBeenCalled();
   });
 
   it('si el aviso del resumen falla, se registra el error sin cortar la operación', async () => {
-    const { service, notify } = build();
+    const { service, tx, notify } = build();
+    tx.shiftSchedule.create.mockResolvedValueOnce(stored());
     notify.notifyUsers.mockRejectedValueOnce(new Error('push caído'));
     const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-    const helpers = service as unknown as {
-      summary(result: unknown, user: unknown, guardId: string, operation?: string): Promise<void>;
-    };
 
-    await expect(
-      helpers.summary(
-        {
-          generated: ['2026-12-03'],
-          conflicts: [],
-          preview: {
-            timezone,
-            shifts: [
-              { startsAt: '2026-12-03T01:00:00Z', endsAt: '2026-12-03T07:00:00Z', conflicts: [] },
-            ],
-          },
-          schedule: { id: 's' },
-        },
-        user,
-        'guard',
-      ),
-    ).resolves.toBeUndefined();
+    const result = await service.create(baseInput, user);
+
+    expect(result.generated).toHaveLength(1);
     expect(error).toHaveBeenCalledWith(
-      expect.objectContaining({ action: 'schedule.notification_failed', scheduleId: 's' }),
+      expect.objectContaining({ action: 'schedule.notification_failed', scheduleId: 'schedule' }),
     );
   });
 
   it('la transacción traduce un choque de turnos o de versión en conflicto y deja pasar otros errores', async () => {
-    const { service } = build();
-    const helpers = service as unknown as {
-      transaction<T>(action: (tx: unknown) => Promise<T>): Promise<T>;
-    };
+    const { service, tx } = build();
 
-    await expect(
-      helpers.transaction(() => Promise.reject(Object.assign(new Error('x'), { code: 'P2034' }))),
-    ).rejects.toThrow(ConflictException);
-    await expect(
-      helpers.transaction(() =>
-        Promise.reject(new Error('violates ShiftAssignment_no_overlap_active_guard')),
-      ),
-    ).rejects.toThrow(ConflictException);
-    await expect(helpers.transaction(() => Promise.reject(new Error('otro')))).rejects.toThrow(
-      'otro',
+    tx.shiftSchedule.create.mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'P2034' }));
+    await expect(service.create(baseInput, user)).rejects.toThrow(ConflictException);
+    tx.shiftSchedule.create.mockRejectedValueOnce(
+      new Error('violates ShiftAssignment_no_overlap_active_guard'),
     );
+    await expect(service.create(baseInput, user)).rejects.toThrow(ConflictException);
+    tx.shiftSchedule.create.mockRejectedValueOnce(new Error('otro'));
+    await expect(service.create(baseInput, user)).rejects.toThrow('otro');
   });
 
   it('extender una programación ya cerrada responde conflicto', async () => {
