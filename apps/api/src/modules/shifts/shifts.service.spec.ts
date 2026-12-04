@@ -1,3 +1,6 @@
+import { BadRequestException, ConflictException } from '@nestjs/common';
+import type { AuthenticatedUser } from '../auth/auth.types';
+import { SHIFT_OVERLAP_CONSTRAINT } from './shift-overlap-error';
 import {
   SCHEDULE_REGENERATION_REASON,
   ShiftsService,
@@ -600,5 +603,546 @@ describe('shift aligned with its rounds (R2)', () => {
         response: expect.objectContaining({ code: 'NO_WINDOWS_IN_SHIFT' }) as unknown,
       }) as Error,
     );
+  });
+});
+
+describe('ShiftsService ramas de consulta, reemplazo, cancelación y validación', () => {
+  const NOW = new Date('2030-05-10T12:00:00Z');
+  const TZ = 'America/Argentina/Buenos_Aires';
+  const ADMIN = {
+    userId: 'admin',
+    companyId: 'company',
+    role: 'admin',
+    status: 'active',
+  } as AuthenticatedUser;
+  const SUPERVISOR = {
+    userId: 'sup',
+    companyId: 'company',
+    role: 'supervisor',
+    status: 'active',
+  } as AuthenticatedUser;
+  const shiftRow = (overrides: Record<string, unknown> = {}) => ({
+    id: 'shift',
+    companyId: 'company',
+    siteId: 'site',
+    status: 'scheduled',
+    closedEarly: false,
+    closeReason: null,
+    startsAt: new Date('2030-05-10T13:00:00Z'),
+    endsAt: new Date('2030-05-10T21:00:00Z'),
+    assignments: [
+      {
+        id: 'previous',
+        guardId: 'previous-guard',
+        guard: { status: 'active' },
+        startsAt: new Date('2030-05-10T13:00:00Z'),
+        endsAt: new Date('2030-05-10T21:00:00Z'),
+      },
+    ],
+    rounds: [],
+    site: { company: { timezone: TZ }, connectivityType: 'with_signal', minutesToSignal: 0 },
+    ...overrides,
+  });
+
+  function build() {
+    const tx = {
+      shiftAssignment: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        create: jest.fn().mockResolvedValue({ id: 'replacement' }),
+      },
+      shift: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        update: jest.fn().mockResolvedValue({ id: 'shift' }),
+      },
+    };
+    const tenant = {
+      shift: {
+        findFirst: jest.fn().mockResolvedValue(shiftRow()),
+        findUniqueOrThrow: jest
+          .fn()
+          .mockResolvedValue(shiftRow({ startsAt: new Date('2030-05-11T13:00:00Z') })),
+        findMany: jest.fn().mockResolvedValue([]),
+        count: jest.fn().mockResolvedValue(0),
+      },
+      shiftAssignment: { findFirst: jest.fn().mockResolvedValue(null) },
+      siteSupervisor: { findFirst: jest.fn().mockResolvedValue(null) },
+      user: {
+        findFirst: jest.fn().mockResolvedValue({ id: 'new-guard' }),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      site: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ status: 'active', supervisors: [], company: { timezone: TZ } }),
+      },
+      $transaction: jest.fn((action: (client: typeof tx) => Promise<unknown>) => action(tx)),
+    };
+    const notifications = {
+      notifyUsers: jest.fn().mockResolvedValue(undefined),
+      notifySiteStaff: jest.fn(),
+    };
+    const notices = { resolve: jest.fn().mockResolvedValue(undefined), raise: jest.fn() };
+    const service = new ShiftsService(
+      { tenantPrisma: tenant } as unknown as PrismaService,
+      {
+        findOwnedOrThrow: jest.fn().mockResolvedValue(undefined),
+      } as unknown as TenantResourceService,
+      { now: () => NOW },
+      notifications,
+      notices,
+      { emitToSite: jest.fn() },
+    );
+    return { service, tenant, tx, notifications };
+  }
+
+  it('consultar un turno inexistente responde 404 para quien no es vigilador', async () => {
+    const { service, tenant } = build();
+    tenant.shift.findFirst.mockResolvedValueOnce(null);
+
+    await expect(service.get('shift', ADMIN)).rejects.toThrow('Turno no encontrado');
+  });
+
+  it('un supervisor sin asignación al predio no ve el turno', async () => {
+    const { service } = build();
+
+    await expect(service.get('shift', SUPERVISOR)).rejects.toThrow('Turno no encontrado');
+  });
+
+  it('el reemplazo rechaza una hora de inicio ya pasada', async () => {
+    const { service } = build();
+
+    await expect(
+      service.replacements('shift', '2030-05-10T11:00:00Z', ADMIN),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('el reemplazo excluye al vigilador asignado, y sin asignación no excluye a nadie', async () => {
+    const { service, tenant } = build();
+
+    await service.replacements('shift', '2030-05-10T12:30:00Z', ADMIN);
+    expect(tenant.user.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: { not: 'previous-guard' } }) as unknown,
+      }),
+    );
+
+    tenant.shift.findFirst.mockResolvedValueOnce(shiftRow({ assignments: [] }));
+    await service.replacements('shift', undefined, ADMIN);
+    expect(tenant.user.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: { not: undefined } }) as unknown,
+      }),
+    );
+  });
+
+  it('reasignar un turno que ya terminó responde conflicto', async () => {
+    const { service, tenant } = build();
+    tenant.shift.findFirst.mockResolvedValueOnce(
+      shiftRow({
+        startsAt: new Date('2030-05-10T09:00:00Z'),
+        endsAt: new Date('2030-05-10T11:00:00Z'),
+      }),
+    );
+
+    await expect(service.reassign('shift', { guardId: 'new-guard' }, ADMIN)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+  });
+
+  it('reasignar con una hora de inicio ya pasada se rechaza', async () => {
+    const { service } = build();
+
+    await expect(
+      service.reassign('shift', { guardId: 'new-guard', startsAt: '2030-05-10T11:00:00Z' }, ADMIN),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('reasignar un turno sin asignación vigente responde conflicto', async () => {
+    const { service, tenant } = build();
+    tenant.shift.findFirst.mockResolvedValueOnce(shiftRow({ assignments: [] }));
+
+    await expect(service.reassign('shift', { guardId: 'new-guard' }, ADMIN)).rejects.toThrow(
+      'no tiene una asignación vigente',
+    );
+  });
+
+  it('si el nuevo vigilador ya tiene un turno superpuesto al confirmar, responde SHIFT_OVERLAP', async () => {
+    const { service, tenant, tx } = build();
+    tenant.shift.findFirst
+      .mockResolvedValueOnce(shiftRow())
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: 'otro-turno' });
+    tx.shift.updateMany.mockRejectedValueOnce(
+      new Error(`violación de ${SHIFT_OVERLAP_CONSTRAINT}`),
+    );
+
+    await expect(service.reassign('shift', { guardId: 'new-guard' }, ADMIN)).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'SHIFT_OVERLAP' }) as unknown,
+    });
+  });
+
+  it('si el turno cambió de estado al confirmar, responde que el vigilador ya lo inició', async () => {
+    const { service, tenant, tx } = build();
+    tenant.shift.findFirst.mockResolvedValueOnce(shiftRow()).mockResolvedValueOnce(null);
+    tx.shift.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    await expect(service.reassign('shift', { guardId: 'new-guard' }, ADMIN)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+  });
+
+  it('un reemplazo en una ronda sin versión publicada no calcula la vuelta a mitad', async () => {
+    const { service, tenant } = build();
+    tenant.shift.findFirst
+      .mockResolvedValueOnce(
+        shiftRow({
+          rounds: [{ roundId: 'r1', round: { name: 'Ronda', currentVersion: null } }],
+        }),
+      )
+      .mockResolvedValueOnce(null);
+
+    const result = await service.reassign('shift', { guardId: 'new-guard' }, ADMIN);
+
+    expect(result).toEqual({ shiftId: 'shift', assignmentId: 'replacement' });
+  });
+
+  it('cancelar un turno sin vigilador asignado no avisa a nadie', async () => {
+    const { service, notifications } = build();
+
+    await service.cancel('shift', ADMIN);
+
+    expect(notifications.notifyUsers).not.toHaveBeenCalled();
+  });
+
+  it('cancelar un turno cuyo vigilador ya lo inició responde que ya no se puede', async () => {
+    const { service, tx } = build();
+    tx.shiftAssignment.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    await expect(service.cancel('shift', ADMIN)).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('listar por estado programado o finalizado y por vigilador y rango de fechas', async () => {
+    const { service, tenant } = build();
+
+    await service.list({
+      pagina: 1,
+      porPagina: 10,
+      orden: 'inicio:asc',
+      estado: 'programado',
+      vigilador: 'previous-guard',
+      desde: '2030-05-01T00:00:00Z',
+      hasta: '2030-05-31T00:00:00Z',
+    });
+    await service.list({
+      pagina: 1,
+      porPagina: 10,
+      orden: 'inicio:asc',
+      estado: 'finalizado',
+    });
+
+    expect(tenant.user.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: 'previous-guard' }) as unknown,
+      }),
+    );
+    expect(tenant.shift.findMany).toHaveBeenCalledTimes(2);
+  });
+
+  it('listar por un vigilador inexistente responde 404', async () => {
+    const { service, tenant } = build();
+    tenant.user.findFirst.mockResolvedValueOnce(null);
+
+    await expect(
+      service.list({ pagina: 1, porPagina: 10, orden: 'inicio:asc', vigilador: 'ghost' }),
+    ).rejects.toThrow('Vigilador no encontrado');
+  });
+
+  it('crear un turno en un predio del que el supervisor no es responsable responde 404', async () => {
+    const { service } = build();
+
+    await expect(
+      service.create(
+        {
+          siteId: 'site',
+          startsAt: '2030-05-10T13:00:00Z',
+          endsAt: '2030-05-10T21:00:00Z',
+          roundIds: [],
+        } as never,
+        SUPERVISOR,
+      ),
+    ).rejects.toThrow('Predio no encontrado');
+  });
+
+  it('crear un turno con inicio pasado se rechaza antes de consultar el predio', async () => {
+    const { service, tenant } = build();
+
+    await expect(
+      service.create(
+        {
+          siteId: 'site',
+          startsAt: '2030-05-10T11:00:00Z',
+          endsAt: '2030-05-10T21:00:00Z',
+          roundIds: [],
+        } as never,
+        ADMIN,
+      ),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'SHIFT_START_IN_PAST' }) as unknown,
+    });
+    expect(tenant.site.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('la validación previa rechaza un inicio pasado aunque llegue directo', () => {
+    const { service } = build();
+
+    expect(() =>
+      service.validatePrepared(
+        { startsAt: '2030-05-10T11:00:00Z', endsAt: '2030-05-10T21:00:00Z', roundIds: [] } as never,
+        { site: { company: { timezone: TZ } }, guard: null, rounds: [] } as never,
+      ),
+    ).toThrow('El inicio no puede estar en el pasado');
+  });
+
+  it('una ronda sin versión no bloquea la validación si otra ronda sí tiene una ventana dentro del turno', () => {
+    const { service } = build();
+    const version = { windowStartLocal: '08:00', windowEndLocal: '16:00', frequencyMinutes: 120 };
+
+    expect(
+      service.validatePrepared(
+        {
+          startsAt: '2030-05-10T13:00:00Z',
+          endsAt: '2030-05-10T21:00:00Z',
+          roundIds: ['r1', 'r2'],
+        } as never,
+        {
+          site: { company: { timezone: TZ } },
+          guard: null,
+          rounds: [
+            { id: 'r1', name: 'Con versión', currentVersion: version },
+            { id: 'r2', name: 'Sin versión', currentVersion: null },
+          ],
+        } as never,
+      ),
+    ).toEqual({ invitationPending: false });
+  });
+});
+
+describe('ShiftsService ramas de listado con filtros y planilla por origen', () => {
+  const now = new Date('2026-11-26T05:00:00Z');
+  const user = { userId: 'u', companyId: 'company', role: 'admin', status: 'active' } as const;
+  const notifications = { notifyUsers: jest.fn(), notifySiteStaff: jest.fn() };
+  const realtime = { emitToSite: jest.fn() };
+  const notices = { resolve: jest.fn(), raise: jest.fn() };
+  const version = { windowStartLocal: '22:00', windowEndLocal: '06:00', frequencyMinutes: 120 };
+  const row = (overrides: Record<string, unknown>) => ({
+    id: 'shift',
+    siteId: 'site-b',
+    site: { name: 'Barrio', connectivityType: 'with_signal', minutesToSignal: 0 },
+    status: 'scheduled',
+    startsAt: new Date('2026-11-24T22:00:00Z'),
+    endsAt: new Date('2026-11-25T06:00:00Z'),
+    serviceDate: new Date('2026-11-24T00:00:00Z'),
+    scheduleId: null,
+    individuallyModified: false,
+    assignments: [],
+    rounds: [],
+    ...overrides,
+  });
+  // Los mocks de este bloque se comparten entre tests: sin limpiarlos, cada test lee llamadas ajenas.
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  describe('listado de auditoría', () => {
+    const findMany = jest.fn().mockResolvedValue([]);
+    const count = jest.fn().mockResolvedValue(0);
+    const findOwnedOrThrow = jest.fn().mockResolvedValue(undefined);
+    const service = new ShiftsService(
+      {
+        tenantPrisma: {
+          shift: { findMany, count },
+          user: { findFirst: jest.fn().mockResolvedValue({ id: 'g1', status: 'active' }) },
+        },
+      } as unknown as PrismaService,
+      { findOwnedOrThrow } as unknown as TenantResourceService,
+      { now: () => now },
+      notifications,
+      notices,
+      realtime,
+    );
+
+    // Cláusulas AND del where de la última consulta de turnos.
+    const clausesOf = () =>
+      (findMany.mock.calls.at(-1) as [{ where: { AND: Record<string, unknown>[] } }])[0].where.AND;
+    const page = { pagina: 1, porPagina: 10, orden: 'inicio:asc' } as const;
+
+    it('el estado finalizado excluye los turnos no cubiertos', async () => {
+      await service.list({ ...page, estado: 'finalizado' });
+
+      expect(clausesOf()).toContainEqual({
+        AND: [
+          { status: { in: ['closed', 'auto_closed'] } },
+          {
+            NOT: {
+              status: 'closed',
+              closedEarly: true,
+              endsAt: { gt: now },
+              OR: [{ closeReason: null }, { closeReason: { not: 'baja del predio' } }],
+            },
+          },
+        ],
+      });
+    });
+
+    it('el estado programado toma solo los turnos no iniciados que todavía no terminaron', async () => {
+      await service.list({ ...page, estado: 'programado' });
+
+      expect(clausesOf()).toContainEqual({
+        AND: [{ status: { in: ['scheduled'] } }, { endsAt: { gt: now } }],
+      });
+    });
+
+    it('filtra por predio validando que sea del usuario', async () => {
+      await service.list({ ...page, predio: 'site-b' });
+
+      expect(findOwnedOrThrow).toHaveBeenCalledWith('Site', 'site-b');
+      expect(clausesOf()).toContainEqual({ siteId: 'site-b' });
+    });
+
+    it('filtra por vigilador con su asignación vigente', async () => {
+      await service.list({ ...page, vigilador: 'g1' });
+
+      expect(clausesOf()).toContainEqual({
+        assignments: { some: { guardId: 'g1', isCurrent: true } },
+      });
+    });
+
+    it('desde y hasta acotan el inicio de los turnos en ambos sentidos', async () => {
+      await service.list({
+        ...page,
+        desde: '2026-11-20T00:00:00Z',
+        hasta: '2026-11-30T00:00:00Z',
+      });
+
+      expect(clausesOf()).toContainEqual({
+        startsAt: {
+          gte: new Date('2026-11-20T00:00:00Z'),
+          lte: new Date('2026-11-30T00:00:00Z'),
+        },
+      });
+    });
+
+    it('solo desde acota desde abajo y solo hasta acota desde arriba', async () => {
+      await service.list({ ...page, desde: '2026-11-20T00:00:00Z' });
+      expect(clausesOf()).toContainEqual({
+        startsAt: { gte: new Date('2026-11-20T00:00:00Z') },
+      });
+
+      await service.list({ ...page, hasta: '2026-11-30T00:00:00Z' });
+      expect(clausesOf()).toContainEqual({
+        startsAt: { lte: new Date('2026-11-30T00:00:00Z') },
+      });
+    });
+
+    it('sin fechas el listado no filtra por inicio', async () => {
+      await service.list(page);
+
+      expect(clausesOf().some((clause) => 'startsAt' in clause)).toBe(false);
+    });
+  });
+
+  describe('planilla semanal', () => {
+    const findMany = jest.fn().mockResolvedValue([
+      row({ id: 'manual' }),
+      row({
+        id: 'modified',
+        scheduleId: 'schedule',
+        individuallyModified: true,
+        startsAt: new Date('2026-11-25T01:00:00Z'),
+        endsAt: new Date('2026-11-25T05:00:00Z'),
+        serviceDate: new Date('2026-11-24T00:00:00Z'),
+        assignments: [{ guard: { id: 'g1', firstName: 'Ana', lastName: 'Ruiz' } }],
+      }),
+      row({
+        id: 'sin-senal',
+        site: { name: 'Acopio', connectivityType: 'without_signal', minutesToSignal: 15 },
+        siteId: 'site-a',
+        startsAt: new Date('2026-11-26T01:00:00Z'),
+        endsAt: new Date('2026-11-26T05:00:00Z'),
+        serviceDate: new Date('2026-11-25T00:00:00Z'),
+      }),
+      row({
+        id: 'cancelado',
+        status: 'cancelled_by_suspension',
+        startsAt: new Date('2026-11-27T01:00:00Z'),
+        endsAt: new Date('2026-11-27T05:00:00Z'),
+        serviceDate: new Date('2026-11-26T00:00:00Z'),
+      }),
+    ]);
+    const roundFindMany = jest.fn().mockResolvedValue([
+      { id: 'publicada', currentVersion: version },
+      { id: 'sin-version', currentVersion: null },
+    ]);
+    const siteFindMany = jest.fn().mockResolvedValue([{ id: 'site-b', name: 'Barrio' }]);
+    const findOwnedOrThrow = jest.fn().mockResolvedValue(undefined);
+    const service = new ShiftsService(
+      {
+        tenantPrisma: {
+          company: {
+            findUniqueOrThrow: jest
+              .fn()
+              .mockResolvedValue({ timezone: 'America/Argentina/Buenos_Aires' }),
+          },
+          shift: { findMany },
+          round: { findMany: roundFindMany },
+          site: { findMany: siteFindMany },
+        },
+      } as unknown as PrismaService,
+      {
+        findOwnedOrThrow,
+      } as unknown as TenantResourceService,
+      { now: () => now },
+      notifications,
+      notices,
+      realtime,
+    );
+
+    it('muestra el origen de cada turno y los minutos hasta la señal en predios sin señal', async () => {
+      const board = await service.board({ semana: '2026-11-23' }, user);
+      const cells = board.sites.flatMap((site) => site.days.flat());
+
+      expect(cells).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'manual', origin: 'manual' }),
+          expect.objectContaining({ id: 'modified', origin: 'modified' }),
+          expect.objectContaining({ id: 'sin-senal', minutesToSignal: 15 }),
+        ]),
+      );
+      // El cancelado aparece en la grilla, pero no cuenta en el resumen.
+      expect(cells).toHaveLength(4);
+      expect(board.summary.total).toBe(3);
+    });
+
+    it('filtra la planilla por predio y valida que sea del usuario', async () => {
+      await service.board({ semana: '2026-11-23', predio: 'site-b' }, user);
+
+      expect(findOwnedOrThrow).toHaveBeenCalledWith('Site', 'site-b');
+      expect(siteFindMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ id: 'site-b' }) as unknown }),
+      );
+      const { AND } = (findMany.mock.calls.at(-1) as [{ where: { AND: unknown[] } }])[0].where;
+      expect(AND).toContainEqual({ siteId: 'site-b' });
+    });
+
+    it('una planilla sin turnos ni predios activos no cuenta ventanas faltantes', async () => {
+      findMany.mockResolvedValueOnce([]);
+      siteFindMany.mockResolvedValueOnce([]);
+
+      const board = await service.board({ semana: '2026-11-23' }, user);
+
+      expect(board.sites).toEqual([]);
+      expect(board.summary.windowsWithoutShift).toBe(0);
+      expect(roundFindMany).not.toHaveBeenCalled();
+    });
   });
 });

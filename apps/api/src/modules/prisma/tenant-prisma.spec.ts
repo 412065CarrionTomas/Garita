@@ -440,6 +440,17 @@ describe('bloqueo de SQL crudo', () => {
     ).toThrow('SQL crudo');
     expect(tx.$queryRawUnsafe).not.toHaveBeenCalled();
   });
+
+  it('deja pasar el argumento de una transacción que no es una función', () => {
+    const client = createTenantPrismaClient(
+      {
+        $extends: (config: object) => ({ ...config, $transaction: (arg: unknown) => arg }),
+      } as unknown as PrismaClient,
+      { user: undefined } as never,
+    ) as unknown as { $transaction: (arg: unknown) => unknown };
+
+    expect(client.$transaction(['consulta-1', 'consulta-2'])).toEqual(['consulta-1', 'consulta-2']);
+  });
 });
 
 describe('aislamiento del portal por cliente', () => {
@@ -616,5 +627,227 @@ describe('aislamiento de los cambios de plan', () => {
 it('HU-37: los SMS sin empresa y los de otra empresa no entran en la consulta tenant', () => {
   expect(scopeArgs('SmsInbound', 'findMany', { where: { result: 'unknown' } }, 'north')).toEqual({
     where: { result: 'unknown', companyId: 'north' },
+  });
+});
+
+describe('ramas del aislamiento tenant', () => {
+  const supervisor = {
+    userId: 'sup',
+    companyId: 'norte',
+    role: 'supervisor' as const,
+    status: 'active' as const,
+  };
+  const clientUser = {
+    userId: 'cli',
+    companyId: 'norte',
+    role: 'client' as const,
+    status: 'active' as const,
+    clientId: 'client-1',
+  };
+  const assignment = { supervisors: { some: { userId: 'sup' } } };
+  const siteFilter = { supervisors: { some: { userId: 'sup' } } };
+
+  it.each([
+    ['RoundVersion', { round: { site: assignment } }],
+    ['PanicAlertEvent', { alert: { site: assignment } }],
+    ['IncidentPhotoAuthorization', { incident: { site: assignment } }],
+    ['IncidentPhoto', { incident: { site: assignment } }],
+  ] as const)('limita %s a los predios asignados al supervisor', (model, clause) => {
+    expect(addSiteAssignmentFilter(model, {}, supervisor)).toEqual({
+      where: { AND: [{}, clause] },
+    });
+  });
+
+  it('acota los predios del cliente en where, include y select del supervisor', () => {
+    expect(
+      addSiteAssignmentFilter(
+        'Client',
+        { where: { sites: { none: {} } }, select: { sites: { take: 2 } } },
+        supervisor,
+      ),
+    ).toEqual({
+      where: { sites: { none: {}, some: { AND: [{}, siteFilter] } } },
+      select: { sites: { take: 2, where: { AND: [{}, siteFilter] } } },
+    });
+    expect(addSiteAssignmentFilter('Client', { include: { sites: false } }, supervisor)).toEqual({
+      where: { sites: { some: { AND: [{}, siteFilter] } } },
+      include: { sites: false },
+    });
+    expect(
+      addSiteAssignmentFilter(
+        'Client',
+        { include: { sites: { where: { status: 'active' } } } },
+        supervisor,
+      ),
+    ).toEqual({
+      where: { sites: { some: { AND: [{}, siteFilter] } } },
+      include: { sites: { where: { AND: [{ status: 'active' }, siteFilter] } } },
+    });
+  });
+
+  it('restringe las notificaciones y el portal del cliente a lo propio', () => {
+    const site = { clientId: 'client-1', status: 'active', client: { status: 'active' } };
+    expect(addClientFilter('Site', {}, clientUser)).toEqual({ where: { AND: [{}, site] } });
+    expect(addClientFilter('NotificationDevice', { where: { id: 'd' } }, clientUser)).toEqual({
+      where: { id: 'd', userId: 'cli' },
+    });
+    expect(() => addClientFilter('Site', {}, { ...clientUser, clientId: null })).toThrow(
+      'El usuario no tiene cliente asociado',
+    );
+  });
+
+  it('aplica el tenant a creaciones masivas, conserva lo que no es objeto y no toca modelos ajenos', () => {
+    expect(scopeArgs('Client', 'createMany', { data: ['raw', { name: 'x' }] }, 'norte')).toEqual({
+      data: ['raw', { name: 'x', companyId: 'norte' }],
+    });
+    expect(scopeArgs('Foo', 'create', { data: { a: 1 } }, 'norte')).toEqual({ data: { a: 1 } });
+    expect(scopeArgs('User', 'create', undefined, 'norte')).toBeUndefined();
+    expect(scopeArgs('User', 'upsert', undefined, 'norte')).toBeUndefined();
+    expect(scopeArgs('Shift', 'findMany', undefined, 'norte')).toBeUndefined();
+  });
+
+  it('rechaza crear o administrar empresas fuera de systemPrisma y modelos sin estrategia', () => {
+    expect(() => scopeArgs('Company', 'create', {}, 'norte')).toThrow(
+      'Las empresas solo se crean con systemPrisma',
+    );
+    expect(() => scopeArgs('Company', 'upsert', {}, 'norte')).toThrow(
+      'Las empresas solo se administran con systemPrisma',
+    );
+    expect(() => scopeArgs('Ghost', 'findMany', {}, 'norte')).toThrow(
+      'Modelo tenant sin estrategia: Ghost',
+    );
+  });
+
+  describe('validación de pertenencia de modelos indirectos', () => {
+    type Handler = (params: {
+      model: string;
+      operation: string;
+      args: unknown;
+      query: (args: unknown) => Promise<unknown>;
+    }) => Promise<unknown>;
+
+    function captureHandler(system: Record<string, unknown>, user: unknown) {
+      const holder: { handler?: Handler } = {};
+      const prisma = {
+        ...system,
+        $extends: (config: { query: { $allModels: { $allOperations: Handler } } }) => {
+          holder.handler = config.query.$allModels.$allOperations;
+          return config;
+        },
+      } as unknown as PrismaClient;
+      const client = createTenantPrismaClient(prisma, { user } as never);
+      if (!holder.handler) throw new Error('la extensión no registró el manejador');
+      return { client, run: holder.handler };
+    }
+    const passThrough = (args: unknown) => Promise.resolve(args);
+
+    it('acepta la escritura cuando el usuario del registro pertenece a la empresa', async () => {
+      const userFindMany = jest.fn().mockResolvedValue([{ id: 'u1' }]);
+      const { run } = captureHandler({ user: { findMany: userFindMany } }, supervisor);
+
+      const args = { data: { userId: 'u1', usedAt: null } };
+      await expect(
+        run({ model: 'Invitation', operation: 'update', args, query: passThrough }),
+      ).resolves.toBeDefined();
+      expect(userFindMany).toHaveBeenCalledWith({
+        where: { id: { in: ['u1'] }, companyId: 'norte' },
+        select: { id: true },
+      });
+    });
+
+    it('valida la relación connect y omite la validación si la escritura no cambia la relación', async () => {
+      const userFindMany = jest.fn().mockResolvedValue([{ id: 'u1' }]);
+      const { run } = captureHandler({ user: { findMany: userFindMany } }, supervisor);
+
+      await run({
+        model: 'Invitation',
+        operation: 'update',
+        args: { data: { user: { connect: { id: 'u1' } } } },
+        query: passThrough,
+      });
+      expect(userFindMany).toHaveBeenCalledTimes(1);
+
+      await run({
+        model: 'Invitation',
+        operation: 'updateMany',
+        args: { data: { usedAt: new Date(0) } },
+        query: passThrough,
+      });
+      expect(userFindMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('rechaza una relación sin identificador verificable', async () => {
+      const { run } = captureHandler({ user: { findMany: jest.fn() } }, supervisor);
+
+      await expect(
+        run({
+          model: 'Invitation',
+          operation: 'update',
+          args: { data: { user: {} } },
+          query: passThrough,
+        }),
+      ).rejects.toThrow('Recurso no encontrado');
+      await expect(
+        run({
+          model: 'Invitation',
+          operation: 'update',
+          args: { data: { user: { connect: 'u1' } } },
+          query: passThrough,
+        }),
+      ).rejects.toThrow('Recurso no encontrado');
+    });
+
+    it('valida cada registro de una creación masiva y descarta los que no son objetos', async () => {
+      const shiftFindMany = jest.fn().mockResolvedValue([{ id: 'shift-1' }]);
+      const { run } = captureHandler({ shift: { findMany: shiftFindMany } }, supervisor);
+
+      await run({
+        model: 'ShiftRound',
+        operation: 'createMany',
+        args: { data: [null, { shiftId: 'shift-1', roundId: 'r1' }] },
+        query: passThrough,
+      });
+      expect(shiftFindMany).toHaveBeenCalledWith({
+        where: { id: { in: ['shift-1'] }, companyId: 'norte' },
+        select: { id: true },
+      });
+    });
+
+    it('rechaza un registro que apunta a un recurso de otra empresa', async () => {
+      const { run } = captureHandler(
+        { user: { findMany: jest.fn().mockResolvedValue([]) } },
+        supervisor,
+      );
+
+      await expect(
+        run({
+          model: 'Invitation',
+          operation: 'upsert',
+          args: { create: { userId: 'u9' }, update: { usedAt: null }, where: { id: 'i1' } },
+          query: passThrough,
+        }),
+      ).rejects.toThrow('Recurso no encontrado');
+    });
+
+    it('falla cerrado si el modelo relacionado no está disponible para el tenant', async () => {
+      const { run } = captureHandler({}, supervisor);
+
+      await expect(
+        run({
+          model: 'Invitation',
+          operation: 'update',
+          args: { data: { userId: 'u1' } },
+          query: passThrough,
+        }),
+      ).rejects.toThrow('Modelo relacionado no disponible para tenant: User');
+    });
+
+    it('acepta argumentos que no son un objeto sin validar ownership', async () => {
+      const { run } = captureHandler({}, supervisor);
+
+      await expect(
+        run({ model: 'Invitation', operation: 'update', args: 'sin-objeto', query: passThrough }),
+      ).resolves.toBe('sin-objeto');
+    });
   });
 });
