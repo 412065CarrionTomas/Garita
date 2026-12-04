@@ -18,7 +18,7 @@ function setup(path: string, method = 'GET', role: AuthenticatedUser['role'] = '
     closedAt: Date | null;
     closedWithoutDataAt: Date | null;
     syncDeadlineAt: Date | null;
-    syncState: null;
+    syncState: { syncedUntil: Date | null; lastPendingCount: number } | null;
     connectivityType?: string | null;
     minutesToSignal?: number | null;
     marginMinutes?: number | null;
@@ -54,13 +54,13 @@ function setup(path: string, method = 'GET', role: AuthenticatedUser['role'] = '
       id: path.startsWith('avisos') ? 'notice' : path.startsWith('alertas') ? 'panic' : 'shift',
     },
   } as unknown as AuthenticatedRequest;
-  const run = (status = 'suspended') =>
+  const run = (status = 'suspended', at = now) =>
     enforceAccountSuspension(
       { tenantPrisma: db } as unknown as PrismaService,
       req,
       user,
       { accountStatus: status, suspendedAt },
-      now,
+      at,
     );
   return { shift, db, user, req, run };
 }
@@ -167,31 +167,37 @@ describe('HU-43 ramas de ruta, plazo y avisos', () => {
     expect(f.db.shift.findMany).not.toHaveBeenCalled();
   });
 
-  it('sin plazo de sincronización guardado, el plazo se calcula con la conectividad del predio', async () => {
+  it('sin plazo de sincronización guardado, el plazo suma la señal y el margen del predio', async () => {
     const f = setup('turnos/:id/detalle');
     f.shift.syncDeadlineAt = null;
     f.shift.connectivityType = 'without_signal';
     f.shift.minutesToSignal = 5;
     f.shift.marginMinutes = 10;
-    await expect(f.run()).resolves.toBeUndefined();
+    // Fin del turno (06:00) + 5 + 10 minutos: el plazo vence a las 06:15.
+    await expect(f.run('suspended', new Date('2030-12-09T06:14:59.999Z'))).resolves.toBeUndefined();
+    await expect(f.run('suspended', new Date('2030-12-09T06:15:00Z'))).rejects.toMatchObject({
+      status: 402,
+    });
   });
 
-  it('sin datos de conectividad usa los valores por defecto para calcular el plazo', async () => {
+  it('sin datos de conectividad, el plazo usa el margen por defecto de 30 minutos', async () => {
     const f = setup('turnos/:id/detalle');
     f.shift.syncDeadlineAt = null;
     f.shift.connectivityType = null;
     f.shift.minutesToSignal = null;
     f.shift.marginMinutes = null;
-    await expect(f.run()).resolves.toBeUndefined();
+    // Fin del turno (06:00) + 30 minutos: el plazo vence a las 06:30.
+    await expect(f.run('suspended', new Date('2030-12-09T06:29:59.999Z'))).resolves.toBeUndefined();
+    await expect(f.run('suspended', new Date('2030-12-09T06:30:00Z'))).rejects.toMatchObject({
+      status: 402,
+    });
   });
 
   it('un turno con sincronización pendiente en la base sigue visible aunque el cierre sea anterior', async () => {
     const f = setup('turnos/:id/cerrar', 'POST');
     f.shift.status = 'closed';
-    f.shift.syncState = {
-      syncedUntil: new Date('2030-12-09T10:00:00Z'),
-      lastPendingCount: 2,
-    } as never;
+    f.shift.closedAt = new Date('2030-12-09T05:00:00Z');
+    f.shift.syncState = { syncedUntil: new Date('2030-12-09T10:00:00Z'), lastPendingCount: 2 };
     await expect(f.run()).resolves.toBeUndefined();
   });
 
