@@ -446,8 +446,9 @@ describe('UsersService ramas de alta, baja, reactivación y canje', () => {
     const { service, db } = build();
     db.shift.findMany.mockResolvedValueOnce([{ id: 's1', assignments: [] }]);
 
-    await service.deactivate('user', 'admin', { leaveUnassigned: true, confirmUnassignedCount: 1 });
-
+    await expect(
+      service.deactivate('user', 'admin', { leaveUnassigned: true, confirmUnassignedCount: 1 }),
+    ).resolves.toMatchObject({ unassignedCount: 0 });
     expect(db.shiftAssignment.create).not.toHaveBeenCalled();
   });
 
