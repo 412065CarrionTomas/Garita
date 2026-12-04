@@ -1,22 +1,18 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithQueryClient } from '@/test/render';
+import { fakeTab } from '@/test/fake-tab';
+import type * as ApiClient from '@/lib/api-client';
 import { ApiError, apiGet, apiPost } from '@/lib/api-client';
 import { PlanChange } from './plan-change';
 import { ChangesPanel, ChargesPanel } from './subscription-history';
 import { openCheckoutTab, sendToCheckout } from './checkout-redirect';
 
 jest.mock('@/lib/api-client', () => ({
+  ...jest.requireActual<typeof ApiClient>('@/lib/api-client'),
   apiGet: jest.fn(),
   apiPost: jest.fn(),
-  ApiError: class extends Error {
-    readonly body: unknown;
-    constructor(message: string, _status?: number, body?: unknown) {
-      super(message);
-      this.body = body;
-    }
-  },
 }));
 jest.mock('./checkout-redirect', () => ({ openCheckoutTab: jest.fn(), sendToCheckout: jest.fn() }));
 const current = {
@@ -45,6 +41,8 @@ const simulation = {
 const history = { pendingPlan: null, pendingEffectiveAt: null, payments: [], changes: [] };
 beforeEach(() => {
   jest.clearAllMocks();
+  // Un error o una respuesta pendiente de un test no debe llegar al siguiente.
+  jest.mocked(apiPost).mockReset();
   jest
     .mocked(apiGet)
     .mockImplementation((path) =>
@@ -331,7 +329,7 @@ const confirmButton = () => screen.getByRole('button', { name: 'Confirmar cambio
 
 it('si el servidor pide elegir vigiladores, muestra la decisión y no abre el checkout', async () => {
   const closeTab = jest.fn();
-  jest.mocked(openCheckoutTab).mockReturnValue({ close: closeTab } as unknown as Window);
+  jest.mocked(openCheckoutTab).mockReturnValue(fakeTab({ close: closeTab }));
   jest.mocked(apiPost).mockRejectedValueOnce(
     new ApiError('decisión requerida', 409, {
       code: 'guard_selection_required',
@@ -345,6 +343,8 @@ it('si el servidor pide elegir vigiladores, muestra la decisión y no abre el ch
   await pickPremium();
   await userEvent.click(confirmButton());
   expect(await screen.findByRole('checkbox', { name: 'Ana' })).toBeInTheDocument();
+  // El paso de vigiladores explica qué falta; el mensaje técnico del 409 no se muestra.
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(confirmButton()).toBeDisabled();
   expect(closeTab).toHaveBeenCalledTimes(1);
   expect(sendToCheckout).not.toHaveBeenCalled();
@@ -360,7 +360,12 @@ it('un error sin decisión pendiente solo se muestra y no pide vigiladores', asy
 });
 
 it('mientras registra el cambio lo dice y no lo envía dos veces', async () => {
-  jest.mocked(apiPost).mockReturnValueOnce(new Promise(() => undefined));
+  let release: (value: unknown) => void = () => undefined;
+  jest.mocked(apiPost).mockReturnValueOnce(
+    new Promise((resolve) => {
+      release = resolve;
+    }),
+  );
   await pickPremium();
   await userEvent.click(confirmButton());
   expect(await screen.findByRole('button', { name: 'Registrando…' })).toBeDisabled();
@@ -368,20 +373,36 @@ it('mientras registra el cambio lo dice y no lo envía dos veces', async () => {
   if (!form) throw new Error('Falta el formulario');
   fireEvent.submit(form);
   expect(apiPost).toHaveBeenCalledTimes(1);
+  act(() => {
+    release({ initPoint: null, effectiveAt: simulation.effectiveAt });
+  });
 });
 
-it('no envía el cambio mientras no hay una simulación para el plan elegido', async () => {
+it('no envía el cambio mientras la simulación del plan elegido no llegó', async () => {
+  let release: (value: unknown) => void = () => undefined;
+  jest.mocked(apiGet).mockImplementation((path) =>
+    path.includes('simular')
+      ? new Promise((resolve) => {
+          release = resolve;
+        })
+      : Promise.resolve(path === '/planes' ? plans : history),
+  );
   renderWithQueryClient(<PlanChange subscription={current} />);
   await screen.findByRole('option', { name: /Ampliado/ });
+  await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Nuevo plan' }), 'premium');
   const form = confirmButton().closest('form');
   if (!form) throw new Error('Falta el formulario');
+  // El botón está deshabilitado; el envío por teclado o por código igual no debe mandar nada.
   fireEvent.submit(form);
   expect(apiPost).not.toHaveBeenCalled();
+  act(() => {
+    release(simulation);
+  });
 });
 
 it('si el cambio no necesita checkout, cierra la pestaña vacía y avisa desde cuándo rige', async () => {
   const closeTab = jest.fn();
-  jest.mocked(openCheckoutTab).mockReturnValue({ close: closeTab } as unknown as Window);
+  jest.mocked(openCheckoutTab).mockReturnValue(fakeTab({ close: closeTab }));
   jest
     .mocked(apiPost)
     .mockResolvedValueOnce({ initPoint: null, effectiveAt: simulation.effectiveAt });
