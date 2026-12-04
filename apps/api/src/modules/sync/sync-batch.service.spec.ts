@@ -9,7 +9,12 @@ import type { ShiftSyncStateService } from './shift-sync-state.service';
 import type { ShiftCredentialPayload } from './shift-credential.service';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import type { IncidentsService } from '../incidents/incidents.service';
-import type { CheckpointRecordRequest, ShiftOfflineData, SyncBatchRequest } from '@garita/shared';
+import type {
+  CheckpointRecordRequest,
+  IncidentReport,
+  ShiftOfflineData,
+  SyncBatchRequest,
+} from '@garita/shared';
 
 interface SyncBatchRecord {
   id?: string;
@@ -72,6 +77,10 @@ describe('SyncBatchService', () => {
     role: 'guard',
     status: 'active',
   };
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
 
   beforeEach(() => {
     syncBatches = [];
@@ -631,7 +640,6 @@ describe('SyncBatchService', () => {
     expect(debug).toHaveBeenCalledWith(
       expect.objectContaining({ event: 'sync_batch.context_preload_failed', error: 'sin datos' }),
     );
-    debug.mockRestore();
   });
 
   it('el contexto precargado trae registros previos aunque su lista de rondas no sea un arreglo', async () => {
@@ -712,9 +720,23 @@ describe('SyncBatchService', () => {
         duplicate: false,
         result: { incidentId: 'inc-4', classificationStatus: 'pending' },
       });
-    const incident = (incidentId: string) => ({
-      type: 'incident' as const,
-      payload: { incidentId } as never,
+    const incident = (incidentId: string): { type: 'incident'; payload: IncidentReport } => ({
+      type: 'incident',
+      payload: {
+        incidentId,
+        shiftId: 'shift-1',
+        type: 'intrusion',
+        occurredAtDevice: '2026-10-14T10:00:00.000Z',
+        location: {
+          status: 'disabled',
+          latitude: null,
+          longitude: null,
+          accuracyMeters: null,
+          simulation: 'not_simulated',
+          takenAt: null,
+        },
+        photoCount: 0,
+      },
     });
 
     const result = await service.processBatch(
@@ -728,11 +750,16 @@ describe('SyncBatchService', () => {
       guardUser,
     );
 
-    expect(result.results.map((r) => [r.status, 'reason' in r ? r.reason : undefined])).toEqual([
-      ['rejected', 'not_in_credential_shift'],
-      ['rejected', 'event_id_conflict'],
-      ['duplicate', undefined],
-      ['accepted', undefined],
+    expect(
+      result.results.map((r) => [r.eventId, r.status, 'reason' in r ? r.reason : undefined]),
+    ).toEqual([
+      ['inc-1', 'rejected', 'not_in_credential_shift'],
+      ['inc-2', 'rejected', 'event_id_conflict'],
+      ['inc-3', 'duplicate', undefined],
+      ['inc-4', 'accepted', undefined],
     ]);
+    expect(result.results[3]).toMatchObject({
+      outcome: { incidentId: 'inc-4', classificationStatus: 'pending' },
+    });
   });
 });
