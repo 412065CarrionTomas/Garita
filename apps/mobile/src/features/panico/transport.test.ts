@@ -384,8 +384,27 @@ describe('priority panic transport', () => {
         .mocked(createDefaultFieldRepository)
         .mockRejectedValueOnce(new Error('almacenamiento bloqueado'));
 
-      await expect(jest.advanceTimersByTimeAsync(10 * 60_000)).resolves.toBeUndefined();
+      // 5 s: primer reintento (computeSyncBackoff(0)); solo ese timer, sin disparar el siguiente.
+      await expect(jest.advanceTimersByTimeAsync(5000)).resolves.toBeUndefined();
       expect(createDefaultFieldRepository).toHaveBeenCalledTimes(2);
+    });
+
+    it('reprograma el reintento si al reanudarlo el almacenamiento falla', async () => {
+      const online = jest.fn(async () => false);
+      setPanicTransportForTesting({ online, sms: async () => undefined });
+      await dispatchPanicAlert(alert);
+      online.mockClear();
+      jest
+        .mocked(createDefaultFieldRepository)
+        .mockRejectedValueOnce(new Error('almacenamiento bloqueado'));
+
+      await jest.advanceTimersByTimeAsync(5000);
+      expect(jest.getTimerCount()).toBeGreaterThan(0);
+      expect(online).not.toHaveBeenCalled();
+
+      // 10 s: el siguiente backoff (computeSyncBackoff(1)); ahora el almacenamiento funciona.
+      await jest.advanceTimersByTimeAsync(10_000);
+      expect(online).toHaveBeenCalledTimes(1);
     });
 
     it('reanuda sin esperar la alerta que no pudo enviarse', async () => {

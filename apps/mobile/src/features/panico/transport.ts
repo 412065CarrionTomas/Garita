@@ -113,18 +113,25 @@ async function sendPanicAlert(alert: LocalPanicAlert): Promise<void> {
       );
       const attempts = (current?.attempts ?? alert.attempts) + 1;
       await repository.patchPanicAlert(id, { attempts });
-      retries.set(
-        id,
-        deps.setTimeout(
-          () => {
-            retries.delete(id);
-            void resumePanicAlerts().catch(() => undefined);
-          },
-          computeSyncBackoff(attempts - 1) * 1000,
-        ),
-      );
+      scheduleRetry(id, attempts);
     }
   }
+}
+
+function scheduleRetry(id: string, attempts: number): void {
+  if (retries.has(id)) return;
+  const deps = transport();
+  retries.set(
+    id,
+    deps.setTimeout(
+      () => {
+        retries.delete(id);
+        // Si la reanudación falla (p. ej. el almacenamiento), vuelve a programar el reintento.
+        void resumePanicAlerts().catch(() => scheduleRetry(id, attempts + 1));
+      },
+      computeSyncBackoff(attempts - 1) * 1000,
+    ),
+  );
 }
 
 export async function resumePanicAlerts(): Promise<void> {
