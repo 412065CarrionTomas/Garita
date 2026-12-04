@@ -694,7 +694,7 @@ describe('<ShiftsPage /> navegación y filtros', () => {
       act(() => {
         jest.advanceTimersByTime(30_000);
       });
-      expect(await screen.findByRole('button', { name: 'Cubrir' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Cubrir' })).toBeInTheDocument();
       unmount();
       expect(clearIntervalSpy).toHaveBeenCalledWith(timer);
     } finally {

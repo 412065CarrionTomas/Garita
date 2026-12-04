@@ -423,16 +423,13 @@ const SUPERVISORS = [
   { id: 'supervisor-2', firstName: 'Bruno', lastName: 'Pérez' },
 ];
 
-const defaultGet = jest.mocked(apiGet).getMockImplementation();
-
 /** Responde las consultas que cumplan `matches`; el resto sigue con el mock original. */
 function answerGet(matches: (path: string) => boolean, answer: (path: string) => Promise<unknown>) {
-  if (!defaultGet) throw new Error('Falta el mock por defecto de apiGet');
+  const original = defaults.apiGet;
+  if (!original) throw new Error('Falta el mock por defecto de apiGet');
   jest
     .mocked(apiGet)
-    .mockImplementation((path, schema) =>
-      matches(path) ? answer(path) : defaultGet(path, schema),
-    );
+    .mockImplementation((path, schema) => (matches(path) ? answer(path) : original(path, schema)));
 }
 
 const answerSites = (sites: unknown[]) => {
@@ -449,11 +446,6 @@ function formOf(button: HTMLElement) {
 }
 
 describe('SitesPage: ramas de velocidad, listado, edición, supervisores y baja', () => {
-  afterEach(() => {
-    jest.mocked(apiGet).mockImplementation(defaultGet);
-    jest.mocked(fetch).mockReset();
-  });
-
   it.each([
     [{ maxSpeedProfile: 'bicycle' }, 'Bicicleta (25 km/h)'],
     [{ maxSpeedProfile: 'vehicle' }, 'Vehículo (60 km/h)'],

@@ -99,7 +99,7 @@ function mockApi({
 
 function renderDialog(editingItem: ShiftScheduleListItem | null = null) {
   const onClose = jest.fn();
-  const onSaved = jest.fn();
+  const onSaved = jest.fn<unknown, [unknown]>();
   renderWithQueryClient(
     <ScheduleFormDialog open editing={editingItem} onClose={onClose} onSaved={onSaved} />,
   );
@@ -161,8 +161,7 @@ describe('ScheduleFormDialog', () => {
     await waitFor(() => {
       expect(onSaved).toHaveBeenCalledTimes(1);
     });
-    // React Query agrega argumentos de contexto (el tercero es undefined): se fija el resultado y el resto.
-    expect(onSaved).toHaveBeenCalledWith(saved, expect.anything(), undefined, expect.anything());
+    expect(onSaved.mock.calls[0]?.[0]).toEqual(saved);
     expect(apiPost).toHaveBeenLastCalledWith(
       '/programaciones-turnos',
       expect.objectContaining({ siteId: 'site', guardId: 'guard', roundIds: ['round'] }),

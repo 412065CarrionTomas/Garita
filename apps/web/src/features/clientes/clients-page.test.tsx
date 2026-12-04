@@ -304,10 +304,6 @@ const inactivos = () =>
   });
 
 describe('ClientsPage: ramas del listado, edición, baja y reactivación', () => {
-  afterEach(() => {
-    jest.mocked(apiGet).mockImplementation(defaultGet);
-  });
-
   it('muestra el CUIT formateado y lo carga en el formulario de edición', async () => {
     const user = userEvent.setup();
     answerGet(
