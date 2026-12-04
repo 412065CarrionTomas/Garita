@@ -154,10 +154,16 @@ describe('CloudinaryPhotoStorage', () => {
       ).rejects.toThrow(ZodError);
     });
 
+    it('devuelve los bytes de una foto que supera el máximo para que el servicio la rechace con 409', async () => {
+      respondWith({ ...validAsset, bytes: INCIDENT_PHOTO_MAX_BYTES + 1 });
+      await expect(
+        new CloudinaryPhotoStorage(createConfig()).inspectUpload(publicId),
+      ).resolves.toEqual({ width: 800, height: 600, bytes: INCIDENT_PHOTO_MAX_BYTES + 1 });
+    });
+
     it.each([
       ['otro identificador', { public_id: 'incidentes/otra/foto' }],
       ['un tipo que no es autenticado', { type: 'upload' }],
-      ['un peso mayor al máximo', { bytes: INCIDENT_PHOTO_MAX_BYTES + 1 }],
     ])('rechaza una foto con %s', async (_label, override) => {
       respondWith({ ...validAsset, ...override });
       await expect(

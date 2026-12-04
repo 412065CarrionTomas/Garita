@@ -126,11 +126,7 @@ export class CloudinaryPhotoStorage implements PhotoStoragePort {
     if (response.status === 404) return null;
     if (!response.ok) throw new Error('Cloudinary no pudo verificar la foto');
     const asset = uploadedAssetSchema.parse(await response.json());
-    if (
-      asset.public_id !== publicId ||
-      asset.type !== 'authenticated' ||
-      asset.bytes > INCIDENT_PHOTO_MAX_BYTES
-    ) {
+    if (asset.public_id !== publicId || asset.type !== 'authenticated') {
       throw new Error('La foto no cumple las condiciones de seguridad');
     }
     return { width: asset.width, height: asset.height, bytes: asset.bytes };

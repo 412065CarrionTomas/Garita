@@ -195,7 +195,7 @@ describe('IncidentsService fotos', () => {
     });
 
     await expect(service.registerPhoto('inc-1', credential, 'pid')).rejects.toThrow(
-      'supera los 3 MB',
+      new ConflictException('La foto supera los 3 MB'),
     );
   });
 
