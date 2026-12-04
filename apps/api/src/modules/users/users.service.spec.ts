@@ -389,7 +389,12 @@ describe('UsersService ramas de alta, baja, reactivación y canje', () => {
   it('dar de baja sin elegir destino usa el valor por defecto y no mueve turnos', async () => {
     const { service, db } = build();
 
-    await expect(service.deactivate('user', 'admin')).resolves.toBeDefined();
+    await expect(service.deactivate('user', 'admin')).resolves.toEqual({
+      ok: true,
+      derivedCount: 0,
+      unassignedCount: 0,
+      notDerived: [],
+    });
     expect(db.shiftAssignment.create).not.toHaveBeenCalled();
   });
 
