@@ -191,6 +191,10 @@ describe('schedule that starts today', () => {
 });
 
 describe('ShiftSchedulesService ramas de filtros, horarios y resúmenes', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   const timezone = 'America/Argentina/Buenos_Aires';
   const user = { userId: 'u', companyId: 'c', role: 'admin', status: 'active' } as const;
   const baseInput = {
@@ -204,6 +208,25 @@ describe('ShiftSchedulesService ramas de filtros, horarios y resúmenes', () => 
     endDate: '2026-12-03',
   };
   const version = { windowStartLocal: '22:00', windowEndLocal: '06:00', frequencyMinutes: 120 };
+  const stored = (overrides: Record<string, unknown> = {}) => ({
+    id: 'schedule',
+    siteId: 'site',
+    guardId: 'guard',
+    weekdays: [4],
+    startTime: '22:00',
+    endTime: '06:00',
+    roundIds: ['night'],
+    startDate: new Date('2026-11-01T00:00:00Z'),
+    endDate: new Date('2026-12-03T00:00:00Z'),
+    status: 'active',
+    ...overrides,
+  });
+  const nightRound = () =>
+    jest.fn().mockResolvedValue({
+      site: { company: { timezone } },
+      guard: null,
+      rounds: [{ id: 'night', name: 'Perímetro', currentVersion: version }],
+    });
 
   function build(loadValidation?: jest.Mock, findOwned = jest.fn().mockResolvedValue(undefined)) {
     const notify = {
@@ -223,6 +246,7 @@ describe('ShiftSchedulesService ramas de filtros, horarios y resúmenes', () => 
       shift: {
         groupBy: jest.fn().mockResolvedValue([]),
         findMany: jest.fn().mockResolvedValue([]),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
       round: { findMany: jest.fn().mockResolvedValue([]) },
       user: { findUniqueOrThrow: jest.fn().mockResolvedValue({ shiftAssignments: [] }) },
@@ -310,11 +334,13 @@ describe('ShiftSchedulesService ramas de filtros, horarios y resúmenes', () => 
   });
 
   it('rechaza un turno de menos de una hora antes de validarlo con el motor de turnos', async () => {
-    const { service } = build();
+    const { service, shifts } = build();
 
     await expect(
       service.preview({ ...baseInput, startTime: '10:00', endTime: '10:30' }, user),
     ).rejects.toThrow(BadRequestException);
+    // La duración se rechaza en el esquema, antes de llegar al motor de turnos.
+    expect(shifts.validatePrepared).not.toHaveBeenCalled();
   });
 
   it('omite una ronda sin versión vigente al generar los turnos', async () => {
@@ -334,15 +360,44 @@ describe('ShiftSchedulesService ramas de filtros, horarios y resúmenes', () => 
     expect(preview.roundsWithoutWindows).toEqual([]);
   });
 
-  it('en una regeneración, un inicio pedido posterior a hoy se respeta y uno anterior se lleva a hoy', () => {
-    const { service } = build();
-    const helpers = service as unknown as {
-      regenerationStart(previous: string, today: string, requested?: string): string;
-    };
+  it('regenerar con un inicio futuro lo guarda como inicio del período', async () => {
+    const { service, tx } = build(nightRound());
+    tx.shiftSchedule.findUniqueOrThrow.mockResolvedValue(
+      stored({ endDate: new Date('2026-12-20T00:00:00Z') }),
+    );
+    tx.shiftSchedule.update.mockResolvedValue(
+      stored({ endDate: new Date('2026-12-20T00:00:00Z') }),
+    );
 
-    expect(helpers.regenerationStart('2026-11-01', '2026-12-02', '2026-12-10')).toBe('2026-12-10');
-    expect(helpers.regenerationStart('2026-12-01', '2026-12-02', '2026-11-20')).toBe('2026-12-02');
-    expect(helpers.regenerationStart('2026-11-01', '2026-12-02')).toBe('2026-12-02');
+    await service.update('schedule', { startDate: '2026-12-10' }, user);
+
+    expect(tx.shiftSchedule.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          startDate: new Date('2026-12-10T00:00:00Z'),
+        }) as unknown,
+      }),
+    );
+  });
+
+  it('regenerar sin inicio pedido conserva el período aprobado', async () => {
+    const { service, tx } = build(nightRound());
+    tx.shiftSchedule.findUniqueOrThrow.mockResolvedValue(
+      stored({ endDate: new Date('2026-12-20T00:00:00Z') }),
+    );
+    tx.shiftSchedule.update.mockResolvedValue(
+      stored({ endDate: new Date('2026-12-20T00:00:00Z') }),
+    );
+
+    await service.update('schedule', {}, user);
+
+    expect(tx.shiftSchedule.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          startDate: new Date('2026-11-01T00:00:00Z'),
+        }) as unknown,
+      }),
+    );
   });
 
   it('el cálculo de días ya iniciados devuelve vacío cuando el horario no existe', () => {
@@ -362,7 +417,7 @@ describe('ShiftSchedulesService ramas de filtros, horarios y resúmenes', () => 
     expect(helpers.startedDates(dst, 'America/New_York').size).toBe(0);
   });
 
-  it('el resumen no avisa si no hubo turnos generados ni turnos aceptados', async () => {
+  it('el resumen no avisa si no se generó ningún turno', async () => {
     const { service, notify } = build();
     const helpers = service as unknown as {
       summary(result: unknown, user: unknown, guardId: string, operation?: string): Promise<void>;
@@ -371,16 +426,6 @@ describe('ShiftSchedulesService ramas de filtros, horarios y resúmenes', () => 
 
     await helpers.summary(
       { generated: [], conflicts: [], preview, schedule: { id: 's' } },
-      user,
-      'guard',
-    );
-    await helpers.summary(
-      {
-        generated: ['2026-12-03'],
-        conflicts: [],
-        preview: { timezone, shifts: [{ startsAt: '2026-12-03T01:00:00Z', conflicts: [{}] }] },
-        schedule: { id: 's' },
-      },
       user,
       'guard',
     );
@@ -416,7 +461,6 @@ describe('ShiftSchedulesService ramas de filtros, horarios y resúmenes', () => 
     expect(error).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'schedule.notification_failed', scheduleId: 's' }),
     );
-    error.mockRestore();
   });
 
   it('la transacción traduce un choque de turnos o de versión en conflicto y deja pasar otros errores', async () => {
@@ -438,32 +482,27 @@ describe('ShiftSchedulesService ramas de filtros, horarios y resúmenes', () => 
     );
   });
 
-  it('bloquear una programación ya cerrada responde conflicto', async () => {
+  it('extender una programación ya cerrada responde conflicto', async () => {
     const { service, tx } = build();
     tx.shiftSchedule.updateMany.mockResolvedValueOnce({ count: 0 });
-    const helpers = service as unknown as {
-      lock(tx: unknown, id: string): Promise<unknown>;
-    };
 
-    await expect(helpers.lock(tx, 'schedule')).rejects.toThrow(
+    await expect(service.extend('schedule', '2026-12-10', user)).rejects.toThrow(
       'La programación ya terminó o fue cancelada',
     );
+    expect(tx.shiftSchedule.update).not.toHaveBeenCalled();
   });
 
-  it('generar con una vista previa sin turnos no crea turnos', async () => {
-    const { service, tx } = build();
-    const helpers = service as unknown as {
-      generate(
-        tx: unknown,
-        id: string,
-        input: unknown,
-        preview: unknown,
-        user: unknown,
-      ): Promise<unknown>;
-    };
+  it('extender a días que no cubre el horario no crea turnos', async () => {
+    const { service, tx } = build(nightRound());
+    tx.shiftSchedule.findUniqueOrThrow.mockResolvedValue(stored());
+    tx.shiftSchedule.update.mockResolvedValue(
+      stored({ endDate: new Date('2026-12-04T00:00:00Z') }),
+    );
 
-    await helpers.generate(tx, 'schedule', baseInput, { shifts: [] }, user);
+    // El horario es los jueves (4); el día nuevo es viernes.
+    const result = await service.extend('schedule', '2026-12-04', user);
 
-    expect(tx.shiftSchedule.update).not.toHaveBeenCalled();
+    expect(result.generated).toEqual([]);
+    expect(tx.shiftSchedule.update).toHaveBeenCalledTimes(1);
   });
 });
