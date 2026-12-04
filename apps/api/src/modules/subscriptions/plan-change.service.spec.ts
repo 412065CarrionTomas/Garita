@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { MercadoPagoClient } from './mercadopago.client';
@@ -187,14 +187,16 @@ describe('PlanChangeService ramas de cotización', () => {
   });
 
   it('no cotiza un cambio cuando el próximo cobro ya no es futuro', async () => {
-    const { service } = setup({ current: subscriptionRow({ nextChargeAt: null }) });
+    const { service } = setup({
+      current: subscriptionRow({ nextChargeAt: new Date(NOW.getTime() - DAY) }),
+    });
 
     await expect(service.simulate('co-1', 'admin-1', 'premium')).rejects.toThrow(
       'No hay un ciclo pagado vigente',
     );
   });
 
-  it('en prueba la cotización usa el precio completo y sin días de ciclo', async () => {
+  it('en prueba la cotización no cobra diferencia y no usa días de ciclo', async () => {
     const { service } = setup({
       current: subscriptionRow({
         company: { accountStatus: 'trial', timezone: TZ },
@@ -206,6 +208,7 @@ describe('PlanChangeService ramas de cotización', () => {
     const quote = await service.simulate('co-1', 'admin-1', 'premium');
 
     expect(quote).toMatchObject({ type: 'upgrade', cycleDays: 1, remainingDays: 0 });
+    expect(quote.amount).toBe('0.00');
     expect(quote.effectiveAt).toBe(NOW.toISOString());
   });
 
@@ -399,7 +402,16 @@ describe('PlanChangeService ramas del cobro de diferencia', () => {
   });
 
   it('un pago aprobado cambia el plan y la diferencia se repara después', async () => {
-    const { service, systemDb } = setup();
+    const { service, systemDb, mercadoPago } = setup();
+    // repairAmount relee la suscripción: primero la del pago (basic), luego ya con premium.
+    systemDb.subscription.findUnique.mockResolvedValueOnce(subscriptionRow());
+    systemDb.subscription.findUniqueOrThrow
+      .mockResolvedValueOnce(subscriptionRow())
+      .mockResolvedValueOnce(subscriptionRow({ planId: 'premium', plan: premium }));
+    systemDb.planChangePayment.count
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(1)
+      .mockResolvedValueOnce(0);
 
     await service.onPayment(payment());
 
@@ -407,15 +419,24 @@ describe('PlanChangeService ramas del cobro de diferencia', () => {
       where: { id: 'sub-1' },
       data: { planId: 'premium' },
     });
+    expect(systemDb.planChangePayment.update).toHaveBeenCalledWith({
+      where: { id: 'pay-1' },
+      data: expect.objectContaining({ status: 'approved', amountUpdatePending: true }) as unknown,
+    });
     expect(systemDb.subscriptionChange.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ type: 'upgrade', planId: 'premium' }) as unknown,
     });
+    expect(mercadoPago.updatePreapprovalAmount).toHaveBeenCalledWith('mp-1', '200.00');
   });
 });
 
 describe('PlanChangeService ramas de reparación del importe', () => {
   const sub = (overrides: Row = {}) =>
     subscriptionRow({ id: 'sub-1', companyId: 'co-1', ...overrides });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
 
   it('sin id de Mercado Pago o con la suscripción cancelada no hace nada', async () => {
     const { service, systemDb, mercadoPago } = setup();
@@ -430,12 +451,16 @@ describe('PlanChangeService ramas de reparación del importe', () => {
 
   it('sin importe remoto disponible deja aviso y no corrige', async () => {
     const { service, systemDb, mercadoPago } = setup();
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     systemDb.subscription.findUnique.mockResolvedValueOnce(sub());
     systemDb.planChangePayment.count.mockResolvedValueOnce(0);
     mercadoPago.getPreapproval.mockResolvedValueOnce({ auto_recurring: {} });
 
     await service.repairAmount('sub-1', true);
 
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'subscription.amount_unavailable' }),
+    );
     expect(mercadoPago.updatePreapprovalAmount).not.toHaveBeenCalled();
   });
 
@@ -492,6 +517,7 @@ describe('PlanChangeService ramas de reparación del importe', () => {
 
   it('con diferencia detectada, corrige el importe remoto y deja el registro de diferencia', async () => {
     const { service, systemDb, mercadoPago } = setup();
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     systemDb.subscription.findUnique.mockResolvedValueOnce(sub());
     systemDb.planChangePayment.count.mockResolvedValueOnce(0);
     mercadoPago.getPreapproval.mockResolvedValueOnce({
@@ -501,6 +527,13 @@ describe('PlanChangeService ramas de reparación del importe', () => {
     await service.repairAmount('sub-1', true);
 
     expect(mercadoPago.updatePreapprovalAmount).toHaveBeenCalledWith('mp-1', '100.00');
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'subscription.amount_diff',
+        before: '90',
+        corrected: '100.00',
+      }),
+    );
     expect(systemDb.planChangePayment.updateMany).toHaveBeenCalledWith({
       where: { subscriptionId: 'sub-1', amountUpdatePending: true },
       data: { amountUpdatePending: false },

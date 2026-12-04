@@ -96,7 +96,10 @@ describe('MercadoPagoClient ramas de configuración, reintentos y alta', () => {
     Env,
     true
   >);
-  afterEach(() => jest.restoreAllMocks());
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
 
   it('sin token configurado no se llama a Mercado Pago', async () => {
     const fetch = jest.spyOn(globalThis, 'fetch');
@@ -145,6 +148,7 @@ describe('MercadoPagoClient ramas de configuración, reintentos y alta', () => {
   });
 
   it('un 503 con Retry-After en fecha se convierte en la espera hasta esa fecha', async () => {
+    jest.useFakeTimers({ now: new Date('2030-01-01T00:00:00Z') });
     const when = new Date(Date.now() + 30_000).toUTCString();
     jest
       .spyOn(globalThis, 'fetch')
@@ -152,7 +156,7 @@ describe('MercadoPagoClient ramas de configuración, reintentos y alta', () => {
 
     const error = await withToken.getPreapproval('pa').catch((e: unknown) => e);
     expect(error).toBeInstanceOf(MercadoPagoRetryableError);
-    expect((error as MercadoPagoRetryableError).retryAfterMs).toBeGreaterThan(0);
+    expect((error as MercadoPagoRetryableError).retryAfterMs).toBe(30_000);
   });
 
   it('un 429 sin Retry-After usa la espera por defecto', async () => {

@@ -129,6 +129,10 @@ function fixture(status = 'active') {
 }
 
 describe('HU-30 gracia', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it('HU-43 reuses the complete rejected cycle after grace expiry and reactivates idempotently', async () => {
     const f = fixture();
     await f.reject();
@@ -278,32 +282,28 @@ describe('HU-30 gracia', () => {
     'doble cobro %s registra ambos ids sin otra transición',
     async (order) => {
       const log = jest.spyOn(Logger.prototype, 'error').mockImplementation();
-      try {
-        const f = fixture();
-        await f.reject();
-        await f.service.retry('company');
-        if (order === 'automatic-first') {
-          f.charge.status = 'approved';
-          await f.approve();
-          await f.service.oneTimePayment(f.payment);
-        } else {
-          await f.service.oneTimePayment(f.payment);
-          f.charge.status = 'approved';
-          await f.approve();
-        }
-        expect(log).toHaveBeenCalledWith(
-          expect.objectContaining({
-            event: 'subscription.double_charge',
-            companyId: 'company',
-            chargeId: 'charge',
-            debitPaymentId: 'debit',
-            oneTimePaymentId: 'one-time',
-          }),
-        );
-        expect(f.account.transition).toHaveBeenCalledTimes(2);
-      } finally {
-        log.mockRestore();
+      const f = fixture();
+      await f.reject();
+      await f.service.retry('company');
+      if (order === 'automatic-first') {
+        f.charge.status = 'approved';
+        await f.approve();
+        await f.service.oneTimePayment(f.payment);
+      } else {
+        await f.service.oneTimePayment(f.payment);
+        f.charge.status = 'approved';
+        await f.approve();
       }
+      expect(log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: 'subscription.double_charge',
+          companyId: 'company',
+          chargeId: 'charge',
+          debitPaymentId: 'debit',
+          oneTimePaymentId: 'one-time',
+        }),
+      );
+      expect(f.account.transition).toHaveBeenCalledTimes(2);
     },
   );
   it.each([{ transaction_amount: '1.00' }, { currency_id: 'USD' }])(
@@ -335,6 +335,10 @@ describe('HU-30 gracia', () => {
 });
 
 describe('HU-30 ramas de rechazo, pagos únicos, reintento y barrido', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   const graceEndsAt = new Date('2030-12-05T02:59:59.000Z');
   const futureExpiry = '2030-12-02T12:00:00.000Z';
   const oneTime = (overrides: Partial<MercadoPagoPayment> = {}): MercadoPagoPayment => ({
@@ -371,7 +375,7 @@ describe('HU-30 ramas de rechazo, pagos únicos, reintento y barrido', () => {
 
   it('una aprobación de un cobro que no está aprobado no activa la cuenta', async () => {
     const f = fixture();
-    f.charge.status = 'rejected';
+    inGrace(f);
     await f.approve();
 
     expect(f.account.transition).not.toHaveBeenCalled();
@@ -388,6 +392,7 @@ describe('HU-30 ramas de rechazo, pagos únicos, reintento y barrido', () => {
 
   it('repetir el mismo pago ya aplicado no vuelve a activar una cuenta con el cobro aprobado', async () => {
     const f = fixture();
+    inGrace(f);
     f.charge.gracePreferenceId = 'pref';
     f.charge.gracePaidPaymentId = 'one-time';
     f.charge.status = 'approved';
@@ -411,13 +416,13 @@ describe('HU-30 ramas de rechazo, pagos únicos, reintento y barrido', () => {
       expect.objectContaining({ event: 'subscription.double_charge' }),
     );
     expect(f.account.transition).not.toHaveBeenCalled();
-    error.mockRestore();
   });
 
-  it('un pago aplicado a una cuenta suspendida por otra causa lo informa antes de activar', async () => {
+  it('un pago aplicado a una cuenta suspendida por otra causa lo informa y no la activa', async () => {
     const f = fixture();
     f.company.accountStatus = 'suspended';
     f.company.suspensionReason = 'cancelled';
+    f.company.graceChargeId = 'charge';
     f.charge.gracePreferenceId = 'pref';
     Object.assign(f.db.subscriptionCharge, { findUnique: jest.fn().mockResolvedValue(f.charge) });
     const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
@@ -427,7 +432,7 @@ describe('HU-30 ramas de rechazo, pagos únicos, reintento y barrido', () => {
     expect(error).toHaveBeenCalledWith(
       expect.objectContaining({ event: 'subscription.grace_payment_after_suspension' }),
     );
-    error.mockRestore();
+    expect(f.account.transition).not.toHaveBeenCalled();
   });
 
   it('la consulta de método de pago solo responde con la suscripción de la empresa', async () => {
@@ -475,7 +480,7 @@ describe('HU-30 ramas de rechazo, pagos únicos, reintento y barrido', () => {
     await expect(f.service.retry('company')).rejects.toThrow(
       'ya fue aprobado; actualizá la cuenta',
     );
-    expect(f.account.transition).toHaveBeenCalled();
+    expect(f.account.transition).toHaveBeenCalledWith({ companyId: 'company', to: 'active' });
   });
 
   it('reintentar con un pago único pendiente que todavía vence espera su resultado', async () => {
@@ -491,12 +496,14 @@ describe('HU-30 ramas de rechazo, pagos únicos, reintento y barrido', () => {
   it('un pago único pendiente ya vencido no bloquea el reintento', async () => {
     const f = fixture();
     inGrace(f);
-    f.charge.gracePaidPaymentId = 'paid-elsewhere';
     f.mp.searchGracePayments.mockResolvedValueOnce([
       oneTime({ status: 'pending', date_of_expiration: '2030-11-01T00:00:00.000Z' }),
     ]);
 
-    await expect(f.service.retry('company')).rejects.toThrow('ya fue regularizado');
+    await expect(f.service.retry('company')).resolves.toMatchObject({
+      initPoint: 'https://mp.test/pay',
+    });
+    expect(f.mp.createPreference).toHaveBeenCalledTimes(1);
   });
 
   it('reintentar un cobro ya regularizado responde conflicto', async () => {
@@ -516,7 +523,7 @@ describe('HU-30 ramas de rechazo, pagos únicos, reintento y barrido', () => {
     await expect(f.service.retry('company')).rejects.toThrow('Se está confirmando');
   });
 
-  it('el barrido de gracia suspende una cuenta cuyo plazo venció y omite las empresas que no están en gracia', async () => {
+  it('el barrido de gracia suspende una cuenta cuyo plazo venció', async () => {
     const f = fixture();
     inGrace(f);
     f.setNow('2030-12-06T12:00:00Z');
@@ -544,19 +551,19 @@ describe('HU-30 ramas de rechazo, pagos únicos, reintento y barrido', () => {
 
     await f.service.sweep();
 
-    expect(f.account.transition).toHaveBeenCalled();
+    expect(f.account.transition).toHaveBeenCalledWith({ companyId: 'company', to: 'active' });
   });
 
   it('un día sin recordatorio programado no envía correo al administrador', async () => {
     const f = fixture();
     inGrace(f);
     f.company.graceEndsAt = new Date('2030-12-20T02:59:59.000Z');
+    // El aviso de daysLeft 0 sale al rechazar el cobro; sin él pendiente, el barrido lo reenvía.
+    f.company.graceRemindersSent = [0];
 
     await f.service.sweep();
 
-    expect(f.mailer.sendGraceReminder).not.toHaveBeenCalledWith(
-      expect.objectContaining({ daysLeft: 19 }),
-    );
+    expect(f.mailer.sendGraceReminder).not.toHaveBeenCalled();
   });
 
   it('una falla del barrido que no es Error queda registrada y el barrido informa el fallo', async () => {
@@ -571,6 +578,5 @@ describe('HU-30 ramas de rechazo, pagos únicos, reintento y barrido', () => {
     expect(error).toHaveBeenCalledWith(
       expect.objectContaining({ event: 'subscription.grace.failed', error: 'unknown' }),
     );
-    error.mockRestore();
   });
 });

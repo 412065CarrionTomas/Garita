@@ -8,6 +8,10 @@ import type { MercadoPagoWebhookService } from './mercadopago-webhook.service';
 import { MercadoPagoReconciliationProcessor } from './mercadopago-reconciliation.processor';
 
 describe('MercadoPagoReconciliationProcessor', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   function setup() {
     const row = {
       id: 'sub',
@@ -85,7 +89,6 @@ describe('MercadoPagoReconciliationProcessor', () => {
     );
     // Ya cancelada: no se vuelve a sincronizar con Mercado Pago.
     expect(subscriptions.syncPreapproval).not.toHaveBeenCalled();
-    log.mockRestore();
   });
 
   it('en la barrida de pendientes aplica la selección de guardias y reprocesa notificaciones recibidas', async () => {
@@ -117,7 +120,6 @@ describe('MercadoPagoReconciliationProcessor', () => {
       }),
     );
     expect(webhook.receive).toHaveBeenCalledWith(notification);
-    error.mockRestore();
   });
 
   it('en la barrida diaria pagina de a 50 suscripciones con cursor', async () => {

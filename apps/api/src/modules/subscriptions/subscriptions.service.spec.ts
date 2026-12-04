@@ -1,5 +1,5 @@
 import type { PlanChangeService } from './plan-change.service';
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { ConflictException, Logger, NotFoundException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { Prisma } from '../../generated/prisma/client';
 import type { Env } from '../../config/env';
@@ -499,6 +499,10 @@ describe('SubscriptionsService ramas de alta, sincronización y cancelación', (
       code: 'P2002',
       clientVersion: '7.0.0',
     });
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   const localOpen = {
     id: 'sub-1',
     companyId: 'company-1',
@@ -706,8 +710,9 @@ describe('SubscriptionsService ramas de alta, sincronización y cancelación', (
     await expect(service.syncPreapproval('mp-1')).rejects.toThrow('efecto caído');
   });
 
-  it('el diagnóstico de reconciliación con fecha de próximo cobro informada termina sin error', async () => {
-    const { service, mercadoPago } = setup({ local: localOpen });
+  it('el diagnóstico de reconciliación con fecha de próximo cobro informada registra la corrección', async () => {
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { service, mercadoPago, db } = setup({ local: localOpen });
     mercadoPago.getPreapproval.mockResolvedValue({
       id: 'mp-1',
       status: 'authorized',
@@ -717,15 +722,35 @@ describe('SubscriptionsService ramas de alta, sincronización y cancelación', (
     await expect(
       service.syncPreapproval('mp-1', 'corr-2', undefined, true),
     ).resolves.toBeUndefined();
+
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'subscription.reconciliation_diff',
+        corrected: { status: 'authorized', nextChargeAt: '2026-12-15T12:00:00.000Z' },
+      }),
+    );
+    expect(db.subscription.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: 'authorized' }) as unknown,
+      }),
+    );
   });
 
   it('el diagnóstico de reconciliación sin fecha informada registra el cambio de estado igual', async () => {
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     const { service, mercadoPago } = setup({ local: localOpen });
     mercadoPago.getPreapproval.mockResolvedValue({ id: 'mp-1', status: 'authorized' });
 
     await expect(
       service.syncPreapproval('mp-1', 'corr-3', undefined, true),
     ).resolves.toBeUndefined();
+
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'subscription.reconciliation_diff',
+        corrected: { status: 'authorized', nextChargeAt: null },
+      }),
+    );
   });
 
   it('cancelar sin suscripción abierta responde 404', async () => {
@@ -879,12 +904,12 @@ describe('SubscriptionsService ramas de alta, sincronización y cancelación', (
     );
   });
 
-  it('una suscripción autorizada sin id de Mercado Pago no puede cancelarse', async () => {
-    const { service, db } = setup({
+  it('si la suscripción pierde su id de Mercado Pago antes de cancelar, responde conflicto sin pausarla', async () => {
+    const { service, db, mercadoPago } = setup({
       open: {
         id: 'sub-1',
         status: 'authorized',
-        mpPreapprovalId: null,
+        mpPreapprovalId: 'mp-1',
         cancelAt: null,
         planId: plan.id,
       },
@@ -894,11 +919,14 @@ describe('SubscriptionsService ramas de alta, sincronización y cancelación', (
       nextChargeAt: null,
       planId: plan.id,
       mpPreapprovalId: null,
+      cancelAt: null,
     });
 
-    await expect(service.cancel('company-1', 'user-1', undefined)).rejects.toBeInstanceOf(
-      ConflictException,
+    await expect(service.cancel('company-1', 'user-1', undefined)).rejects.toThrow(
+      'Falta la suscripción en Mercado Pago.',
     );
+    expect(mercadoPago.setPreapprovalStatus).not.toHaveBeenCalled();
+    expect(db.subscription.update).not.toHaveBeenCalled();
   });
 
   it('finalizar una cancelación sin id de Mercado Pago no lo llama, pero sí suspende una cuenta activa', async () => {

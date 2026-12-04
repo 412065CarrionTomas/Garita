@@ -12,7 +12,7 @@ function fixture(suspended = true) {
     accountStatus: suspended ? 'suspended' : 'active',
     suspensionReason: suspended ? 'grace_expired' : null,
     suspensionEffectsPending: true,
-    suspendedAt: new Date('2030-12-08T23:59:00Z'),
+    suspendedAt: new Date('2030-12-08T23:59:00Z') as Date | null,
   };
   const subscription = {
     id: 'sub',
@@ -20,13 +20,14 @@ function fixture(suspended = true) {
     mpPreapprovalId: 'mp',
     status: suspended ? 'authorized' : 'paused',
     suspensionPausedAt: suspended ? null : new Date('2030-12-08T23:59:00Z'),
-    suspensionPlanId: null,
-    nextChargeAt: new Date('2031-01-01T12:00:00Z'),
+    suspensionPlanId: null as string | null,
+    nextChargeAt: new Date('2031-01-01T12:00:00Z') as Date | null,
     guardSelection: null,
   };
   const db = {
     company: {
       findUniqueOrThrow: jest.fn().mockResolvedValue(company),
+      findMany: jest.fn().mockResolvedValue([{ id: 'company' }]),
       update: jest
         .fn()
         .mockImplementation(({ data }: { data: object }) =>
@@ -43,6 +44,11 @@ function fixture(suspended = true) {
     },
     shift: { updateMany: jest.fn() },
     shiftAssignment: { updateMany: jest.fn() },
+    plan: {
+      findUniqueOrThrow: jest
+        .fn()
+        .mockResolvedValue({ id: 'premium', monthlyPrice: new Prisma.Decimal('200') }),
+    },
   };
   const remote = {
     id: 'mp',
@@ -55,6 +61,7 @@ function fixture(suspended = true) {
       remote.status = status;
       return Promise.resolve({ ...remote });
     }),
+    updatePreapprovalAmount: jest.fn().mockResolvedValue(undefined),
   };
   const selection = { apply: jest.fn().mockResolvedValue(null) };
   const systemPrisma = {
@@ -72,6 +79,10 @@ function fixture(suspended = true) {
 }
 
 describe('HU-43 suspension effects', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it('pauses once and cancels only unstarted due shifts', async () => {
     const f = fixture();
     await f.service.reconcile('company');
@@ -108,23 +119,19 @@ describe('HU-43 suspension effects', () => {
   });
   it('logs both dates on mismatch without correcting Mercado Pago or disabling the account', async () => {
     const log = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-    try {
-      const f = fixture(false);
-      f.remote.next_payment_date = '2031-01-20T12:00:00Z';
-      await f.service.reconcile('company');
-      expect(log).toHaveBeenCalledWith(
-        expect.objectContaining({
-          event: 'subscription.next_payment_date_diff',
-          expected: '2031-01-01T12:00:00.000Z',
-          actual: '2031-01-20T12:00:00Z',
-        }),
-      );
-      expect(f.company.accountStatus).toBe('active');
-      // V9 H1: después de comparar, la fecha visible es la que informa Mercado Pago.
-      expect(f.subscription.nextChargeAt.toISOString()).toBe('2031-01-20T12:00:00.000Z');
-    } finally {
-      log.mockRestore();
-    }
+    const f = fixture(false);
+    f.remote.next_payment_date = '2031-01-20T12:00:00Z';
+    await f.service.reconcile('company');
+    expect(log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'subscription.next_payment_date_diff',
+        expected: '2031-01-01T12:00:00.000Z',
+        actual: '2031-01-20T12:00:00Z',
+      }),
+    );
+    expect(f.company.accountStatus).toBe('active');
+    // V9 H1: después de comparar, la fecha visible es la que informa Mercado Pago.
+    expect(f.subscription.nextChargeAt?.toISOString()).toBe('2031-01-20T12:00:00.000Z');
   });
   it('keeps the durable marker on failure and retries the pause', async () => {
     const f = fixture();
@@ -137,6 +144,10 @@ describe('HU-43 suspension effects', () => {
 });
 
 describe('HU-43 ramas de regularización, reanudación y barrido', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it('regulariza sin cambiar de plan y sin guardias elegidas', async () => {
     const f = fixture();
     const retry = jest.fn().mockResolvedValue({ ok: true });
@@ -255,9 +266,7 @@ describe('HU-43 ramas de regularización, reanudación y barrido', () => {
 
   it('el barrido reporta los fallos que no son Error sin cortar a las demás empresas', async () => {
     const f = fixture();
-    (f.db.company as unknown as { findMany: jest.Mock }).findMany = jest
-      .fn()
-      .mockResolvedValue([{ id: 'company' }]);
+    f.db.company.findMany.mockResolvedValueOnce([{ id: 'company-1' }, { id: 'company-2' }]);
     f.mp.getPreapproval.mockRejectedValueOnce('MP caído');
     const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
 
@@ -265,21 +274,20 @@ describe('HU-43 ramas de regularización, reanudación y barrido', () => {
     expect(error).toHaveBeenCalledWith(
       expect.objectContaining({ event: 'subscription.suspension.failed', error: 'unknown' }),
     );
-    error.mockRestore();
+    // La segunda empresa se procesa igual: recién ahí se pausa la suscripción.
+    expect(f.mp.getPreapproval).toHaveBeenCalledTimes(2);
+    expect(f.mp.setPreapprovalStatus).toHaveBeenCalledTimes(1);
   });
 
   it('el barrido sin fallos termina sin error', async () => {
     const f = fixture();
-    (f.db.company as unknown as { findMany: jest.Mock }).findMany = jest
-      .fn()
-      .mockResolvedValue([{ id: 'company' }]);
 
     await expect(f.service.sweep()).resolves.toBeUndefined();
   });
 
   it('sin fecha de fin de suspensión usa el momento actual para cancelar los turnos sin iniciar', async () => {
     const f = fixture();
-    f.company.suspendedAt = null as never;
+    f.company.suspendedAt = null;
 
     await f.service.reconcile('company');
 
@@ -306,15 +314,7 @@ describe('HU-43 ramas de regularización, reanudación y barrido', () => {
 
   it('al reanudar un plan elegido al regularizar, cambia el importe y el plan', async () => {
     const f = fixture(false);
-    f.subscription.suspensionPlanId = 'premium' as never;
-    (f.db as unknown as { plan: unknown }).plan = {
-      findUniqueOrThrow: jest
-        .fn()
-        .mockResolvedValue({ id: 'premium', monthlyPrice: new Prisma.Decimal('200') }),
-    };
-    const updateAmount = jest.fn().mockResolvedValue(undefined);
-    (f.mp as unknown as { updatePreapprovalAmount: jest.Mock }).updatePreapprovalAmount =
-      updateAmount;
+    f.subscription.suspensionPlanId = 'premium';
     f.mp.getPreapproval.mockResolvedValueOnce({
       id: 'mp',
       status: 'authorized',
@@ -323,7 +323,7 @@ describe('HU-43 ramas de regularización, reanudación y barrido', () => {
 
     await f.service.reconcile('company');
 
-    expect(updateAmount).toHaveBeenCalledWith('mp', '200.00');
+    expect(f.mp.updatePreapprovalAmount).toHaveBeenCalledWith('mp', '200.00');
     expect(f.db.subscription.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ planId: 'premium' }) as unknown }),
     );
@@ -332,7 +332,6 @@ describe('HU-43 ramas de regularización, reanudación y barrido', () => {
 
   it('al reanudar sin fecha de próximo cobro informada registra la diferencia y no cambia la fecha local', async () => {
     const f = fixture(false);
-    f.subscription.nextChargeAt = null as never;
     f.mp.getPreapproval.mockResolvedValueOnce({ id: 'mp', status: 'authorized' });
     const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
 
@@ -341,11 +340,11 @@ describe('HU-43 ramas de regularización, reanudación y barrido', () => {
     expect(error).toHaveBeenCalledWith(
       expect.objectContaining({
         event: 'subscription.next_payment_date_diff',
-        expected: null,
+        expected: '2031-01-01T12:00:00.000Z',
         actual: null,
       }),
     );
-    error.mockRestore();
+    expect(f.subscription.nextChargeAt).toEqual(new Date('2031-01-01T12:00:00Z'));
   });
 
   it('una suscripción ya pendiente de efectos con selección de guardias se entrega al selector sin reanudar', async () => {
