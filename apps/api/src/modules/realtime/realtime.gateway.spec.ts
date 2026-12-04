@@ -72,12 +72,23 @@ const createRedisClient = (status: string) =>
     duplicate: jest.fn(),
   });
 
+// Cada gateway arrancado se destruye al cerrar el test, aunque una aserción falle antes.
+const startedGateways: RealtimeGateway[] = [];
+const createGateway = (...args: ConstructorParameters<typeof RealtimeGateway>) => {
+  const gateway = new RealtimeGateway(...args);
+  startedGateways.push(gateway);
+  return gateway;
+};
+
 describe('RealtimeGateway', () => {
   beforeEach(() => {
+    jest.mocked(Redis).mockReset();
+    jest.mocked(createAdapter).mockReset();
     jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    for (const gateway of startedGateways.splice(0)) await gateway.onModuleDestroy();
     jest.useRealTimers();
     jest.restoreAllMocks();
   });
@@ -87,7 +98,7 @@ describe('RealtimeGateway', () => {
       const { prisma, userFindUnique } = createPrisma(null);
       const verifyIdToken = jest.fn().mockResolvedValue({ uid: 'firebase-uid' });
       const identity = createIdentity(verifyIdToken);
-      const gateway = new RealtimeGateway(prisma, createConfig(false), identity);
+      const gateway = createGateway(prisma, createConfig(false), identity);
       const socket = createSocket({ token: '   ' });
 
       await gateway.handleConnection(asSocket(socket));
@@ -100,7 +111,7 @@ describe('RealtimeGateway', () => {
     it('desconecta el socket si el token no es válido', async () => {
       const { prisma } = createPrisma(null);
       const identity = createIdentity(jest.fn().mockRejectedValue(new Error('token expirado')));
-      const gateway = new RealtimeGateway(prisma, createConfig(false), identity);
+      const gateway = createGateway(prisma, createConfig(false), identity);
       const socket = createSocket({ token: 'token-vencido' });
 
       await gateway.handleConnection(asSocket(socket));
@@ -113,7 +124,7 @@ describe('RealtimeGateway', () => {
       ['un usuario inexistente', null],
       [
         'un usuario inactivo',
-        { id: 'user-1', companyId: 'company-1', role: 'admin', status: 'suspended' },
+        { id: 'user-1', companyId: 'company-1', role: 'admin', status: 'deactivated' },
       ],
       ['un vigilador', { id: 'user-1', companyId: 'company-1', role: 'guard', status: 'active' }],
       ['un cliente', { id: 'user-1', companyId: 'company-1', role: 'client', status: 'active' }],
@@ -121,7 +132,7 @@ describe('RealtimeGateway', () => {
       const { prisma, userFindUnique } = createPrisma(user);
       const verifyIdToken = jest.fn().mockResolvedValue({ uid: 'firebase-uid' });
       const identity = createIdentity(verifyIdToken);
-      const gateway = new RealtimeGateway(prisma, createConfig(false), identity);
+      const gateway = createGateway(prisma, createConfig(false), identity);
       const socket = createSocket({ token: 'token-valido' });
 
       await gateway.handleConnection(asSocket(socket));
@@ -141,7 +152,7 @@ describe('RealtimeGateway', () => {
         { id: 'user-1', companyId: 'company-1', role: 'supervisor', status: 'active' },
         [{ id: 'site-1' }],
       );
-      const gateway = new RealtimeGateway(prisma, createConfig(false), createIdentity());
+      const gateway = createGateway(prisma, createConfig(false), createIdentity());
       const socket = createSocket({ token: 'token-valido' });
 
       await gateway.handleConnection(asSocket(socket));
@@ -160,7 +171,7 @@ describe('RealtimeGateway', () => {
         { id: 'admin-1', companyId: 'company-1', role: 'admin', status: 'active' },
         [{ id: 'site-1' }, { id: 'site-2' }],
       );
-      const gateway = new RealtimeGateway(prisma, createConfig(false), createIdentity());
+      const gateway = createGateway(prisma, createConfig(false), createIdentity());
       const socket = createSocket({ token: 'token-valido' });
 
       await gateway.handleConnection(asSocket(socket));
@@ -177,7 +188,7 @@ describe('RealtimeGateway', () => {
   describe('refreshRooms', () => {
     it('no consulta nada si el socket todavía no está autenticado', async () => {
       const { prisma, userFindUnique } = createPrisma(null);
-      const gateway = new RealtimeGateway(prisma, createConfig(false), createIdentity());
+      const gateway = createGateway(prisma, createConfig(false), createIdentity());
       const socket = createSocket();
 
       await gateway.refreshRooms(asSocket(socket));
@@ -187,8 +198,8 @@ describe('RealtimeGateway', () => {
     });
 
     it('desconecta el socket si el usuario fue desactivado mientras tanto', async () => {
-      const { prisma, siteFindMany } = createPrisma({ role: 'supervisor', status: 'suspended' });
-      const gateway = new RealtimeGateway(prisma, createConfig(false), createIdentity());
+      const { prisma, siteFindMany } = createPrisma({ role: 'supervisor', status: 'deactivated' });
+      const gateway = createGateway(prisma, createConfig(false), createIdentity());
       const socket = createSocket({}, ['site:site-1']);
       socket.data = { userId: 'user-1', companyId: 'company-1' };
 
@@ -201,7 +212,7 @@ describe('RealtimeGateway', () => {
 
     it('saca de las rooms los predios que ya no le corresponden y conserva las demás', async () => {
       const { prisma } = createPrisma({ role: 'supervisor', status: 'active' }, [{ id: 'site-2' }]);
-      const gateway = new RealtimeGateway(prisma, createConfig(false), createIdentity());
+      const gateway = createGateway(prisma, createConfig(false), createIdentity());
       const socket = createSocket({}, ['site:site-1', 'site:site-2']);
       socket.data = { userId: 'user-1', companyId: 'company-1' };
 
@@ -224,7 +235,7 @@ describe('RealtimeGateway', () => {
       const { prisma, siteFindMany } = createPrisma({ role: 'admin', status: 'active' }, [
         { id: 'site-9' },
       ]);
-      const gateway = new RealtimeGateway(prisma, createConfig(false), createIdentity());
+      const gateway = createGateway(prisma, createConfig(false), createIdentity());
       const { asServer } = createServer([socket]);
 
       await gateway.afterInit(asServer);
@@ -249,7 +260,7 @@ describe('RealtimeGateway', () => {
       );
       userFindUnique.mockRejectedValueOnce(new Error('base caída'));
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-      const gateway = new RealtimeGateway(prisma, createConfig(false), createIdentity());
+      const gateway = createGateway(prisma, createConfig(false), createIdentity());
       const { asServer } = createServer([failing, healthy]);
 
       await gateway.afterInit(asServer);
@@ -268,7 +279,7 @@ describe('RealtimeGateway', () => {
       const { prisma, userFindUnique } = createPrisma(null);
       userFindUnique.mockRejectedValueOnce('fallo sin detalle');
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-      const gateway = new RealtimeGateway(prisma, createConfig(false), createIdentity());
+      const gateway = createGateway(prisma, createConfig(false), createIdentity());
       const { asServer } = createServer([socket]);
 
       await gateway.afterInit(asServer);
@@ -281,7 +292,7 @@ describe('RealtimeGateway', () => {
     it('registra conexiones y desconexiones de sockets', async () => {
       const debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
       const { prisma } = createPrisma(null);
-      const gateway = new RealtimeGateway(prisma, createConfig(false), createIdentity());
+      const gateway = createGateway(prisma, createConfig(false), createIdentity());
       const { server, asServer } = createServer();
 
       await gateway.afterInit(asServer);
@@ -316,7 +327,7 @@ describe('RealtimeGateway', () => {
         .mocked(createAdapter)
         .mockReturnValue((() => adapter) as unknown as ReturnType<typeof createAdapter>);
       const { prisma } = createPrisma(null);
-      const gateway = new RealtimeGateway(prisma, createConfig(true), createIdentity());
+      const gateway = createGateway(prisma, createConfig(true), createIdentity());
       const { server, asServer } = createServer();
 
       await gateway.afterInit(asServer);
@@ -336,7 +347,7 @@ describe('RealtimeGateway', () => {
         .mocked(createAdapter)
         .mockReturnValue((() => ({})) as unknown as ReturnType<typeof createAdapter>);
       const { prisma } = createPrisma(null);
-      const gateway = new RealtimeGateway(prisma, createConfig(true), createIdentity());
+      const gateway = createGateway(prisma, createConfig(true), createIdentity());
       const { asServer } = createServer();
 
       const starting = gateway.afterInit(asServer);
@@ -353,7 +364,7 @@ describe('RealtimeGateway', () => {
       jest.mocked(Redis).mockImplementation(() => publisher as unknown as Redis);
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
       const { prisma } = createPrisma(null);
-      const gateway = new RealtimeGateway(prisma, createConfig(true), createIdentity());
+      const gateway = createGateway(prisma, createConfig(true), createIdentity());
       const { asServer } = createServer();
 
       const starting = gateway.afterInit(asServer);
@@ -373,7 +384,7 @@ describe('RealtimeGateway', () => {
         .mockReturnValue((() => ({})) as unknown as ReturnType<typeof createAdapter>);
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
       const { prisma } = createPrisma(null);
-      const gateway = new RealtimeGateway(prisma, createConfig(true), createIdentity());
+      const gateway = createGateway(prisma, createConfig(true), createIdentity());
       const { asServer } = createServer();
 
       await gateway.afterInit(asServer);
@@ -396,9 +407,14 @@ describe('RealtimeGateway', () => {
       jest
         .mocked(createAdapter)
         .mockReturnValue((() => ({})) as unknown as ReturnType<typeof createAdapter>);
-      const { prisma, siteFindMany } = createPrisma({ role: 'admin', status: 'active' });
-      const gateway = new RealtimeGateway(prisma, createConfig(true), createIdentity());
-      const { asServer } = createServer();
+      // Con un socket conectado, un refresco que siguiera activo consultaría los predios.
+      const socket = createSocket({}, []);
+      socket.data = { userId: 'user-1', companyId: 'company-1' };
+      const { prisma, siteFindMany } = createPrisma({ role: 'admin', status: 'active' }, [
+        { id: 'site-1' },
+      ]);
+      const gateway = createGateway(prisma, createConfig(true), createIdentity());
+      const { asServer } = createServer([socket]);
       await gateway.afterInit(asServer);
 
       await gateway.onModuleDestroy();
@@ -407,11 +423,12 @@ describe('RealtimeGateway', () => {
       expect(publisher.quit).toHaveBeenCalledTimes(1);
       expect(subscriber.quit).toHaveBeenCalledTimes(1);
       expect(siteFindMany).not.toHaveBeenCalled();
+      expect(jest.getTimerCount()).toBe(0);
     });
 
     it('termina sin error si nunca se inició el adaptador ni el refresco', async () => {
       const { prisma } = createPrisma(null);
-      const gateway = new RealtimeGateway(prisma, createConfig(false), createIdentity());
+      const gateway = createGateway(prisma, createConfig(false), createIdentity());
 
       await expect(gateway.onModuleDestroy()).resolves.toBeUndefined();
     });
