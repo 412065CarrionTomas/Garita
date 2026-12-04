@@ -83,8 +83,8 @@ function setup(now = graceEndsAt, shiftOverrides: Record<string, unknown> = {}) 
     notifications,
     { recalculate: jest.fn() },
   );
-  jest.spyOn(service, 'detail').mockResolvedValue({} as never);
-  return { service, db, record, window, notifications };
+  const detailSpy = jest.spyOn(service, 'detail').mockResolvedValue({} as never);
+  return { service, db, record, window, notifications, detailSpy };
 }
 
 it('validates a late window without losing its lateness', async () => {
@@ -280,8 +280,8 @@ it('searches round, site and guard, and filters by severity', async () => {
 });
 
 it('shows only the window owner readings, with flag details and the guard history', async () => {
-  const { service, db, window } = setup();
-  jest.restoreAllMocks(); // setup() espía detail(); acá se prueba el real.
+  const { service, db, window, detailSpy } = setup();
+  detailSpy.mockRestore(); // setup() espía detail(); acá se prueba el real.
   db.roundWindowState.findFirst.mockResolvedValue({
     ...window,
     shift: {
@@ -356,22 +356,25 @@ describe('revisión de rondas: ramas de cola, detalle y decisiones', () => {
   }
 
   it('una ventana inexistente no tiene detalle', async () => {
-    const { service, db } = setup();
+    const { service, db, detailSpy } = setup();
+    detailSpy.mockRestore();
     db.roundWindowState.findFirst.mockResolvedValueOnce(null);
 
-    await expect(
-      RoundReviewService.prototype.detail.call(service, 'missing', user),
-    ).rejects.toThrow('Ventana no encontrada');
+    await expect(service.detail('missing', user)).rejects.toThrow('Ventana no encontrada');
   });
 
   it('sin vigilador dueño de la ventana el detalle no busca antecedentes', async () => {
-    const { service, db, window } = setup();
+    const { service, db, window, detailSpy } = setup();
+    detailSpy.mockRestore();
     enrich(window);
     window.shift.assignments = [];
 
-    await RoundReviewService.prototype.detail.call(service, 'window', user);
+    const detail = await service.detail('window', user);
 
     expect(db.checkpointRecord.findMany).not.toHaveBeenCalled();
+    expect(db.checkpointRecord.count).not.toHaveBeenCalled();
+    expect(db.recordFlag.count).not.toHaveBeenCalled();
+    expect(detail.guardHistory).toBeNull();
   });
 
   it('la cola filtra por predio cuando se pide uno', async () => {
@@ -380,7 +383,11 @@ describe('revisión de rondas: ramas de cola, detalle y decisiones', () => {
 
     await service.queue(user, { estado: 'pendientes', predio: 'site', pagina: 1, porPagina: 10 });
 
-    expect(JSON.stringify(db.roundWindowState.findMany.mock.calls)).toContain('"siteId":"site"');
+    expect(db.roundWindowState.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ shift: { siteId: 'site' } }) as unknown,
+      }),
+    );
   });
 
   it('una ventana sin registros marcados en la cola muestra cero marcas', async () => {
@@ -390,10 +397,10 @@ describe('revisión de rondas: ramas de cola, detalle y decisiones', () => {
 
     const result = await service.queue(user, { estado: 'pendientes', pagina: 1, porPagina: 10 });
 
-    expect(JSON.stringify(result)).toContain('"grave":0');
+    expect(result.items[0]?.flags).toEqual({ grave: 0, media: 0, leve: 0, types: [] });
   });
 
-  it('una ventana resuelta muestra quién y cuándo decidió', async () => {
+  it('una ventana resuelta muestra quién, cuándo y qué decidió', async () => {
     const { service, db, window } = setup();
     enrich(window);
     window.status = 'complete';
@@ -411,8 +418,12 @@ describe('revisión de rondas: ramas de cola, detalle y decisiones', () => {
 
     const result = await service.queue(user, { estado: 'resueltas', pagina: 1, porPagina: 10 });
 
-    expect(JSON.stringify(result)).toContain('"kind":"validate"');
-    expect(JSON.stringify(result)).toContain('Ana Ruiz');
+    expect(result.items[0]?.resolution).toEqual({
+      kind: 'validate',
+      decidedAt: new Date('2026-11-01T12:00:00Z'),
+      decidedBy: 'Ana Ruiz',
+      comment: 'Revisado',
+    });
   });
 
   it('el registro inexistente no se puede invalidar', async () => {
@@ -461,23 +472,38 @@ describe('revisión de rondas: ramas de cola, detalle y decisiones', () => {
   });
 
   it('restituir una ventana que vuelve a revisión avisa al personal del predio', async () => {
-    const { service, db, notifications, window } = setup();
+    const { service, db, notifications, window, record } = setup();
+    // Un registro invalidado que se restituye con una marca grave: la ventana vuelve a revisión.
+    record.invalidatedAt = endsAt;
+    record.flags = [{ type: 'time_altered' }];
+    db.checkpointRecord.updateMany.mockImplementation(() => {
+      record.invalidatedAt = null;
+      return Promise.resolve({ count: 1 });
+    });
     window.status = 'complete_late';
     db.roundWindowState.findUnique.mockResolvedValueOnce({ status: 'in_review' });
 
     await service.recordDecision('record', 'restore', user, 'restituido por error');
 
+    expect(db.roundWindowState.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: 'in_review' }) as unknown,
+      }),
+    );
     expect(notifications.notifySiteStaff).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'round_in_review', siteId: 'site' }),
     );
   });
 
-  it('invalidar sin registro de sincronización no inventa un estado de sincronía', async () => {
-    const { service, window } = setup();
-    window.shift.syncState = null as never;
+  it('invalidar sin registro de sincronización deja la ventana pendiente de sincronizar', async () => {
+    const { service, db } = setup(graceEndsAt, { syncState: null });
 
-    await expect(
-      service.recordDecision('record', 'invalidate', user, 'motivo'),
-    ).resolves.toBeDefined();
+    await service.recordDecision('record', 'invalidate', user, 'motivo');
+
+    expect(db.roundWindowState.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: 'pending_sync' }) as unknown,
+      }),
+    );
   });
 });
