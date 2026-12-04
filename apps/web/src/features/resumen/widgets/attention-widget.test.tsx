@@ -90,7 +90,7 @@ it('la alerta activa dice en qué predio y desde cuándo', async () => {
   );
 });
 
-it('en columna, cada fila es un enlace con su cifra, y sin dato se dice así', async () => {
+it('en columna, cada fila es un enlace con su cifra', async () => {
   renderAttention('column');
   const panic = await screen.findByRole('link', { name: 'Alertas de pánico: 1' });
   expect(panic).toHaveAttribute('href', '/alertas-panico');

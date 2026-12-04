@@ -72,7 +72,7 @@ export function installRevisionApi(windowBody: object, queueBody: object) {
   });
 }
 
-/** Marca como etiqueta: forma + nombre sobre fondo suave del color de su gravedad. */
+/** Una ventana con las marcas dadas; cada lectura se llama `Punto <id>` para ubicarla en la lista. */
 export const withFlags = (id: string, flags: object[], extra: object = {}) => ({
   ...record,
   id,

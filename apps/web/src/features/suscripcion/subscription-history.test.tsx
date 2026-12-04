@@ -1,8 +1,11 @@
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { UserEvent } from '@testing-library/user-event';
 import { renderWithQueryClient } from '@/test/render';
 import { apiGet } from '@/lib/api-client';
 import { ChangesPanel, ChargesPanel } from './subscription-history';
+
+let user: UserEvent;
 
 jest.mock('@/lib/api-client', () => ({ apiGet: jest.fn() }));
 
@@ -23,6 +26,7 @@ const mockHistory = (value: unknown) => {
 };
 
 beforeEach(() => {
+  user = userEvent.setup();
   jest.clearAllMocks();
   // Un mock con error o respuesta pendiente de un test no debe llegar al siguiente.
   jest.mocked(apiGet).mockReset();
@@ -62,13 +66,13 @@ it('ordena los cobros por monto y estado, y deja sin fecha los que todavía no s
   // Lo que se generó y no se cobró lo aclara en la fecha.
   expect(screen.getByTitle('Fecha en que se generó')).toBeInTheDocument();
 
-  await userEvent.click(screen.getByRole('button', { name: 'Monto' }));
+  await user.click(screen.getByRole('button', { name: 'Monto' }));
   expect(screen.getAllByRole('row')[1]).toHaveTextContent('Rechazado');
 
-  await userEvent.click(screen.getByRole('button', { name: 'Estado' }));
+  await user.click(screen.getByRole('button', { name: 'Estado' }));
   expect(screen.getAllByRole('row')[1]).toHaveTextContent('Aprobado');
 
-  await userEvent.click(screen.getByRole('button', { name: 'Fecha' }));
+  await user.click(screen.getByRole('button', { name: 'Fecha' }));
   expect(screen.getByRole('columnheader', { name: 'Fecha' })).toHaveAttribute(
     'aria-sort',
     'ascending',
@@ -136,7 +140,7 @@ it('reintenta cargar las diferencias desde el aviso', async () => {
       ],
     });
   renderWithQueryClient(<ChargesPanel subscription={subscription} />);
-  await userEvent.click(await screen.findByRole('button', { name: 'Reintentar' }));
+  await user.click(await screen.findByRole('button', { name: 'Reintentar' }));
   expect(await screen.findByRole('cell', { name: 'Diferencia de plan' })).toBeVisible();
   expect(screen.queryByText(/No se pudieron cargar/)).not.toBeInTheDocument();
   expect(apiGet).toHaveBeenCalledTimes(2);
@@ -149,7 +153,7 @@ it('si no carga el historial de cambios lo dice y ofrece reintentar', async () =
     .mockResolvedValueOnce(history);
   renderWithQueryClient(<ChangesPanel />);
   expect(await screen.findByText('No se pudo cargar el historial de cambios.')).toBeVisible();
-  await userEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+  await user.click(screen.getByRole('button', { name: 'Reintentar' }));
   expect(await screen.findByText('Todavía no hay cambios registrados.')).toBeVisible();
 });
 
@@ -178,7 +182,7 @@ it('ordena el historial de cambios por motivo y por fecha de vigencia', async ()
     ],
   });
   renderWithQueryClient(<ChangesPanel />);
-  await userEvent.click(await screen.findByRole('button', { name: 'Motivo' }));
+  await user.click(await screen.findByRole('button', { name: 'Motivo' }));
   expect(screen.getByRole('columnheader', { name: /Motivo/ })).toHaveAttribute(
     'aria-sort',
     'ascending',
@@ -186,8 +190,8 @@ it('ordena el historial de cambios por motivo y por fecha de vigencia', async ()
   // Sin motivo va al final; el que tiene motivo queda primero.
   expect(screen.getAllByRole('row')[1]).toHaveTextContent('Pedido del cliente');
 
-  await userEvent.click(screen.getByRole('button', { name: 'Rige desde' }));
+  await user.click(screen.getByRole('button', { name: 'Rige desde' }));
   expect(screen.getAllByRole('row')[1]).toHaveTextContent('Ampliado');
-  await userEvent.click(screen.getByRole('button', { name: 'Rige desde' }));
+  await user.click(screen.getByRole('button', { name: 'Rige desde' }));
   expect(screen.getAllByRole('row')[1]).toHaveTextContent('Cancelación');
 });

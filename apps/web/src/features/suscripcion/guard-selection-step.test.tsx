@@ -1,8 +1,15 @@
 import { useState } from 'react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { UserEvent } from '@testing-library/user-event';
 import type { GuardSelection } from '@garita/shared';
 import { GuardSelectionStep } from './guard-selection-step';
+
+let user: UserEvent;
+
+beforeEach(() => {
+  user = userEvent.setup();
+});
 
 it('chooses who stays using the keyboard and offers derivation only to retained guards', async () => {
   const required = {
@@ -25,17 +32,17 @@ it('chooses who stays using the keyboard and offers derivation only to retained 
     return <GuardSelectionStep required={required} value={value} onChange={setValue} />;
   }
   render(<Form />);
-  await userEvent.tab();
+  await user.tab();
   expect(screen.getByRole('checkbox', { name: 'Ana' })).toHaveFocus();
-  await userEvent.keyboard(' ');
+  await user.keyboard(' ');
   expect(screen.getByRole('status')).toHaveTextContent('1 de 1');
   expect(screen.getByRole('checkbox', { name: 'Bruno' })).toBeDisabled();
   expect(screen.getByRole('option', { name: 'Derivar sus turnos a Ana' })).toBeInTheDocument();
-  await userEvent.tab();
+  await user.tab();
   expect(screen.getByRole('combobox')).toHaveFocus();
-  await userEvent.selectOptions(screen.getByRole('combobox'), 'a');
+  await user.selectOptions(screen.getByRole('combobox'), 'a');
   expect(screen.getByRole('combobox')).toHaveValue('a');
-  await userEvent.click(screen.getByRole('checkbox', { name: 'Ana' }));
+  await user.click(screen.getByRole('checkbox', { name: 'Ana' }));
   expect(
     screen.queryByRole('option', { name: 'Derivar sus turnos a Ana' }),
   ).not.toBeInTheDocument();

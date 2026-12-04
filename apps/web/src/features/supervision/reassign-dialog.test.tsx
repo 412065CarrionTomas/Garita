@@ -1,11 +1,14 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { UserEvent } from '@testing-library/user-event';
 import type * as ApiClient from '@/lib/api-client';
 import { ApiError, apiGet, apiPost } from '@/lib/api-client';
 import { renderWithQueryClient } from '@/test/render';
 import { row, shiftRow } from '@/test/supervision-fixtures';
 import { mockSupervisionApi } from '@/test/supervision-api';
 import { ReassignDialog } from './reassign-dialog';
+
+let user: UserEvent;
 
 jest.mock('@/lib/api-client', () => ({
   ...jest.requireActual<typeof ApiClient>('@/lib/api-client'),
@@ -14,6 +17,7 @@ jest.mock('@/lib/api-client', () => ({
 }));
 
 beforeEach(() => {
+  user = userEvent.setup();
   jest.clearAllMocks();
   // Un error o una respuesta pendiente de un test no debe llegar al siguiente.
   jest.mocked(apiPost).mockReset();
@@ -35,6 +39,12 @@ function renderReassign(onOpenChange = jest.fn()) {
 
 const START_LABEL = 'Inicio del reemplazo (opcional: ahora)';
 
+/** Valor de datetime-local para ese instante UTC, en la zona del entorno: el test no depende de TZ. */
+function localInput(utcIso: string) {
+  const at = new Date(utcIso);
+  return new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
 /** Turno con las rondas dadas: el diálogo calcula si el reemplazo entra a mitad de una vuelta. */
 function withShiftRounds(rounds: unknown[]) {
   mockSupervisionApi({ shiftRounds: rounds });
@@ -55,17 +65,17 @@ it('valida el horario, mantiene el foco en el diálogo y permite cancelar con Es
   });
   guard.focus();
   expect(guard).toHaveFocus();
-  await userEvent.selectOptions(guard, 'u2');
-  await userEvent.tab();
+  await user.selectOptions(guard, 'u2');
+  await user.tab();
   const start = screen.getByLabelText(START_LABEL);
   expect(start).toHaveFocus();
-  fireEvent.change(start, { target: { value: '2030-01-02T09:00' } });
+  fireEvent.change(start, { target: { value: localInput('2030-01-02T09:00:00Z') } });
   expect(start).toHaveAttribute('aria-invalid', 'true');
   expect(screen.getByRole('alert')).toHaveTextContent(
     'Elegí una hora entre ahora y el fin del turno.',
   );
   expect(screen.getByRole('button', { name: 'Reasignar' })).toBeDisabled();
-  await userEvent.keyboard('{Escape}');
+  await user.keyboard('{Escape}');
   expect(onOpenChange).toHaveBeenCalledWith(false);
 });
 
@@ -77,8 +87,8 @@ it('muestra el motivo de la carrera y conserva el formulario', async () => {
     );
   renderReassign();
   await screen.findByRole('option', { name: 'Juan Pérez' });
-  await userEvent.selectOptions(await screen.findByLabelText('Vigilador'), 'u2');
-  await userEvent.click(screen.getByRole('button', { name: 'Reasignar' }));
+  await user.selectOptions(await screen.findByLabelText('Vigilador'), 'u2');
+  await user.click(screen.getByRole('button', { name: 'Reasignar' }));
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'El vigilador acaba de iniciar el turno',
   );
@@ -91,8 +101,8 @@ it('muestra la advertencia del servidor después de confirmar y evita otro enví
     .mockResolvedValueOnce({ shiftId: 's1', assignmentId: 'a2', warning: 'replacement_late' });
   renderReassign();
   await screen.findByRole('option', { name: 'Juan Pérez' });
-  await userEvent.selectOptions(await screen.findByLabelText('Vigilador'), 'u2');
-  await userEvent.click(screen.getByRole('button', { name: 'Reasignar' }));
+  await user.selectOptions(await screen.findByLabelText('Vigilador'), 'u2');
+  await user.click(screen.getByRole('button', { name: 'Reasignar' }));
   expect(await screen.findByText(/Turno reasignado/)).toHaveTextContent('podría no llegar');
   expect(screen.queryByText(/Podés confirmar igual/)).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Cerrar' })).toBeEnabled();
@@ -104,7 +114,7 @@ it('avisa antes de confirmar que el reemplazo entra a mitad de una vuelta', asyn
   renderReassign();
   await screen.findByRole('option', { name: 'Juan Pérez' });
   fireEvent.change(screen.getByLabelText(START_LABEL), {
-    target: { value: '2030-01-01T12:20' },
+    target: { value: localInput('2030-01-01T15:20:00Z') },
   });
   const notice = await screen.findByText(/entra a mitad de la vuelta/);
   expect(notice).toHaveTextContent(/vuelta \d\d:00–\d\d:00 de Perímetro: va a tener 40 minutos/);
@@ -122,10 +132,10 @@ it('después de confirmar muestra solo los avisos que devolvió la API', async (
   });
   renderReassign();
   const start = screen.getByLabelText(START_LABEL);
-  fireEvent.change(start, { target: { value: '2030-01-01T12:20' } });
+  fireEvent.change(start, { target: { value: localInput('2030-01-01T15:20:00Z') } });
   await screen.findByText(/entra a mitad de la vuelta/);
-  await userEvent.selectOptions(await screen.findByLabelText('Vigilador'), 'u2');
-  await userEvent.click(screen.getByRole('button', { name: 'Reasignar' }));
+  await user.selectOptions(await screen.findByLabelText('Vigilador'), 'u2');
+  await user.click(screen.getByRole('button', { name: 'Reasignar' }));
   expect(await screen.findByText(/Turno reasignado/)).toHaveTextContent(
     'El reemplazo podría no llegar',
   );
@@ -141,8 +151,8 @@ it('muestra el aviso de vuelta empezada que devuelve la API al reasignar', async
   });
   renderReassign();
   await screen.findByRole('option', { name: 'Juan Pérez' });
-  await userEvent.selectOptions(await screen.findByLabelText('Vigilador'), 'u2');
-  await userEvent.click(screen.getByRole('button', { name: 'Reasignar' }));
+  await user.selectOptions(await screen.findByLabelText('Vigilador'), 'u2');
+  await user.click(screen.getByRole('button', { name: 'Reasignar' }));
   expect(await screen.findByText(/Turno reasignado/)).toHaveTextContent(
     'El reemplazo entra a mitad de la vuelta 10:00–11:00 de Perímetro: va a tener 40 minutos.',
   );
@@ -154,8 +164,8 @@ describe('reasignar turno', () => {
     jest.mocked(apiPost).mockRejectedValueOnce(new Error('se cortó'));
     renderReassign();
     await screen.findByRole('option', { name: 'Juan Pérez' });
-    await userEvent.selectOptions(await screen.findByLabelText('Vigilador'), 'u2');
-    await userEvent.click(screen.getByRole('button', { name: 'Reasignar' }));
+    await user.selectOptions(await screen.findByLabelText('Vigilador'), 'u2');
+    await user.click(screen.getByRole('button', { name: 'Reasignar' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'No pudimos reasignar el turno. Volvé a intentar.',
     );
@@ -182,16 +192,16 @@ describe('reasignar turno', () => {
     try {
       renderReassign();
       await screen.findByRole('option', { name: 'Juan Pérez' });
-      await userEvent.selectOptions(screen.getByLabelText('Vigilador'), 'u2');
       // Hora futura cuando se abrió el diálogo, pasada cuando se confirma.
       fireEvent.change(screen.getByLabelText(START_LABEL), {
         target: { value: '2030-01-01T12:30' },
       });
       expect(screen.getByLabelText(START_LABEL)).toHaveAttribute('aria-invalid', 'false');
+      // Cambiar la hora limpia el vigilador: se elige después, con la lista ya recargada.
+      await screen.findByRole('option', { name: 'Juan Pérez' });
+      await user.selectOptions(screen.getByLabelText('Vigilador'), 'u2');
       now = new Date(2030, 0, 1, 12, 31).getTime();
-      const form = screen.getByRole('button', { name: 'Reasignar' }).closest('form');
-      if (!form) throw new Error('Falta el formulario');
-      fireEvent.submit(form);
+      await user.click(screen.getByRole('button', { name: 'Reasignar' }));
       expect(apiPost).not.toHaveBeenCalled();
       expect(await screen.findByRole('alert')).toHaveTextContent(
         'Elegí una hora entre ahora y el fin del turno.',
@@ -222,7 +232,7 @@ describe('reasignar turno', () => {
     renderReassign();
     await screen.findByRole('option', { name: 'Juan Pérez' });
     fireEvent.change(screen.getByLabelText(START_LABEL), {
-      target: { value: '2030-01-01T12:20' },
+      target: { value: localInput('2030-01-01T15:20:00Z') },
     });
     expect(await screen.findByText(/entra a mitad de la vuelta .* de Ronda 2/)).toBeInTheDocument();
     expect(screen.queryByText(/de Perímetro/)).not.toBeInTheDocument();
@@ -244,14 +254,14 @@ describe('reasignar turno', () => {
     renderReassign();
     expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos cargar los reemplazos.');
     failing = false;
-    await userEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    await user.click(screen.getByRole('button', { name: 'Reintentar' }));
     expect(await screen.findByRole('option', { name: 'Juan Pérez' })).toBeInTheDocument();
   });
 
   it('Cancelar cierra el diálogo sin reasignar', async () => {
     const onOpenChange = jest.fn();
     renderReassign(onOpenChange);
-    await userEvent.click(await screen.findByRole('button', { name: 'Cancelar' }));
+    await user.click(await screen.findByRole('button', { name: 'Cancelar' }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(apiPost).not.toHaveBeenCalled();
   });

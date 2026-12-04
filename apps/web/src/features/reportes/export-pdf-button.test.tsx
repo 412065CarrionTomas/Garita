@@ -7,6 +7,8 @@ jest.mock('@/lib/api-client', () => ({ apiDownload: jest.fn() }));
 const filters = { desde: '2026-08-01', hasta: '2026-11-01', predio: 'predio-1' };
 const createObjectURL = jest.fn(() => 'blob:pdf-local');
 const revokeObjectURL = jest.fn();
+const originalCreate = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+const originalRevoke = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
 beforeEach(() => {
   jest.mocked(apiDownload).mockReset();
   createObjectURL.mockClear();
@@ -16,9 +18,16 @@ beforeEach(() => {
 });
 afterEach(() => {
   jest.restoreAllMocks();
-  Reflect.deleteProperty(URL, 'createObjectURL');
-  Reflect.deleteProperty(URL, 'revokeObjectURL');
+  restoreUrlMethod('createObjectURL', originalCreate);
+  restoreUrlMethod('revokeObjectURL', originalRevoke);
 });
+function restoreUrlMethod(
+  name: 'createObjectURL' | 'revokeObjectURL',
+  descriptor?: PropertyDescriptor,
+) {
+  if (descriptor) Object.defineProperty(URL, name, descriptor);
+  else Reflect.deleteProperty(URL, name);
+}
 
 it('descarga con los filtros vigentes al activar con teclado y anuncia la generación', async () => {
   const user = userEvent.setup();

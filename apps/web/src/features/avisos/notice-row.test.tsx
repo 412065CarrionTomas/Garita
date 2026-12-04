@@ -4,36 +4,16 @@ import { MemoryRouter } from 'react-router';
 import { apiGet, apiPost } from '@/lib/api-client';
 import { renderWithQueryClient } from '@/test/render';
 import { avisosState, installAvisosApi, notice, unsynced } from '@/test/avisos-fixtures';
-import { NoticeDetailPage } from './notice-detail-page';
 import { NoticeRow } from './notice-row';
 import { NoticesPage } from './notices-page';
 import { clockTime } from '@/lib/format-date';
 
-let mockDetail = false;
-jest.mock('react-router', () => ({
-  ...jest.requireActual<Record<string, unknown>>('@/test/react-router'),
-  useParams: () => ({ id: 'n2' }),
-  Outlet: () => (mockDetail ? <NoticeDetailPage /> : <NoticesPage />),
-}));
-const mockListeners = new Map<string, (value?: unknown) => void>();
-const mockSocket = {
-  on: jest.fn((name: string, listener: (value?: unknown) => void) => {
-    mockListeners.set(name, listener);
-  }),
-  connect: jest.fn(),
-  disconnect: jest.fn(),
-  removeAllListeners: jest.fn(),
-};
-jest.mock('socket.io-client', () => ({ io: jest.fn(() => mockSocket) }));
 jest.mock('@/features/auth/auth-context', () => ({
   useAuth: () => ({
     user: { role: 'supervisor', firstName: 'Ana', lastName: 'López', company: { name: 'Norte' } },
     loading: false,
     logout: jest.fn(),
   }),
-}));
-jest.mock('@/features/notificaciones/notification-control', () => ({
-  NotificationControl: () => null,
 }));
 jest.mock('@/lib/api-client', () => ({
   apiGet: jest.fn(),
@@ -53,14 +33,7 @@ beforeEach(() => {
   // Solo se reinician los mocks de la API: los jest.mock con factory conservan sus implementaciones.
   jest.mocked(apiGet).mockReset();
   jest.mocked(apiPost).mockReset();
-  mockDetail = false;
-  mockListeners.clear();
-  avisosState.current = [notice, unsynced];
   installAvisosApi();
-});
-
-afterEach(() => {
-  window.history.replaceState({}, '', '/');
 });
 
 it('con la cuenta suspendida no ofrece reasignar, pero cerrar sin datos sigue disponible', () => {

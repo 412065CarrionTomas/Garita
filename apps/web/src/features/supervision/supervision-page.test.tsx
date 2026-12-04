@@ -1,15 +1,18 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { UserEvent } from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import type * as ApiClient from '@/lib/api-client';
 import { ApiError, apiGet } from '@/lib/api-client';
 import { useAccountSuspension } from '@/features/cuenta/suspendida/use-account-suspension';
 import { renderWithQueryClient } from '@/test/render';
-import { defaultSupervisionApi, liveRow, row } from '@/test/supervision-fixtures';
+import { defaultSupervisionApi, liveRow, predio, row } from '@/test/supervision-fixtures';
 import { mockSupervisionApi } from '@/test/supervision-api';
 import { useRealtime } from '@/lib/realtime';
 import { time } from './contracts';
 import { SupervisionPage } from './supervision-page';
+
+let user: UserEvent;
 
 const mockListeners = new Map<string, (value?: unknown) => void>();
 const mockSocket = {
@@ -37,12 +40,18 @@ jest.mock('react-router', () => ({
 }));
 
 beforeEach(() => {
+  user = userEvent.setup();
   jest.clearAllMocks();
   mockListeners.clear();
   mockSupervisionApi();
 });
 
 const site = (id: string, name: string) => ({ id, name });
+
+/** Etiqueta del sello del predio (hechos/total, o '–' sin ventanas); su nombre accesible trae la descripción. */
+function expectSiteLabel(name: string, label: string) {
+  expect(within(screen.getByRole('button', { name })).getByText(label)).toBeInTheDocument();
+}
 
 function renderPage() {
   return renderWithQueryClient(
@@ -84,9 +93,9 @@ it('muestra estados, hora de contacto y filtros operables con teclado', async ()
   expect(screen.getByText('Sin contacto', { selector: '[data-slot="badge"]' })).toBeInTheDocument();
   const status = screen.getByLabelText('Qué turnos ver');
   expect(status).toHaveValue('live');
-  await userEvent.selectOptions(status, 'finished');
+  await user.selectOptions(status, 'finished');
   expect(screen.getByText('Todavía no terminó ningún turno')).toBeInTheDocument();
-  await userEvent.selectOptions(status, 'problems');
+  await user.selectOptions(status, 'problems');
   expect(screen.getByRole('link', { name: 'Depósito Ruta 9' })).toHaveAttribute(
     'href',
     '/supervision/turnos/s1',
@@ -107,15 +116,15 @@ it('filtra por predio o vigilador, con buscador o desplegables', async () => {
   });
   renderPage();
   await screen.findByRole('link', { name: 'Torre Alvear' });
-  await userEvent.selectOptions(screen.getByLabelText('Vigilador'), 'g1');
+  await user.selectOptions(screen.getByLabelText('Vigilador'), 'g1');
   expect(screen.queryByRole('link', { name: 'Torre Alvear' })).not.toBeInTheDocument();
-  await userEvent.selectOptions(screen.getByLabelText('Vigilador'), '');
-  await userEvent.type(screen.getByRole('searchbox'), 'ana');
+  await user.selectOptions(screen.getByLabelText('Vigilador'), '');
+  await user.type(screen.getByRole('searchbox'), 'ana');
   expect(screen.getByRole('link', { name: 'Torre Alvear' })).toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'Depósito Ruta 9' })).not.toBeInTheDocument();
-  await userEvent.selectOptions(screen.getByLabelText('Predio'), 'p1');
+  await user.selectOptions(screen.getByLabelText('Predio'), 'p1');
   expect(screen.getByText('Ningún turno coincide con los filtros')).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: 'Quitar los filtros' }));
+  await user.click(screen.getByRole('button', { name: 'Quitar los filtros' }));
   expect(screen.getAllByRole('link')).toHaveLength(2);
 });
 
@@ -137,7 +146,7 @@ it.each([
 ])('destaca %s', async (status, label) => {
   mockSupervisionApi({ shifts: [{ ...liveRow, status, syncStatus: null }] });
   renderPage();
-  await userEvent.selectOptions(await screen.findByLabelText('Qué turnos ver'), 'problems');
+  await user.selectOptions(await screen.findByLabelText('Qué turnos ver'), 'problems');
   expect(await screen.findByText(label, { selector: '[data-slot="badge"]' })).toBeInTheDocument();
 });
 
@@ -188,7 +197,7 @@ it('junta las tardías en los problemas y resume las ventanas en casilleros', as
   renderPage();
   expect(await screen.findByRole('link', { name: 'Torre Alvear' })).toBeInTheDocument();
   expect(screen.getByRole('img', { name: /4 de 4 ventanas a tiempo/ })).toBeInTheDocument();
-  await userEvent.selectOptions(screen.getByLabelText('Qué turnos ver'), 'problems');
+  await user.selectOptions(screen.getByLabelText('Qué turnos ver'), 'problems');
   expect(screen.queryByRole('link', { name: 'Torre Alvear' })).not.toBeInTheDocument();
   expect(screen.getByText('Tardía', { selector: '[data-slot="badge"]' })).toBeInTheDocument();
 });
@@ -208,7 +217,7 @@ it('un turno en curso sin sincronizar figura como problema con su sello', async 
   expect(
     await screen.findByText('Sin sincronizar', { selector: '[data-slot="badge"]' }),
   ).toBeInTheDocument();
-  await userEvent.selectOptions(screen.getByLabelText('Qué turnos ver'), 'problems');
+  await user.selectOptions(screen.getByLabelText('Qué turnos ver'), 'problems');
   expect(screen.getByRole('link', { name: 'Depósito Ruta 9' })).toBeInTheDocument();
 });
 
@@ -231,7 +240,7 @@ it('un predio elegido que deja la lista no filtra ni se muestra, y vuelve si rea
     </MemoryRouter>,
   );
   await screen.findByRole('link', { name: 'Torre Alvear' });
-  await userEvent.selectOptions(screen.getByLabelText('Predio'), 'p2');
+  await user.selectOptions(screen.getByLabelText('Predio'), 'p2');
   expect(screen.queryByRole('link', { name: 'Depósito Ruta 9' })).not.toBeInTheDocument();
   current = [liveRow];
   act(() => {
@@ -250,15 +259,15 @@ describe('mapa de la lista', () => {
     jest.mocked(fetch).mockReset();
   });
 
-  it('pinta cada predio con coordenadas, con su estado y sus ventanas; el que no tiene coordenadas no aparece', async () => {
+  it('pinta cada predio con coordenadas y su avance de ventanas; el que no tiene coordenadas no aparece', async () => {
     mockSupervisionApi({
       predios: [
-        { id: 'p1', latitude: '-34.60', longitude: '-58.40' },
-        { id: 'p2', latitude: '-34.61', longitude: '-58.41' },
-        { id: 'p3', latitude: '-34.62', longitude: '-58.42' },
-        { id: 'p4', latitude: '-34.63', longitude: '-58.43' },
+        predio('p1', '-34.60', '-58.40'),
+        predio('p2', '-34.61', '-58.41'),
+        predio('p3', '-34.62', '-58.42'),
+        predio('p4', '-34.63', '-58.43'),
         // La latitud sirve pero la longitud no: el predio no se puede ubicar.
-        { id: 'p5', latitude: '-34.64', longitude: 'no es un número' },
+        predio('p5', '-34.64', 'no es un número'),
       ],
       shifts: [
         {
@@ -287,28 +296,19 @@ describe('mapa de la lista', () => {
       ],
     });
     renderPage();
-    expect(
-      await screen.findByRole('button', { name: 'Depósito Ruta 9: 1 de 3 ventanas completas' }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: 'Torre Alvear: 2 de 3 ventanas completas' }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: 'Puerto Norte: 0 de 0 ventanas completas' }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: 'Ribera Sur: 0 de 0 ventanas completas' }),
-    ).toBeInTheDocument();
+    await screen.findByRole('button', { name: 'Depósito Ruta 9: 1 de 3 ventanas completas' });
+    // La etiqueta visible (hechos/total, o "–" sin ventanas) va dentro del botón del predio.
+    expectSiteLabel('Depósito Ruta 9: 1 de 3 ventanas completas', '1/3');
+    expectSiteLabel('Torre Alvear: 2 de 3 ventanas completas', '2/3');
+    expectSiteLabel('Puerto Norte: 0 de 0 ventanas completas', '–');
+    expectSiteLabel('Ribera Sur: 0 de 0 ventanas completas', '–');
     expect(screen.queryByRole('button', { name: /Sin Mapa/ })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Sin Mapa' })).toBeInTheDocument();
   });
 
   it('en un predio con varios turnos, el mapa muestra el más urgente o el que está en curso', async () => {
     mockSupervisionApi({
-      predios: [
-        { id: 'p1', latitude: '-34.60', longitude: '-58.40' },
-        { id: 'p2', latitude: '-34.61', longitude: '-58.41' },
-      ],
+      predios: [predio('p1', '-34.60', '-58.40'), predio('p2', '-34.61', '-58.41')],
       shifts: [
         // El primero del listado no es el más urgente: el mapa tiene que elegir por urgencia.
         { ...liveRow, id: 'b', syncStatus: null, windows: { pending: 4 } },
@@ -343,16 +343,16 @@ describe('mapa de la lista', () => {
 
   it('al pasar sobre un predio resalta su turno; al tocarlo abre el turno', async () => {
     mockSupervisionApi({
-      predios: [{ id: 'p1', latitude: '-34.60', longitude: '-58.40' }],
+      predios: [predio('p1', '-34.60', '-58.40')],
       shifts: [{ ...liveRow, syncStatus: null }],
     });
     renderPage();
     const marker = await screen.findByRole('button', { name: /Depósito Ruta 9:/ });
     const rowElement = screen.getByRole('row', { name: /Depósito Ruta 9/ });
 
-    await userEvent.hover(marker);
+    await user.hover(marker);
     expect(rowElement).toHaveAttribute('data-state', 'selected');
-    await userEvent.unhover(marker);
+    await user.unhover(marker);
     expect(rowElement).not.toHaveAttribute('data-state');
 
     fireEvent.mouseEnter(rowElement);
@@ -360,7 +360,7 @@ describe('mapa de la lista', () => {
     fireEvent.mouseLeave(rowElement);
     expect(rowElement).not.toHaveAttribute('data-state');
 
-    await userEvent.click(marker);
+    await user.click(marker);
     expect(mockNavigate).toHaveBeenCalledWith('/supervision/turnos/s1');
   });
 
@@ -410,7 +410,7 @@ describe('lista de turnos', () => {
     renderPage();
     expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos cargar los turnos.');
     failing = false;
-    await userEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    await user.click(screen.getByRole('button', { name: 'Reintentar' }));
     expect(await screen.findByRole('link', { name: 'Depósito Ruta 9' })).toBeInTheDocument();
   });
 
@@ -429,7 +429,7 @@ describe('lista de turnos', () => {
     });
     renderPage();
     expect(await screen.findByText('Sin vigilador asignado')).toBeInTheDocument();
-    await userEvent.selectOptions(screen.getByLabelText('Vigilador'), 'sin-vigilador');
+    await user.selectOptions(screen.getByLabelText('Vigilador'), 'sin-vigilador');
     expect(screen.getByRole('link', { name: 'Torre Alvear' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Depósito Ruta 9' })).not.toBeInTheDocument();
   });
@@ -449,10 +449,10 @@ describe('lista de turnos', () => {
     renderPage();
     await screen.findByRole('link', { name: 'Torre Alvear' });
     // Por hora: el turno que empezó antes va primero (Torre Alvear, empezó hace dos horas).
-    await userEvent.click(screen.getByRole('button', { name: 'Turno' }));
+    await user.click(screen.getByRole('button', { name: 'Turno' }));
     expect(screen.getAllByRole('row')[1]).toHaveTextContent('Torre Alvear');
     // Por predio y vigilador: "Depósito" va antes que "Torre".
-    await userEvent.click(screen.getByRole('button', { name: 'Predio y vigilador' }));
+    await user.click(screen.getByRole('button', { name: 'Predio y vigilador' }));
     expect(screen.getAllByRole('row')[1]).toHaveTextContent('Depósito Ruta 9');
   });
 });

@@ -1,14 +1,24 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { UserEvent } from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import type * as ApiClient from '@/lib/api-client';
 import { ApiError, apiGet, apiPost } from '@/lib/api-client';
 import { renderWithQueryClient } from '@/test/render';
-import { defaultSupervisionApi, detail, detailWith, row } from '@/test/supervision-fixtures';
+import {
+  defaultSupervisionApi,
+  detail,
+  detailWith,
+  predio,
+  row,
+  shiftNotice,
+} from '@/test/supervision-fixtures';
 import { mockSupervisionApi } from '@/test/supervision-api';
 import { useRealtime } from '@/lib/realtime';
 import { time } from './contracts';
 import { ShiftDetailPage } from './shift-detail-page';
+
+let user: UserEvent;
 
 const mockListeners = new Map<string, (value?: unknown) => void>();
 const mockSocket = {
@@ -35,6 +45,7 @@ jest.mock('react-router', () => ({
 }));
 
 beforeEach(() => {
+  user = userEvent.setup();
   jest.clearAllMocks();
   // Un error o una respuesta pendiente de un test no debe llegar al siguiente.
   jest.mocked(apiPost).mockReset();
@@ -61,14 +72,19 @@ function renderDetail() {
   );
 }
 
+/** Valor de una fila del resumen (el <dd> que sigue a su <dt>): otros textos iguales no cuentan. */
+function summaryValue(label: string) {
+  return screen.getByText(label, { selector: 'dt' }).nextElementSibling;
+}
+
 it('resume arriba vigilador, inicio real, señal, puntos y ventana actual', async () => {
   renderDetail();
   expect(await screen.findByText(new RegExp(`inició ${time(row.startsAt)}`))).toBeInTheDocument();
   expect(
     screen.getByText(`Sin contacto desde ${time(row.syncStatus.since)} (quedan 2 eventos)`),
   ).toBeInTheDocument();
-  expect(screen.getAllByText('1 de 2').length).toBeGreaterThan(0);
-  expect(screen.getByText('0/1')).toBeInTheDocument();
+  expect(summaryValue('Puntos')).toHaveTextContent('1 de 2');
+  expect(summaryValue('Ventana actual')).toHaveTextContent('0/1');
   expect(screen.getByText(/Sin cobertura desde/)).toBeInTheDocument();
 });
 
@@ -82,9 +98,9 @@ it('muestra ventanas, recorrido, rechazos y filtra marcas por gravedad', async (
   );
   expect(screen.getByText(/Código regenerado/)).toBeInTheDocument();
   // Los registros están en una sección plegada: hay que desplegarla antes de usar sus filtros.
-  await userEvent.click(screen.getByRole('heading', { name: 'Registros' }));
-  await userEvent.click(screen.getByLabelText('Solo marcados'));
-  await userEvent.selectOptions(screen.getByLabelText('Gravedad'), 'media');
+  await user.click(screen.getByRole('heading', { name: 'Registros' }));
+  await user.click(screen.getByLabelText('Solo marcados'));
+  await user.selectOptions(screen.getByLabelText('Gravedad'), 'media');
   await waitFor(() => {
     expect(screen.getByText(/Fuera de rango/)).toBeInTheDocument();
   });
@@ -100,7 +116,7 @@ it('permite elegir reemplazo con teclado y advierte sobre el predio sin señal',
       <ShiftDetailPage />
     </MemoryRouter>,
   );
-  await userEvent.click(await screen.findByRole('button', { name: 'Cubrir el resto' }));
+  await user.click(await screen.findByRole('button', { name: 'Cubrir el resto' }));
   const replacementStart = new Date('2030-01-02T07:00:00Z');
   const localStart = new Date(
     replacementStart.getTime() - replacementStart.getTimezoneOffset() * 60_000,
@@ -111,10 +127,10 @@ it('permite elegir reemplazo con teclado y advierte sobre el predio sin señal',
     target: { value: localStart },
   });
   await screen.findByRole('option', { name: 'Juan Pérez' });
-  await userEvent.selectOptions(await screen.findByLabelText('Vigilador'), 'u2');
+  await user.selectOptions(await screen.findByLabelText('Vigilador'), 'u2');
   expect(screen.getByText(/podría no llegar al predio/)).toBeInTheDocument();
   expect(screen.getByText(/Podés confirmar igual/)).toBeInTheDocument();
-  await userEvent.click(
+  await user.click(
     within(screen.getByRole('dialog')).getByRole('button', { name: 'Cubrir el resto' }),
   );
   await waitFor(() => {
@@ -171,7 +187,7 @@ it('arma la foja: camino, tabla de puntos con hora registrada y faltante tras el
   expect(screen.getByRole('button', { name: 'Punto 2, Patio: Sin registro' })).toBeInTheDocument();
   const table = screen.getByRole('table');
   expect(within(table).getByText(time(row.startsAt))).toBeInTheDocument();
-  await userEvent.click(within(table).getByRole('button', { name: 'Patio' }));
+  await user.click(within(table).getByRole('button', { name: 'Patio' }));
   expect(screen.getByRole('button', { name: 'Punto 2, Patio: Sin registro' })).toHaveAttribute(
     'aria-pressed',
     'true',
@@ -191,7 +207,7 @@ it('con la sección de detalle sin cargar, lo dice y deja reintentar', async () 
   expect(await screen.findByRole('region', { name: 'Detalle del turno' })).toBeInTheDocument();
   expect(screen.getByRole('alert')).toHaveTextContent('No pudimos cargar el turno.');
   failing = false;
-  await userEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+  await user.click(screen.getByRole('button', { name: 'Reintentar' }));
   expect(await screen.findByRole('heading', { name: 'Depósito Ruta 9' })).toBeInTheDocument();
 });
 
@@ -204,34 +220,24 @@ describe('detalle del turno', () => {
     });
     renderDetail();
     expect(await screen.findByRole('button', { name: 'Reasignar' })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Cerrar turno' }));
+    await user.click(screen.getByRole('button', { name: 'Cerrar turno' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('heading', { name: 'Cerrar turno' })).toBeInTheDocument();
-    await userEvent.keyboard('{Escape}');
+    await user.keyboard('{Escape}');
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
   });
 
-  it('cerrar sin datos se puede cancelar con Escape; el aviso de otro turno no cuenta', async () => {
-    const notices = [
-      { id: 'n0', shiftId: 'otro', kind: 'shift_unsynced', status: 'open' },
-      { id: 'n1', shiftId: 's1', kind: 'shift_unsynced', status: 'open' },
-    ];
-    jest
-      .mocked(apiGet)
-      .mockImplementation((path) =>
-        Promise.resolve(
-          (path.startsWith('/avisos')
-            ? { items: notices, total: 2, openCount: 2, unseenOpenCount: 0 }
-            : defaultSupervisionApi(path)) as never,
-        ),
-      );
+  it('cerrar sin datos se puede cancelar con Escape', async () => {
+    mockSupervisionApi({
+      avisos: { items: [shiftNotice('s1')], total: 1, openCount: 1, unseenOpenCount: 0 },
+    });
     renderDetail();
-    await userEvent.click(await screen.findByRole('button', { name: 'Cerrar sin datos' }));
+    await user.click(await screen.findByRole('button', { name: 'Cerrar sin datos' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('heading', { name: 'Cerrar sin datos' })).toBeInTheDocument();
-    await userEvent.keyboard('{Escape}');
+    await user.keyboard('{Escape}');
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
@@ -336,17 +342,6 @@ describe('detalle del turno', () => {
         ...detail,
         windows: [
           {
-            id: 'w2',
-            roundId: 'r1',
-            windowIndex: 1,
-            startsAt: '2030-01-01T21:00:00Z',
-            endsAt: '2030-01-01T22:00:00Z',
-            status: 'in_progress',
-            severityLevel: null,
-            recordedCount: 0,
-            expectedCount: 2,
-          },
-          {
             id: 'w1',
             roundId: 'r1',
             windowIndex: 0,
@@ -357,15 +352,26 @@ describe('detalle del turno', () => {
             recordedCount: 2,
             expectedCount: 2,
           },
+          {
+            id: 'w2',
+            roundId: 'r1',
+            windowIndex: 1,
+            startsAt: '2030-01-01T21:00:00Z',
+            endsAt: '2030-01-01T22:00:00Z',
+            status: 'in_progress',
+            severityLevel: null,
+            recordedCount: 0,
+            expectedCount: 2,
+          },
         ],
       }),
     });
     renderDetail();
-    expect(await screen.findByText('Ventana actual')).toBeInTheDocument();
-    expect(
-      screen.getAllByText(`${time('2030-01-01T21:00:00Z')}–${time('2030-01-01T22:00:00Z')}`).length,
-    ).toBeGreaterThan(0);
-    expect(screen.getAllByText('1/2').length).toBeGreaterThan(0);
+    expect(await screen.findByText('Ventana actual', { selector: 'dt' })).toBeInTheDocument();
+    expect(summaryValue('Ventana actual')).toHaveTextContent(
+      `${time('2030-01-01T21:00:00Z')}–${time('2030-01-01T22:00:00Z')}`,
+    );
+    expect(summaryValue('Ventana actual')).toHaveTextContent('1/2');
   });
 
   it('sin ventana en curso lo dice', async () => {
@@ -399,7 +405,7 @@ describe('detalle del turno', () => {
 
   it('en la foja, el mapa muestra el predio con sus puntos registrados', async () => {
     mockSupervisionApi({
-      predios: [{ id: 'p1', latitude: '-34.60', longitude: '-58.40' }],
+      predios: [predio('p1', '-34.60', '-58.40')],
       detail,
     });
     renderDetail();
@@ -416,10 +422,10 @@ describe('detalle del turno', () => {
       }),
     });
     renderDetail();
-    await userEvent.click(await screen.findByRole('button', { name: 'Reasignar' }));
+    await user.click(await screen.findByRole('button', { name: 'Reasignar' }));
     const dialog = await screen.findByRole('dialog');
     await within(dialog).findByRole('option', { name: 'Juan Pérez' });
-    await userEvent.selectOptions(within(dialog).getByLabelText('Vigilador'), 'u2');
+    await user.selectOptions(within(dialog).getByLabelText('Vigilador'), 'u2');
     expect(within(dialog).queryByText(/podría no llegar/)).not.toBeInTheDocument();
   });
 });

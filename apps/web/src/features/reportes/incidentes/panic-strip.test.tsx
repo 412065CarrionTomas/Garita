@@ -1,12 +1,12 @@
 import { render, screen } from '@testing-library/react';
+import { incidentPeriod } from '@/test/incident-report-fixtures';
 import userEvent from '@testing-library/user-event';
 import { computePanicReport } from '@garita/shared';
 import { PanicStrip } from './panic-strip';
 
-const period = { desde: '2026-10-01', hasta: '2026-11-01', timezone: 'UTC' };
 const withPeriod = (data: ReturnType<typeof computePanicReport>) => ({
   ...data,
-  ...period,
+  ...incidentPeriod,
   previous: { total: 0, falseAlarmProportion: null },
 });
 

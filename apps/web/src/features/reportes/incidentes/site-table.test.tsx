@@ -1,10 +1,9 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { computeResponseTimes, type ResponseTimesReport } from '@garita/shared';
-import { incidentReportData } from '@/test/incident-report-fixtures';
+import { incidentPeriod, incidentReportData } from '@/test/incident-report-fixtures';
 import { SiteTable } from './site-table';
 
-const period = { desde: '2026-10-01', hasta: '2026-11-01', timezone: 'UTC' };
 const now = new Date('2026-10-03T02:00:00Z');
 const depositoSur = { id: 'p1', name: 'Depósito Sur' };
 const plantaEste = { id: 'p2', name: 'Planta Este' };
@@ -31,7 +30,7 @@ const incidents = incidentReportData(
 );
 
 const times: ResponseTimesReport = {
-  ...period,
+  ...incidentPeriod,
   ...computeResponseTimes(
     [
       {
@@ -172,7 +171,7 @@ it('a un supervisor le muestra solo sus propios tiempos', async () => {
   const user = userEvent.setup();
   const own = { id: 'ana', name: 'Ana Ríos', times: times.totals };
   const supervised: ResponseTimesReport = {
-    ...period,
+    ...incidentPeriod,
     totals: times.totals,
     previousTotals: times.previousTotals,
     bySite: times.bySite,
@@ -190,7 +189,7 @@ it('sin predios con datos avisa que el período está vacío', () => {
   renderTable({
     report: empty,
     times: {
-      ...period,
+      ...incidentPeriod,
       ...computeResponseTimes([], [], []),
       previousTotals: times.previousTotals,
     },
@@ -202,7 +201,7 @@ it('sin supervisores con respuestas avisa que el período está vacío', async (
   const user = userEvent.setup();
   renderTable({
     times: {
-      ...period,
+      ...incidentPeriod,
       ...computeResponseTimes([], [], []),
       previousTotals: times.previousTotals,
     },
@@ -301,8 +300,8 @@ it('sin confirmar y sin clasificar ordenan un predio sin datos como cero, por de
     [incident(plantaEste, 'low'), incident(plantaEste, 'high'), incident(galpon, 'low')],
     now,
   );
-  const pendientes: ResponseTimesReport = {
-    ...period,
+  const withPending: ResponseTimesReport = {
+    ...incidentPeriod,
     ...computeResponseTimes(
       [
         {
@@ -318,11 +317,44 @@ it('sin confirmar y sin clasificar ordenan un predio sin datos como cero, por de
     ),
     previousTotals: computeResponseTimes([], [], []).totals,
   };
-  renderTable({ report, times: pendientes });
+  renderTable({ report, times: withPending });
   const table = screen.getByRole('table', { name: 'Incidentes y respuesta por predio' });
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Sin confirmar' }));
   expect(rowsOf(table).map((cells) => cells[0])).toEqual(['Galpón Norte', 'Planta Este']);
   await user.click(screen.getByRole('button', { name: 'Sin clasificar' }));
   expect(rowsOf(table).map((cells) => cells[0])).toEqual(['Galpón Norte', 'Planta Este']);
+});
+
+it('con dos pánicos, el promedio y el máximo se muestran como valores distintos', () => {
+  const twoPanics: ResponseTimesReport = {
+    ...incidentPeriod,
+    ...computeResponseTimes(
+      [
+        {
+          site: depositoSur,
+          triggeredAt: '2026-10-01T03:00:00Z',
+          confirmedAt: '2026-10-01T03:17:00Z',
+          confirmedBy: ana,
+          escalatedAt: null,
+        },
+        {
+          site: depositoSur,
+          triggeredAt: '2026-10-01T06:00:00Z',
+          confirmedAt: '2026-10-01T06:05:00Z',
+          confirmedBy: ana,
+          escalatedAt: null,
+        },
+      ],
+      [],
+      [],
+    ),
+    previousTotals: computeResponseTimes([], [], []).totals,
+  };
+  renderTable({ times: twoPanics });
+  const table = screen.getByRole('table', { name: 'Incidentes y respuesta por predio' });
+  const depositoRow = within(table).getAllByRole('row')[1];
+  // Promedio (17 + 5) / 2 = 11 min; el máximo sigue siendo 17 min.
+  expect(cellOf(table, 0, 'Respuesta a pánico').textContent).toMatch(/^11 min/);
+  expect(depositoRow).toHaveTextContent('máx. 17 min');
 });

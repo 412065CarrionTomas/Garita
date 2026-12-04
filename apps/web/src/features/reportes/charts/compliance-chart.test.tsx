@@ -30,7 +30,7 @@ jest.mock('recharts', () => {
           createElement(
             'button',
             {
-              key: point.label,
+              key: index,
               type: 'button',
               onClick: () => {
                 onClick({ activeTooltipIndex: index });

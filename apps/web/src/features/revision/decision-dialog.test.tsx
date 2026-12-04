@@ -164,7 +164,6 @@ it('al restituir en una ventana resuelta confirma con un aviso', async () => {
   expect(await screen.findByText(/Registro restituido en Perimetral · ventana 1/)).toBeVisible();
 });
 
-/** Una lectura de prueba con las marcas dadas (una por tipo, para que la clave de cada una sea única). */
 it('cancelar o Escape cierran la decisión sin guardar nada', async () => {
   const user = userEvent.setup();
   renderPage('w1');

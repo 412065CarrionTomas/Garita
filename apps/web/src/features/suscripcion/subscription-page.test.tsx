@@ -1,26 +1,22 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { UserEvent } from '@testing-library/user-event';
 import type { SubscriptionResponse } from '@garita/shared';
+import type * as ApiClient from '@/lib/api-client';
 import { renderWithQueryClient } from '@/test/render';
 import { ApiError, apiGet, apiPost } from '@/lib/api-client';
-import { act } from '@testing-library/react';
 import { fakeTab } from '@/test/fake-tab';
 import { openCheckoutTab, sendToCheckout } from './checkout-redirect';
 import { SubscriptionPage } from './subscription-page';
 import { useAuth } from '../auth/auth-context';
 
-jest.mock('@/lib/api-client', () => {
-  class ApiError extends Error {
-    readonly status: number | undefined;
-    readonly body: unknown;
-    constructor(message: string, status?: number, body?: unknown) {
-      super(message);
-      this.status = status;
-      this.body = body;
-    }
-  }
-  return { ApiError, apiGet: jest.fn(), apiPost: jest.fn() };
-});
+let user: UserEvent;
+
+jest.mock('@/lib/api-client', () => ({
+  ...jest.requireActual<typeof ApiClient>('@/lib/api-client'),
+  apiGet: jest.fn(),
+  apiPost: jest.fn(),
+}));
 const closeTab = jest.fn();
 const tab = fakeTab({ close: closeTab });
 jest.mock('./checkout-redirect', () => ({ openCheckoutTab: jest.fn(), sendToCheckout: jest.fn() }));
@@ -56,11 +52,13 @@ function mockApi(state: SubscriptionResponse) {
 }
 
 beforeEach(() => {
+  user = userEvent.setup();
   jest.clearAllMocks();
   // Errores y respuestas pendientes de un test no deben llegar al siguiente.
   jest.mocked(apiGet).mockReset();
   jest.mocked(apiPost).mockReset();
   jest.mocked(openCheckoutTab).mockReturnValue(tab);
+  jest.mocked(sendToCheckout).mockReset();
   jest.mocked(sendToCheckout).mockReturnValue(true);
   // Un administrador: sin rol admin, GraceActions no se muestra y no se prueba nada de cobros vencidos.
   jest
@@ -99,11 +97,11 @@ describe('SubscriptionPage', () => {
       )
       .mockResolvedValueOnce({ initPoint: 'https://mp.test/checkout' });
     renderWithQueryClient(<SubscriptionPage />);
-    await userEvent.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
-    await userEvent.click(screen.getByRole('button', { name: 'Suscribirme' }));
-    await userEvent.click(await screen.findByRole('checkbox', { name: 'Ana' }));
-    await userEvent.selectOptions(screen.getByRole('combobox'), 'a');
-    await userEvent.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await user.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await user.click(await screen.findByRole('checkbox', { name: 'Ana' }));
+    await user.selectOptions(screen.getByRole('combobox'), 'a');
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
     await waitFor(() => {
       expect(apiPost).toHaveBeenLastCalledWith(
         '/suscripcion',
@@ -131,14 +129,14 @@ describe('SubscriptionPage', () => {
       )
       .mockRejectedValueOnce(new ApiError('La empresa ya tiene una suscripción activa', 409));
     renderWithQueryClient(<SubscriptionPage />);
-    await userEvent.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
-    await userEvent.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await user.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
     await screen.findByRole('checkbox', { name: 'Ana' });
-    await userEvent.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
     expect(screen.getByText('Elegí al menos un vigilador que siga activo.')).toBeInTheDocument();
     expect(apiPost).toHaveBeenCalledTimes(1);
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Ana' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Ana' }));
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
     expect(
       await screen.findByText('Tu empresa ya tiene una suscripción activa.'),
     ).toBeInTheDocument();
@@ -149,15 +147,15 @@ describe('SubscriptionPage', () => {
     jest.mocked(apiPost).mockResolvedValue({ initPoint: 'https://mp.test/checkout' });
     renderWithQueryClient(<SubscriptionPage />);
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Suscribirme' }));
+    await user.click(await screen.findByRole('button', { name: 'Suscribirme' }));
     expect(screen.getByText('Elegí un plan.')).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('radio', { name: /Hasta 25 vigiladores/ }));
+    await user.click(screen.getByRole('radio', { name: /Hasta 25 vigiladores/ }));
     const email = screen.getByLabelText('Email de tu cuenta de Mercado Pago');
     expect(email).toHaveValue('admin@garita.test');
-    await userEvent.clear(email);
-    await userEvent.type(email, 'buyer@testuser.com');
-    await userEvent.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await user.clear(email);
+    await user.type(email, 'buyer@testuser.com');
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
 
     await waitFor(() => {
       expect(sendToCheckout).toHaveBeenCalledWith(tab, 'https://mp.test/checkout');
@@ -180,8 +178,8 @@ describe('SubscriptionPage', () => {
     jest.mocked(apiPost).mockRejectedValue(new ApiError('bad gateway', 502));
     renderWithQueryClient(<SubscriptionPage />);
 
-    await userEvent.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
-    await userEvent.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await user.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
 
     expect(await screen.findByText(/Mercado Pago no aceptó la suscripción/)).toBeInTheDocument();
     expect(closeTab).toHaveBeenCalled();
@@ -193,10 +191,10 @@ describe('SubscriptionPage', () => {
     jest.mocked(apiPost).mockResolvedValue({ initPoint: 'https://mp.test/checkout' });
     renderWithQueryClient(<SubscriptionPage />);
 
-    await userEvent.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
+    await user.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
     expect(screen.getByRole('radio', { name: /Seguir con la prueba/ })).toBeChecked();
-    await userEvent.click(screen.getByRole('radio', { name: /Pagar ahora/ }));
-    await userEvent.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await user.click(screen.getByRole('radio', { name: /Pagar ahora/ }));
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
 
     await waitFor(() => {
       expect(apiPost).toHaveBeenCalledWith(
@@ -390,11 +388,11 @@ describe('SubscriptionPage', () => {
     });
     renderWithQueryClient(<SubscriptionPage />);
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Cancelar suscripción' }));
+    await user.click(await screen.findByRole('button', { name: 'Cancelar suscripción' }));
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog).toHaveTextContent('El servicio sigue funcionando hasta el 15/12/2026');
-    await userEvent.type(screen.getByLabelText('Motivo (opcional)'), 'Cerramos la empresa');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancelar suscripción' }));
+    await user.type(screen.getByLabelText('Motivo (opcional)'), 'Cerramos la empresa');
+    await user.click(within(dialog).getByRole('button', { name: 'Cancelar suscripción' }));
 
     expect(apiPost).toHaveBeenCalledWith(
       '/suscripcion/cancelar',
@@ -416,7 +414,7 @@ describe('SubscriptionPage', () => {
     jest.mocked(apiPost).mockResolvedValue({ trialEndsAt: null, subscription: active });
     renderWithQueryClient(<SubscriptionPage />);
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Revertir cancelación' }));
+    await user.click(await screen.findByRole('button', { name: 'Revertir cancelación' }));
 
     expect(apiPost).toHaveBeenCalledWith(
       '/suscripcion/revertir-cancelacion',
@@ -447,12 +445,12 @@ describe('SubscriptionPage', () => {
     mockApi({ trialEndsAt: null, subscription: null });
     jest.mocked(useAuth).mockReturnValue({ user: null } as ReturnType<typeof useAuth>);
     renderWithQueryClient(<SubscriptionPage />);
-    await userEvent.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
+    await user.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
     const email = screen.getByLabelText('Email de tu cuenta de Mercado Pago');
     expect(email).toHaveValue('');
     // Pasa el control nativo del navegador, pero no el esquema de email de la API.
-    await userEvent.type(email, 'a@b');
-    await userEvent.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await user.type(email, 'a@b');
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
     expect(await screen.findByText('Ingresá un email válido.')).toBeInTheDocument();
     expect(apiPost).not.toHaveBeenCalled();
   });
@@ -461,11 +459,11 @@ describe('SubscriptionPage', () => {
     mockApi({ trialEndsAt: '2099-01-10T02:59:59.000Z', subscription: null });
     jest.mocked(apiPost).mockResolvedValue({ initPoint: 'https://mp.test/checkout' });
     renderWithQueryClient(<SubscriptionPage />);
-    await userEvent.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
-    await userEvent.click(screen.getByRole('radio', { name: /Pagar ahora/ }));
-    await userEvent.click(screen.getByRole('radio', { name: /Seguir con la prueba/ }));
+    await user.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
+    await user.click(screen.getByRole('radio', { name: /Pagar ahora/ }));
+    await user.click(screen.getByRole('radio', { name: /Seguir con la prueba/ }));
     expect(screen.getByRole('radio', { name: /Seguir con la prueba/ })).toBeChecked();
-    await userEvent.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
     await waitFor(() => {
       expect(apiPost).toHaveBeenCalledWith(
         '/suscripcion',
@@ -486,8 +484,8 @@ describe('SubscriptionPage', () => {
       }),
     );
     renderWithQueryClient(<SubscriptionPage />);
-    await userEvent.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
-    await userEvent.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await user.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
     expect(
       await screen.findByText(/Elegí qué vigiladores siguen activos/, {
         selector: '[role="alert"]',
@@ -499,8 +497,8 @@ describe('SubscriptionPage', () => {
     mockApi({ trialEndsAt: null, subscription: null });
     jest.mocked(apiPost).mockRejectedValueOnce(new Error('Se cortó la conexión'));
     renderWithQueryClient(<SubscriptionPage />);
-    await userEvent.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
-    await userEvent.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await user.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Se cortó la conexión');
     expect(closeTab).toHaveBeenCalledTimes(1);
   });
@@ -512,12 +510,12 @@ describe('SubscriptionPage', () => {
       subscription: { ...active, status: 'paused', cancelAt: '2026-12-15T12:00:00.000Z' },
     });
     renderWithQueryClient(<SubscriptionPage />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Cancelar suscripción' }));
+    await user.click(await screen.findByRole('button', { name: 'Cancelar suscripción' }));
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog).toHaveTextContent(
       'No se hacen más cobros y, al terminar el ciclo pagado, la cuenta queda suspendida.',
     );
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancelar suscripción' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Cancelar suscripción' }));
     expect(apiPost).toHaveBeenCalledWith(
       '/suscripcion/cancelar',
       {},
@@ -535,12 +533,13 @@ describe('SubscriptionPage', () => {
       }),
     );
     renderWithQueryClient(<SubscriptionPage />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Cancelar suscripción' }));
+    await user.click(await screen.findByRole('button', { name: 'Cancelar suscripción' }));
     const dialog = await screen.findByRole('alertdialog');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancelar suscripción' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Cancelar suscripción' }));
     expect(await within(dialog).findByRole('button', { name: 'Cancelando…' })).toBeDisabled();
-    act(() => {
+    await act(async () => {
       release({ trialEndsAt: null, subscription: { ...active, status: 'paused' } });
+      await Promise.resolve();
     });
   });
 
@@ -556,10 +555,11 @@ describe('SubscriptionPage', () => {
       }),
     );
     renderWithQueryClient(<SubscriptionPage />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Revertir cancelación' }));
+    await user.click(await screen.findByRole('button', { name: 'Revertir cancelación' }));
     expect(await screen.findByRole('button', { name: 'Revirtiendo…' })).toBeDisabled();
-    act(() => {
+    await act(async () => {
       release({ trialEndsAt: null, subscription: active });
+      await Promise.resolve();
     });
   });
 
@@ -567,18 +567,18 @@ describe('SubscriptionPage', () => {
     mockApi({ trialEndsAt: null, subscription: null });
     jest.mocked(apiPost).mockResolvedValueOnce({ initPoint: 'https://mp.test/checkout' });
     renderWithQueryClient(<SubscriptionPage />);
-    await userEvent.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
-    const consultasAntes = jest
+    await user.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
+    const callsBefore = jest
       .mocked(apiGet)
       .mock.calls.filter(([path]) => path === '/suscripcion').length;
-    await userEvent.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
     await waitFor(() => {
       expect(sendToCheckout).toHaveBeenCalledWith(tab, 'https://mp.test/checkout');
     });
     await waitFor(() => {
       expect(
         jest.mocked(apiGet).mock.calls.filter(([path]) => path === '/suscripcion').length,
-      ).toBeGreaterThan(consultasAntes);
+      ).toBeGreaterThan(callsBefore);
     });
   });
 
@@ -587,16 +587,16 @@ describe('SubscriptionPage', () => {
     jest.mocked(sendToCheckout).mockReturnValueOnce(false);
     jest.mocked(apiPost).mockResolvedValueOnce({ initPoint: 'https://mp.test/checkout' });
     renderWithQueryClient(<SubscriptionPage />);
-    await userEvent.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
-    const consultasAntes = jest
+    await user.click(await screen.findByRole('radio', { name: /Hasta 10 vigiladores/ }));
+    const callsBefore = jest
       .mocked(apiGet)
       .mock.calls.filter(([path]) => path === '/suscripcion').length;
-    await userEvent.click(screen.getByRole('button', { name: 'Suscribirme' }));
+    await user.click(screen.getByRole('button', { name: 'Suscribirme' }));
     await waitFor(() => {
       expect(sendToCheckout).toHaveBeenCalledWith(tab, 'https://mp.test/checkout');
     });
     expect(jest.mocked(apiGet).mock.calls.filter(([path]) => path === '/suscripcion').length).toBe(
-      consultasAntes,
+      callsBefore,
     );
   });
 });

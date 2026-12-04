@@ -71,7 +71,7 @@ it('sin días con fallas lo dice con "En orden"', async () => {
     ],
   });
   expect(await screen.findByText('En orden')).toBeInTheDocument();
-  expect(screen.queryByText(/^d+ días? con fallas$/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/^\d+ días? con fallas$/)).not.toBeInTheDocument();
 });
 
 it('sin predios con rondas en el período lo dice', async () => {

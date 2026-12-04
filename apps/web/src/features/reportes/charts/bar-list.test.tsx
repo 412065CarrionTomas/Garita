@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { BarList, type BarListRow } from './bar-list';
+import { FAILURE_HATCH } from './chart-theme';
 
 const format = (value: number | null) => (value === null ? 'Sin datos' : `${value} %`);
 
@@ -13,7 +14,7 @@ it('dibuja los tramos del eje en porcentaje de 0 a 100', () => {
 });
 
 it('escala cantidades a un tope redondo con separador de miles', () => {
-  render(
+  const { container } = render(
     <BarList
       rows={[
         { id: 'a', name: 'Rondas', value: 1214 },
@@ -29,6 +30,8 @@ it('escala cantidades a un tope redondo con separador de miles', () => {
   }
   expect(screen.getByText('Visitas: 0')).toBeInTheDocument();
   expect(screen.getByText('Sin relevar: Sin datos')).toBeInTheDocument();
+  // Solo "Rondas" dibuja barra: el cero y el sin datos no.
+  expect(container.querySelectorAll('span.absolute.inset-y-0.left-0')).toHaveLength(1);
 });
 
 it('muestra "Sin datos" en la fila sin valor y no dibuja barra para ella', () => {
@@ -49,6 +52,7 @@ it('dibuja una barra por fila con el tono de falla y ancho proporcional', () => 
   const bars = [...container.querySelectorAll<HTMLElement>('span.absolute.inset-y-0.left-0')];
   expect(bars.map((bar) => bar.style.width)).toEqual(['40%', '80%', '10%']);
   expect(bars[0]).toHaveClass('border-danger');
+  expect(bars[0]?.style.background).toBe(FAILURE_HATCH);
   expect(bars[1]).toHaveClass('bg-warning');
   expect(bars[2]).toHaveClass('bg-muted-foreground');
 });

@@ -52,6 +52,8 @@ beforeEach(() => {
   // Los mocks con factory conservan su implementación: se reinician los de la API y el almacenamiento.
   jest.mocked(apiGet).mockReset();
   jest.mocked(apiPost).mockReset();
+  jest.mocked(apiPut).mockReset();
+  jest.mocked(apiDelete).mockReset();
   localStorage.clear();
   // GET /turnos/:id lo pide el diálogo de reasignación para avisar si el reemplazo parte una vuelta.
   jest
@@ -86,6 +88,7 @@ it.each([
   },
 );
 it('el interruptor tiene etiqueta, aria-checked y confirmación anunciada al guardar', async () => {
+  const user = userEvent.setup();
   jest
     .mocked(apiGet)
     .mockImplementation((path) =>
@@ -99,7 +102,7 @@ it('el interruptor tiene etiqueta, aria-checked y confirmación anunciada al gua
   );
   const toggle = await screen.findByRole('switch', { name: 'Notificarme los turnos no iniciados' });
   expect(toggle).toHaveAttribute('aria-checked', 'true');
-  await userEvent.setup().click(toggle);
+  await user.click(toggle);
   expect(await screen.findByText('Silenciaste los turnos no iniciados.')).toBeInTheDocument();
   expect(toggle).toHaveAttribute('aria-checked', 'false');
   expect(apiPut).toHaveBeenCalledWith(
@@ -143,6 +146,7 @@ it('muestra motivo, actor y las dos horas reales del cierre recibido tarde', () 
   expect(screen.getByText('Motivo').nextElementSibling).toHaveTextContent('Me descompuse');
 });
 it('conserva el estado del interruptor si guardar falla', async () => {
+  const user = userEvent.setup();
   jest
     .mocked(apiGet)
     .mockImplementation((path) =>
@@ -155,12 +159,13 @@ it('conserva el estado del interruptor si guardar falla', async () => {
     </MemoryRouter>,
   );
   const toggle = await screen.findByRole('switch');
-  await userEvent.setup().click(toggle);
+  await user.click(toggle);
   expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos guardar');
   expect(toggle).toHaveAttribute('aria-checked', 'true');
 });
 
 it('lista los dispositivos, marca el actual y lo quita', async () => {
+  const user = userEvent.setup();
   localStorage.setItem('garita-notification-device-id', 'd1');
   const device = {
     id: 'd1',
@@ -188,7 +193,7 @@ it('lista los dispositivos, marca el actual y lo quita', async () => {
   expect(await screen.findByText('Este dispositivo', { selector: 'span' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: /^Quitar Android,/ })).toBeInTheDocument();
   expect(screen.getAllByText('Obligatoria')).toHaveLength(7);
-  await userEvent.setup().click(screen.getByRole('button', { name: /^Quitar Chrome en Windows,/ }));
+  await user.click(screen.getByRole('button', { name: /^Quitar Chrome en Windows,/ }));
   expect(await screen.findByText(/Dispositivo quitado/)).toBeInTheDocument();
   expect(apiDelete).toHaveBeenCalledWith('/dispositivos/d1', expect.anything());
   expect(localStorage.getItem('garita-notification-device-id')).toBeNull();

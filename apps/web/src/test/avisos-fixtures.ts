@@ -37,40 +37,58 @@ export const unsynced: z.infer<typeof noticeSchema> = {
 /** Avisos que la API devuelve en cada test; cada test los cambia para su escenario. */
 export const avisosState = { current: [notice, unsynced] as z.infer<typeof noticeSchema>[] };
 
-/** Respuestas de /predios, /avisos, /avisos/:id y de marcar como vistos, según avisosState. */
+/** Cuerpo de la API para cada ruta de los tests de avisos; lo que no está mockeado falla explícito. */
+function bodyFor(path: string): unknown {
+  if (path === '/predios')
+    return [
+      { id: 'p1', name: 'Depósito Ruta 9' },
+      { id: 'p2', name: 'Campo Los Álamos' },
+    ];
+  if (path.startsWith('/avisos?')) {
+    const params = new URLSearchParams(path.split('?')[1]);
+    const items = avisosState.current.filter(
+      (item) =>
+        (!params.get('estado') || item.status === params.get('estado')) &&
+        (!params.get('tipo') || item.kind === params.get('tipo')) &&
+        (!params.get('predio') || item.siteId === params.get('predio')) &&
+        (params.get('visto') !== 'no' || !item.seenAt),
+    );
+    return {
+      items,
+      openCount: avisosState.current.filter((item) => item.status === 'open').length,
+      unseenOpenCount: avisosState.current.filter((item) => item.status === 'open' && !item.seenAt)
+        .length,
+    };
+  }
+  if (path.startsWith('/avisos/'))
+    return avisosState.current.find((item) => item.id === path.split('/')[2]);
+  if (path === '/auth/me')
+    return {
+      id: 'u1',
+      firstName: 'Ana',
+      lastName: 'López',
+      email: 'ana@example.com',
+      role: 'supervisor',
+      status: 'active',
+      company: { id: 'company1', name: 'Norte' },
+      allowedChannels: ['web'],
+    };
+  if (path === '/incidentes/cola/cantidad' || path === '/ventanas-ronda/en-revision/cantidad')
+    return { count: 0 };
+  if (path.startsWith('/ventanas-ronda/en-revision'))
+    return { timezone: 'UTC', count: 0, overdue: 0, resolvedLastDay: 0, total: 0, items: [] };
+  throw new Error(`Ruta sin respuesta en los tests de avisos: ${path}`);
+}
+
+/** Respuestas de la API según avisosState; cada una pasa por su esquema, como con la API real. */
 export function installAvisosApi() {
-  jest.mocked(apiGet).mockImplementation((path) => {
-    if (path === '/predios')
-      return Promise.resolve([
-        { id: 'p1', name: 'Depósito Ruta 9' },
-        { id: 'p2', name: 'Campo Los Álamos' },
-      ] as never);
-    if (path.startsWith('/avisos?')) {
-      const params = new URLSearchParams(path.split('?')[1]);
-      const items = avisosState.current.filter(
-        (item) =>
-          (!params.get('estado') || item.status === params.get('estado')) &&
-          (!params.get('tipo') || item.kind === params.get('tipo')) &&
-          (!params.get('predio') || item.siteId === params.get('predio')) &&
-          (params.get('visto') !== 'no' || !item.seenAt),
-      );
-      return Promise.resolve({
-        items,
-        openCount: avisosState.current.filter((item) => item.status === 'open').length,
-        unseenOpenCount: avisosState.current.filter(
-          (item) => item.status === 'open' && !item.seenAt,
-        ).length,
-      } as never);
-    }
-    if (path.startsWith('/avisos/'))
-      return Promise.resolve(
-        avisosState.current.find((item) => item.id === path.split('/')[2]) as never,
-      );
-    if (path.startsWith('/ventanas-ronda/en-revision'))
-      return Promise.resolve({ items: [], count: 0 } as never);
-    if (path === '/incidentes/cola/cantidad') return Promise.resolve({ count: 0 } as never);
-    return Promise.resolve([] as never);
-  });
+  avisosState.current = [notice, unsynced];
+  jest.mocked(apiGet).mockImplementation(
+    (path, schema) =>
+      new Promise((resolve) => {
+        resolve(schema.parse(bodyFor(path)));
+      }),
+  );
   jest.mocked(apiPost).mockImplementation((path) => {
     const id = path.split('/')[2];
     avisosState.current = avisosState.current.map((item) =>
@@ -80,15 +98,20 @@ export function installAvisosApi() {
   });
 }
 
-export function failFirst(match: (path: string) => boolean) {
+/**
+ * Hace fallar a la API en las rutas que cumplan `match` hasta que el test llame a `recover`.
+ * Sigue fallando en las reconsultas automáticas, así el error queda hasta el reintento.
+ */
+export function failUntilRecovered(match: (path: string) => boolean) {
   const serve = jest.mocked(apiGet).getMockImplementation();
   if (!serve) throw new Error('Falta el mock de apiGet');
   let failing = true;
-  jest.mocked(apiGet).mockImplementation((path, schema) => {
-    if (failing && match(path)) {
-      failing = false;
-      return Promise.reject(new Error('red'));
-    }
-    return serve(path, schema);
-  });
+  jest
+    .mocked(apiGet)
+    .mockImplementation((path, schema) =>
+      failing && match(path) ? Promise.reject(new Error('red')) : serve(path, schema),
+    );
+  return () => {
+    failing = false;
+  };
 }

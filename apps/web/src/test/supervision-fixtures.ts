@@ -139,10 +139,46 @@ export const shiftRow = (rounds: unknown[] = []) => ({
   rounds,
 });
 
-/** Respuesta por defecto de las consultas de supervisión: cada test cambia solo lo que necesita. */
+/** Predio tal como lo devuelve GET /predios (el esquema pide todos estos campos). */
+export const predio = (id: string, latitude: string, longitude: string) => ({
+  id,
+  clientId: 'c1',
+  name: id,
+  address: 'Ruta 9 km 40',
+  latitude,
+  longitude,
+  status: 'active' as const,
+});
+
+/** Aviso abierto de un turno, con la forma que devuelve GET /avisos. */
+export const shiftNotice = (shiftId: string) => ({
+  id: `aviso-${shiftId}`,
+  companyId: 'c1',
+  siteId: 'p1',
+  shiftId,
+  kind: 'shift_unsynced',
+  subjectId: shiftId,
+  key: `shift_unsynced:${shiftId}`,
+  status: 'open',
+  resolution: null,
+  details: null,
+  createdAt: row.startsAt,
+  resolvedAt: null,
+  seenAt: null,
+  site: { name: 'Depósito Ruta 9' },
+  shift: { startsAt: row.startsAt, endsAt: row.endsAt },
+});
+
+/**
+ * Respuesta por defecto de las consultas de supervisión: cada test cambia solo lo que necesita.
+ * Una ruta sin respuesta de prueba falla en lugar de devolver cualquier cosa.
+ */
 export function defaultSupervisionApi(path: string): unknown {
+  if (path === '/supervision/turnos') return [liveRow];
+  if (path === '/predios') return [];
   if (path.includes('/detalle')) return detail;
   if (path.includes('/reemplazos')) return [{ id: 'u2', firstName: 'Juan', lastName: 'Pérez' }];
   if (path === '/turnos/s1') return shiftRow();
-  return [liveRow];
+  if (path.startsWith('/avisos')) return { items: [], openCount: 0, unseenOpenCount: 0 };
+  throw new Error(`Consulta de supervisión sin respuesta de prueba: ${path}`);
 }

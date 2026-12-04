@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { UserEvent } from '@testing-library/user-event';
 import { renderWithQueryClient } from '@/test/render';
 import { fakeTab } from '@/test/fake-tab';
 import type * as ApiClient from '@/lib/api-client';
@@ -8,6 +9,8 @@ import { ApiError, apiGet, apiPost } from '@/lib/api-client';
 import { PlanChange } from './plan-change';
 import { ChangesPanel, ChargesPanel } from './subscription-history';
 import { openCheckoutTab, sendToCheckout } from './checkout-redirect';
+
+let user: UserEvent;
 
 jest.mock('@/lib/api-client', () => ({
   ...jest.requireActual<typeof ApiClient>('@/lib/api-client'),
@@ -40,6 +43,7 @@ const simulation = {
 };
 const history = { pendingPlan: null, pendingEffectiveAt: null, payments: [], changes: [] };
 beforeEach(() => {
+  user = userEvent.setup();
   jest.clearAllMocks();
   // Un error o una respuesta pendiente de un test no debe llegar al siguiente.
   jest.mocked(apiPost).mockReset();
@@ -62,14 +66,14 @@ it('muestra diferencia y fecha antes de confirmar, funciona con teclado y abre e
     expect(screen.getByRole('option', { name: /Ampliado/ })).toBeInTheDocument();
   });
   select.focus();
-  await userEvent.selectOptions(select, 'premium');
+  await user.selectOptions(select, 'premium');
   expect(
     await screen.findByText(/Diferencia a pagar:.*26.666,67.*Rige desde el/),
   ).toHaveTextContent('11/11/2030');
   expect(apiPost).not.toHaveBeenCalled();
-  await userEvent.tab();
+  await user.tab();
   expect(screen.getByRole('button', { name: 'Confirmar cambio de plan' })).toHaveFocus();
-  await userEvent.keyboard('{Enter}');
+  await user.keyboard('{Enter}');
   await waitFor(() => {
     expect(sendToCheckout).toHaveBeenCalledWith(null, 'https://mp.example.invalid/pay');
   });
@@ -155,9 +159,9 @@ it('baja con selección reutiliza las casillas y envía elección sin abrir chec
   await waitFor(() => {
     expect(screen.getByRole('option', { name: /Inicial/ })).toBeInTheDocument();
   });
-  await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Nuevo plan' }), 'basic');
-  await userEvent.click(await screen.findByRole('checkbox', { name: 'Ana' }));
-  await userEvent.click(screen.getByRole('button', { name: 'Confirmar cambio de plan' }));
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Nuevo plan' }), 'basic');
+  await user.click(await screen.findByRole('checkbox', { name: 'Ana' }));
+  await user.click(screen.getByRole('button', { name: 'Confirmar cambio de plan' }));
   await waitFor(() => {
     expect(apiPost).toHaveBeenCalled();
   });
@@ -306,7 +310,7 @@ it('si la suscripción se cancela con un plan elegido, deja de simular el cambio
   );
   const { rerender } = render(ui(current));
   await screen.findByRole('option', { name: /Ampliado/ });
-  await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Nuevo plan' }), 'premium');
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Nuevo plan' }), 'premium');
   await screen.findByText(/Diferencia a pagar/);
   rerender(ui({ ...current, cancelAt: simulation.effectiveAt }));
   jest.mocked(apiGet).mockClear();
@@ -321,7 +325,7 @@ async function pickPremium() {
   await waitFor(() => {
     expect(screen.getByRole('option', { name: /Ampliado/ })).toBeInTheDocument();
   });
-  await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Nuevo plan' }), 'premium');
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Nuevo plan' }), 'premium');
   await screen.findByText(/Diferencia a pagar/);
 }
 
@@ -341,7 +345,7 @@ it('si el servidor pide elegir vigiladores, muestra la decisión y no abre el ch
     }),
   );
   await pickPremium();
-  await userEvent.click(confirmButton());
+  await user.click(confirmButton());
   expect(await screen.findByRole('checkbox', { name: 'Ana' })).toBeInTheDocument();
   // El paso de vigiladores explica qué falta; el mensaje técnico del 409 no se muestra.
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -353,7 +357,7 @@ it('si el servidor pide elegir vigiladores, muestra la decisión y no abre el ch
 it('un error sin decisión pendiente solo se muestra y no pide vigiladores', async () => {
   jest.mocked(apiPost).mockRejectedValueOnce(new Error('El cupo del plan no alcanza'));
   await pickPremium();
-  await userEvent.click(confirmButton());
+  await user.click(confirmButton());
   expect(await screen.findByRole('alert')).toHaveTextContent('El cupo del plan no alcanza');
   expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
   expect(confirmButton()).toBeEnabled();
@@ -367,14 +371,15 @@ it('mientras registra el cambio lo dice y no lo envía dos veces', async () => {
     }),
   );
   await pickPremium();
-  await userEvent.click(confirmButton());
+  await user.click(confirmButton());
   expect(await screen.findByRole('button', { name: 'Registrando…' })).toBeDisabled();
   const form = screen.getByRole('button', { name: 'Registrando…' }).closest('form');
   if (!form) throw new Error('Falta el formulario');
   fireEvent.submit(form);
   expect(apiPost).toHaveBeenCalledTimes(1);
-  act(() => {
+  await act(async () => {
     release({ initPoint: null, effectiveAt: simulation.effectiveAt });
+    await Promise.resolve();
   });
 });
 
@@ -389,14 +394,15 @@ it('no envía el cambio mientras la simulación del plan elegido no llegó', asy
   );
   renderWithQueryClient(<PlanChange subscription={current} />);
   await screen.findByRole('option', { name: /Ampliado/ });
-  await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Nuevo plan' }), 'premium');
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Nuevo plan' }), 'premium');
   const form = confirmButton().closest('form');
   if (!form) throw new Error('Falta el formulario');
   // El botón está deshabilitado; el envío por teclado o por código igual no debe mandar nada.
   fireEvent.submit(form);
   expect(apiPost).not.toHaveBeenCalled();
-  act(() => {
+  await act(async () => {
     release(simulation);
+    await Promise.resolve();
   });
 });
 
@@ -407,7 +413,7 @@ it('si el cambio no necesita checkout, cierra la pestaña vacía y avisa desde c
     .mocked(apiPost)
     .mockResolvedValueOnce({ initPoint: null, effectiveAt: simulation.effectiveAt });
   await pickPremium();
-  await userEvent.click(confirmButton());
+  await user.click(confirmButton());
   expect(await screen.findByText(/Cambio registrado\. Rige desde el/)).toBeInTheDocument();
   expect(closeTab).toHaveBeenCalledTimes(1);
   expect(sendToCheckout).not.toHaveBeenCalled();

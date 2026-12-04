@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { UserEvent } from '@testing-library/user-event';
 import { time, type Severity, type ShiftDetail } from './contracts';
 import {
   AssignmentsSection,
@@ -12,6 +13,12 @@ import {
   WindowsSection,
 } from './detail-sections';
 import { SCHEDULED, detailWith } from '@/test/supervision-fixtures';
+
+let user: UserEvent;
+
+beforeEach(() => {
+  user = userEvent.setup();
+});
 
 const CLOSED_AT = '2030-01-02T01:30:00Z';
 
@@ -49,7 +56,7 @@ describe('Section', () => {
         <p>Puntos</p>
       </Section>,
     );
-    await userEvent.click(screen.getByRole('heading', { name: 'Recorrido' }));
+    await user.click(screen.getByRole('heading', { name: 'Recorrido' }));
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', behavior: 'smooth' });
   });
 
@@ -60,7 +67,7 @@ describe('Section', () => {
         <p>Puntos</p>
       </Section>,
     );
-    await userEvent.click(screen.getByRole('heading', { name: 'Recorrido' }));
+    await user.click(screen.getByRole('heading', { name: 'Recorrido' }));
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', behavior: 'auto' });
   });
 
@@ -71,8 +78,8 @@ describe('Section', () => {
       </Section>,
     );
     const title = screen.getByRole('heading', { name: 'Recorrido' });
-    await userEvent.click(title);
-    await userEvent.click(title);
+    await user.click(title);
+    await user.click(title);
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
   });
 });
@@ -206,17 +213,18 @@ describe('WindowsSection', () => {
     ).toBeInTheDocument();
   });
 
+  // La variante del sello sale del tono del estado: éxito normal, demora late, falla fail, resto dashed.
   it.each([
-    ['pending', 'Pendiente'],
-    ['in_progress', 'En curso'],
-    ['late', 'Atrasada'],
-    ['complete', 'Completa'],
-    ['complete_late', 'Completa con demora'],
-    ['incomplete', 'Incompleta'],
-    ['not_done', 'No realizada'],
-    ['pending_sync', 'Pendiente de sincronizar'],
-    ['in_review', 'En revisión'],
-  ] as const)('una ventana %s se muestra como "%s"', (status, label) => {
+    ['pending', 'Pendiente', 'dashed'],
+    ['in_progress', 'En curso', 'dashed'],
+    ['late', 'Atrasada', 'late'],
+    ['complete', 'Completa', 'normal'],
+    ['complete_late', 'Completa con demora', 'late'],
+    ['incomplete', 'Incompleta', 'dashed'],
+    ['not_done', 'No realizada', 'fail'],
+    ['pending_sync', 'Pendiente de sincronizar', 'dashed'],
+    ['in_review', 'En revisión', 'dashed'],
+  ] as const)('una ventana %s se muestra como "%s" (variante %s)', (status, label, variant) => {
     render(
       <WindowsSection
         detail={detailWith({
@@ -237,7 +245,8 @@ describe('WindowsSection', () => {
         })}
       />,
     );
-    expect(screen.getByText(label, { selector: '[data-slot="badge"]' })).toBeInTheDocument();
+    const badge = screen.getByText(label, { selector: '[data-slot="badge"]' });
+    expect(badge).toHaveAttribute('data-variant', variant);
   });
 
   it('una ventana de una ronda que no vino en el turno usa un nombre genérico', () => {
@@ -351,7 +360,7 @@ describe('RouteSection', () => {
 
 /** Abre la sección: su contenido queda oculto (details cerrado) hasta que se despliega. */
 async function openSection(title: string) {
-  await userEvent.click(screen.getByRole('heading', { name: title }));
+  await user.click(screen.getByRole('heading', { name: title }));
 }
 
 describe('RecordsSection', () => {
@@ -401,7 +410,7 @@ describe('RecordsSection', () => {
     expect(screen.getByText('Sin marcas')).toBeInTheDocument();
     expect(screen.getByText('Punto', { exact: false })).toBeInTheDocument();
     await openSection('Registros');
-    await userEvent.click(screen.getByLabelText('Solo marcados'));
+    await user.click(screen.getByLabelText('Solo marcados'));
     expect(screen.queryByText('Sin marcas')).not.toBeInTheDocument();
     expect(screen.getByText('Fuera de rango')).toBeInTheDocument();
   });
@@ -423,7 +432,7 @@ describe('RecordsSection', () => {
       />,
     );
     await openSection('Registros');
-    await userEvent.selectOptions(screen.getByLabelText('Gravedad'), 'grave');
+    await user.selectOptions(screen.getByLabelText('Gravedad'), 'grave');
     expect(screen.getByText('No hay registros para este filtro.')).toBeInTheDocument();
   });
 });

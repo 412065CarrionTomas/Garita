@@ -66,6 +66,7 @@ const { VITE_FIREBASE_MESSAGING_SENDER_ID, VITE_FIREBASE_VAPID_KEY } = env;
 beforeEach(() => {
   // Reinstala cada default: clearAllMocks dejaría colas y rechazos de un test en el siguiente.
   jest.mocked(apiPut).mockReset();
+  jest.mocked(apiGet).mockReset();
   jest.mocked(apiPost).mockReset();
   jest.mocked(apiDelete).mockReset();
   jest.mocked(deleteToken).mockReset().mockResolvedValue(true);
@@ -228,7 +229,11 @@ it('quitar este dispositivo corta su suscripción y olvida el registro local', a
       }),
     },
   });
-  jest.mocked(apiDelete).mockResolvedValue({ ok: true });
+  // Al quitarlo, la lista se vuelve a pedir y ya no trae el dispositivo.
+  jest.mocked(apiDelete).mockImplementation(() => {
+    mockApi({ devices: [] });
+    return Promise.resolve({ ok: true });
+  });
   renderPage();
   await user.click(await screen.findByRole('button', { name: /^Quitar Chrome en Windows/ }));
   await waitFor(() => {
@@ -239,6 +244,14 @@ it('quitar este dispositivo corta su suscripción y olvida el registro local', a
     expect(unsubscribe).toHaveBeenCalled();
   });
   expect(deleteToken).toHaveBeenCalled();
+  await waitFor(() => {
+    expect(
+      screen.queryByRole('button', { name: /^Quitar Chrome en Windows/ }),
+    ).not.toBeInTheDocument();
+  });
+  expect(
+    jest.mocked(apiGet).mock.calls.filter(([path]) => path === '/dispositivos').length,
+  ).toBeGreaterThan(1);
 });
 
 it('si no se puede quitar el dispositivo, lo dice', async () => {

@@ -4,14 +4,13 @@ import { MemoryRouter } from 'react-router';
 import { computePanicReport, computeResponseTimes, type IncidentReportData } from '@garita/shared';
 import { apiGet } from '@/lib/api-client';
 import { useAuth } from '@/features/auth/auth-context';
-import { incidentReportData } from '@/test/incident-report-fixtures';
+import { incidentPeriod, incidentReportData } from '@/test/incident-report-fixtures';
 import { renderWithQueryClient } from '@/test/render';
 import { IncidentReportsPage } from './incident-reports-page';
 
 jest.mock('@/lib/api-client', () => ({ apiGet: jest.fn() }));
 jest.mock('@/features/auth/auth-context', () => ({ useAuth: jest.fn() }));
 
-const period = { desde: '2026-10-01', hasta: '2026-11-01', timezone: 'UTC' };
 const incidentReport = incidentReportData(
   [
     {
@@ -88,9 +87,9 @@ beforeEach(() => {
     if (path.includes('/tiempos-de-respuesta'))
       return respond(
         role === 'admin'
-          ? { ...period, ...response, previousTotals: emptyTimes }
+          ? { ...incidentPeriod, ...response, previousTotals: emptyTimes }
           : {
-              ...period,
+              ...incidentPeriod,
               totals: response.totals,
               previousTotals: emptyTimes,
               bySite: response.bySite,
@@ -99,7 +98,7 @@ beforeEach(() => {
       );
     if (path.includes('/panico'))
       return respond({
-        ...period,
+        ...incidentPeriod,
         ...computePanicReport([{ outcome: 'false_alarm', channel: 'sms' }]),
         previous: { total: 2, falseAlarmProportion: 0.5 },
       });
@@ -233,7 +232,7 @@ it('no muestra predios ni supervisores que solo tuvieron rondas incumplidas', as
     path.includes('/tiempos-de-respuesta')
       ? Promise.resolve(
           schema.parse({
-            ...period,
+            ...incidentPeriod,
             ...response,
             bySite: [...response.bySite, ...missedOnly.bySite],
             bySupervisor: [...response.bySupervisor, ...missedOnly.bySupervisor],
@@ -318,7 +317,7 @@ it('sin falsas alarmas medidas muestra guion y dice que no hay datos', async () 
     path.includes('/panico')
       ? Promise.resolve(
           schema.parse({
-            ...period,
+            ...incidentPeriod,
             ...computePanicReport([]),
             previous: { total: 0, falseAlarmProportion: null },
           }),

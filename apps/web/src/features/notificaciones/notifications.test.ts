@@ -2,7 +2,7 @@ import { waitFor } from '@testing-library/react';
 import { deleteToken, getMessaging, getToken, isSupported } from 'firebase/messaging';
 import { env } from '@/config/env';
 import { auth } from '@/lib/firebase';
-import { apiDelete, apiGet, apiPost } from '@/lib/api-client';
+import { apiDelete, apiPost } from '@/lib/api-client';
 import {
   STATUS_EVENT,
   activateNotifications,
@@ -17,7 +17,6 @@ import {
 } from './notifications';
 
 jest.mock('@/lib/api-client', () => ({
-  apiGet: jest.fn(),
   apiPost: jest.fn(),
   apiDelete: jest.fn(),
   ApiError: class extends Error {},
@@ -34,7 +33,6 @@ const DEVICE_OWNER_KEY = 'garita-notification-device-owner';
 
 beforeEach(() => {
   // Reinstala cada default: clearAllMocks dejaría colas y rechazos de un test en el siguiente.
-  jest.mocked(apiGet).mockReset();
   jest.mocked(apiDelete).mockReset();
   jest.mocked(apiPost).mockReset().mockResolvedValue({ id: 'd1' });
   jest.mocked(deleteToken).mockReset();

@@ -3,17 +3,15 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { apiGet, apiPost } from '@/lib/api-client';
 import { renderWithQueryClient } from '@/test/render';
-import { avisosState, failFirst, installAvisosApi, notice, unsynced } from '@/test/avisos-fixtures';
+import { failUntilRecovered, installAvisosApi } from '@/test/avisos-fixtures';
 import { ThemeProvider } from '@/lib/theme';
 import { RoleLayout } from '@/features/auth/routes';
 import { NoticeDetailPage } from './notice-detail-page';
-import { NoticesPage } from './notices-page';
 
-let mockDetail = false;
 jest.mock('react-router', () => ({
   ...jest.requireActual<Record<string, unknown>>('@/test/react-router'),
   useParams: () => ({ id: 'n2' }),
-  Outlet: () => (mockDetail ? <NoticeDetailPage /> : <NoticesPage />),
+  Outlet: () => <NoticeDetailPage />,
 }));
 const mockListeners = new Map<string, (value?: unknown) => void>();
 const mockSocket = {
@@ -53,9 +51,7 @@ beforeEach(() => {
   // Solo se reinician los mocks de la API: los jest.mock con factory conservan sus implementaciones.
   jest.mocked(apiGet).mockReset();
   jest.mocked(apiPost).mockReset();
-  mockDetail = false;
   mockListeners.clear();
-  avisosState.current = [notice, unsynced];
   installAvisosApi();
 });
 
@@ -64,7 +60,7 @@ afterEach(() => {
 });
 
 it('al entrar desde una notificación marca visto y ofrece cierre desde el aviso', async () => {
-  mockDetail = true;
+  const user = userEvent.setup();
   renderWithQueryClient(
     <MemoryRouter initialEntries={['/avisos/n2']}>
       <ThemeProvider>
@@ -85,14 +81,13 @@ it('al entrar desde una notificación marca visto y ofrece cierre desde el aviso
       expect.anything(),
     );
   });
-  await userEvent.click(screen.getByRole('button', { name: 'Cerrar sin datos' }));
+  await user.click(screen.getByRole('button', { name: 'Cerrar sin datos' }));
   expect(screen.getByRole('dialog')).toBeInTheDocument();
 });
 
 it('si el aviso no carga, avisa y se puede reintentar', async () => {
   const user = userEvent.setup();
-  failFirst((path) => path.startsWith('/avisos/'));
-  mockDetail = true;
+  const recover = failUntilRecovered((path) => path.startsWith('/avisos/'));
   renderWithQueryClient(
     <MemoryRouter initialEntries={['/avisos/n2']}>
       <ThemeProvider>
@@ -101,6 +96,7 @@ it('si el aviso no carga, avisa y se puede reintentar', async () => {
     </MemoryRouter>,
   );
   expect(await screen.findByText(/No pudimos cargar el aviso/)).toBeInTheDocument();
+  recover();
   await user.click(screen.getByRole('button', { name: 'Reintentar' }));
   expect(
     await screen.findByRole('heading', {

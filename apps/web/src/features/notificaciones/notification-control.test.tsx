@@ -37,7 +37,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  window.history.pushState({}, '', '/');
+  window.history.replaceState({}, '', '/');
 });
 
 it('sin configuración o ya activas, no muestra la campana', () => {

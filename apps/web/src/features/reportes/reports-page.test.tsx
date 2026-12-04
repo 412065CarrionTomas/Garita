@@ -14,10 +14,8 @@ jest.mock('recharts', () => {
   const { createElement } = jest.requireActual<typeof React>('react');
   return {
     ResponsiveContainer: ({ children }: { children: unknown }) => children,
-    Bar: () => null,
-    Rectangle: () => null,
-    BarChart: () => null,
     Line: () => null,
+    ReferenceLine: () => null,
     // La evolución se toca día por día: cada punto del gráfico es un botón con su rótulo.
     LineChart: ({
       data,
@@ -33,7 +31,7 @@ jest.mock('recharts', () => {
           createElement(
             'button',
             {
-              key: point.label,
+              key: index,
               type: 'button',
               onClick: () => {
                 onClick({ activeTooltipIndex: index });
@@ -73,6 +71,7 @@ report.daily = [{ id: '2026-10-01', name: '2026-10-01', totals: report.totals }]
 report.bySite = [{ id: 'p1', name: 'Depósito Ruta 9', totals: report.totals }];
 report.byGuard = [{ id: 'g1', name: 'Pedro', deactivated: true, totals: report.totals }];
 beforeEach(() => {
+  jest.mocked(apiGet).mockReset();
   localStorage.clear();
   jest.mocked(apiGet).mockImplementation((path) => {
     if (path.includes('/rondas/detalle'))
@@ -293,6 +292,7 @@ describe('vistas del cumplimiento', () => {
   });
 
   it('muestra por defecto la tabla por predio y sella REVISAR bajo 90%', async () => {
+    const user = userEvent.setup();
     renderPage();
     const table = await screen.findByRole('table', { name: 'Cumplimiento por predio' });
     const rows = within(table).getAllByRole('row');
@@ -308,11 +308,11 @@ describe('vistas del cumplimiento', () => {
       'aria-pressed',
       'true',
     );
-    await user_clickVer(row(1));
+    await clickVer(user, row(1));
   });
 
-  async function user_clickVer(row: HTMLElement) {
-    await userEvent.click(within(row).getByRole('button', { name: /Ver ventanas/ }));
+  async function clickVer(user: ReturnType<typeof userEvent.setup>, row: HTMLElement) {
+    await user.click(within(row).getByRole('button', { name: /Ver ventanas/ }));
     expect(apiGet).toHaveBeenCalledWith(expect.stringContaining('predio=p2'), expect.anything());
   }
 
@@ -495,15 +495,15 @@ describe('estados del informe y ventanas por indicador', () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByText(/18 completas de 20/);
-    const desdeDefault = screen.getByLabelText('Desde');
-    const valorDefault = (desdeDefault as HTMLInputElement).value;
+    const defaultFrom = screen.getByLabelText('Desde');
+    const defaultValue = (defaultFrom as HTMLInputElement).value;
     await user.click(screen.getByRole('button', { name: '7 días' }));
     await waitFor(() => {
-      expect(screen.getByLabelText('Desde')).not.toHaveValue(valorDefault);
+      expect(screen.getByLabelText('Desde')).not.toHaveValue(defaultValue);
     });
     await user.click(screen.getByRole('button', { name: '7 días' }));
     expect(screen.getByRole('button', { name: '7 días' })).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByLabelText('Desde')).toHaveValue(valorDefault);
+    expect(screen.getByLabelText('Desde')).toHaveValue(defaultValue);
   });
 
   it('no deja elegir un período de más de 12 meses', async () => {

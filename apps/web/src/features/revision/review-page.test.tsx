@@ -202,7 +202,7 @@ it('al entrar a una página que ya no existe carga la primera sin mostrar un vac
   expect(screen.queryByText('No quedan otras rondas en revisión.')).not.toBeInTheDocument();
 });
 
-it('ordena las marcas de cada ventana por gravedad y pinta el borde según la peor', async () => {
+it('ordena las marcas de cada ventana por gravedad y avisa la peor en la fila', async () => {
   renderPage(undefined, detail, {
     ...queue,
     total: 3,
@@ -425,8 +425,8 @@ it('una página que ya no existe vuelve a la última que tiene ventanas', async 
   renderPage(undefined, detail, { ...queue, total: 25 });
   await waitFor(() => {
     expect(window.location.search).toBe('?pagina=3');
+    expect(queueRequests().at(-1)).toContain('pagina=3');
   });
-  expect(queueRequests().at(-1)).toContain('pagina=3');
 });
 
 it('al validar la última ventana de la bandeja vuelve a la lista sin ventana elegida', async () => {

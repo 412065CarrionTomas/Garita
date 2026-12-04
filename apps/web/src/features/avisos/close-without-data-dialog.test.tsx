@@ -2,37 +2,9 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { apiGet, apiPost, ApiError } from '@/lib/api-client';
 import { renderWithQueryClient } from '@/test/render';
-import { avisosState, installAvisosApi, notice, unsynced } from '@/test/avisos-fixtures';
-import { NoticeDetailPage } from './notice-detail-page';
-import { NoticesPage } from './notices-page';
+import { installAvisosApi } from '@/test/avisos-fixtures';
 import { CloseShiftDialog } from './close-without-data-dialog';
 
-let mockDetail = false;
-jest.mock('react-router', () => ({
-  ...jest.requireActual<Record<string, unknown>>('@/test/react-router'),
-  useParams: () => ({ id: 'n2' }),
-  Outlet: () => (mockDetail ? <NoticeDetailPage /> : <NoticesPage />),
-}));
-const mockListeners = new Map<string, (value?: unknown) => void>();
-const mockSocket = {
-  on: jest.fn((name: string, listener: (value?: unknown) => void) => {
-    mockListeners.set(name, listener);
-  }),
-  connect: jest.fn(),
-  disconnect: jest.fn(),
-  removeAllListeners: jest.fn(),
-};
-jest.mock('socket.io-client', () => ({ io: jest.fn(() => mockSocket) }));
-jest.mock('@/features/auth/auth-context', () => ({
-  useAuth: () => ({
-    user: { role: 'supervisor', firstName: 'Ana', lastName: 'López', company: { name: 'Norte' } },
-    loading: false,
-    logout: jest.fn(),
-  }),
-}));
-jest.mock('@/features/notificaciones/notification-control', () => ({
-  NotificationControl: () => null,
-}));
 jest.mock('@/lib/api-client', () => ({
   apiGet: jest.fn(),
   apiPost: jest.fn(),
@@ -51,17 +23,11 @@ beforeEach(() => {
   // Solo se reinician los mocks de la API: los jest.mock con factory conservan sus implementaciones.
   jest.mocked(apiGet).mockReset();
   jest.mocked(apiPost).mockReset();
-  mockDetail = false;
-  mockListeners.clear();
-  avisosState.current = [notice, unsynced];
   installAvisosApi();
 });
 
-afterEach(() => {
-  window.history.replaceState({}, '', '/');
-});
-
 it('rechaza 4 caracteres y falta de confirmación, envía el motivo válido y conserva el 409', async () => {
+  const user = userEvent.setup();
   jest
     .mocked(apiPost)
     .mockRejectedValueOnce(
@@ -72,17 +38,17 @@ it('rechaza 4 caracteres y falta de confirmación, envía el motivo válido y co
   const dialog = screen.getByRole('dialog');
   const submit = within(dialog).getByRole('button', { name: 'Cerrar sin datos' });
   const reason = screen.getByLabelText('Motivo del cierre');
-  await userEvent.type(reason, 'abcd');
-  await userEvent.click(submit);
+  await user.type(reason, 'abcd');
+  await user.click(submit);
   expect(screen.getByRole('alert')).toHaveTextContent('entre 5 y 500');
   expect(apiPost).not.toHaveBeenCalled();
-  await userEvent.clear(reason);
-  await userEvent.type(reason, 'Celular roto, se pierden los registros');
-  await userEvent.click(submit);
+  await user.clear(reason);
+  await user.type(reason, 'Celular roto, se pierden los registros');
+  await user.click(submit);
   expect(screen.getByRole('alert')).toHaveTextContent('Confirmá');
   expect(apiPost).not.toHaveBeenCalled();
-  await userEvent.click(screen.getByLabelText('Confirmo el cierre sin datos de este turno'));
-  await userEvent.click(submit);
+  await user.click(screen.getByLabelText('Confirmo el cierre sin datos de este turno'));
+  await user.click(submit);
   expect(await screen.findByRole('alert')).toHaveTextContent('Los datos acaban de llegar');
   expect(apiPost).toHaveBeenCalledWith(
     '/turnos/s1/cerrar-sin-datos',
@@ -98,24 +64,24 @@ it('rechaza 4 caracteres y falta de confirmación, envía el motivo válido y co
     closedWithoutDataById: 'u1',
     reason: 'Celular roto',
   });
-  await userEvent.click(submit);
+  await user.click(submit);
   await waitFor(() => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
 
 it('no envía un motivo de 501 caracteres ni espacios', async () => {
+  const user = userEvent.setup();
   renderWithQueryClient(<CloseShiftDialog mode="sin-datos" shiftId="s1" onClose={jest.fn()} />);
   const reason = screen.getByLabelText('Motivo del cierre');
   for (const value of [' '.repeat(5), 'a'.repeat(501)]) {
     fireEvent.change(reason, { target: { value } });
-    await userEvent.click(screen.getByRole('button', { name: 'Cerrar sin datos' }));
+    await user.click(screen.getByRole('button', { name: 'Cerrar sin datos' }));
     expect(apiPost).not.toHaveBeenCalled();
     expect(screen.getByRole('alert')).toHaveTextContent('entre 5 y 500');
   }
 });
 
-/** Hace fallar solo la primera llamada a la API que cumpla `match`; el resto sigue como en beforeEach. */
 it('Escape cierra el diálogo de cierre sin datos', async () => {
   const user = userEvent.setup();
   const onClose = jest.fn();

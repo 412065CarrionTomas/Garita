@@ -12,27 +12,31 @@ jest.mock('@/lib/api-client', () => {
   return { ApiError: actual.ApiError, apiGet: jest.fn() };
 });
 /**
- * Recharts no dibuja en jsdom. Las barras se simulan para leer qué relleno recibe cada día: el
- * `shape` de `Bar` se llama con los índices de los dos días del fixture.
+ * Recharts no dibuja en jsdom. Cada `Bar` llama a su `shape` una vez por día que recibe el
+ * `BarChart`; el número de días viaja por contexto, así el mock no guarda estado entre renders.
  */
 jest.mock('recharts', () => {
-  const { createElement: h } = jest.requireActual<typeof React>('react');
+  const { createContext, createElement: h, useContext } = jest.requireActual<typeof React>('react');
+  const DaysContext = createContext(0);
   const Empty = () => null;
-  let mockDays = 0;
   const exported = {
     ResponsiveContainer: ({ children }: { children: React.ReactNode }) => children,
-    BarChart: ({ children, data }: { children: React.ReactNode; data: unknown[] }) => {
-      mockDays = data.length;
-      return h('div', { 'data-testid': 'bar-chart' }, children);
-    },
-    Bar: ({ shape }: { shape: (props: { index: number }) => React.ReactNode }) =>
+    BarChart: ({ children, data }: { children: React.ReactNode; data: unknown[] }) =>
       h(
+        DaysContext.Provider,
+        { value: data.length },
+        h('svg', { 'data-testid': 'bar-chart' }, children),
+      ),
+    Bar: ({ shape }: { shape: (props: { index: number }) => React.ReactNode }) => {
+      const days = useContext(DaysContext);
+      return h(
         'g',
         null,
-        Array.from({ length: mockDays }, (_, index) => h('g', { key: index }, shape({ index }))),
-      ),
+        Array.from({ length: days }, (_, index) => h('g', { key: index }, shape({ index }))),
+      );
+    },
     LineChart: ({ children }: { children: React.ReactNode }) =>
-      h('div', { 'data-testid': 'line-chart' }, children),
+      h('svg', { 'data-testid': 'line-chart' }, children),
     Rectangle: ({ fill }: { fill: string }) => h('rect', { 'data-testid': 'bar', fill }),
   };
   return new Proxy(exported, {
