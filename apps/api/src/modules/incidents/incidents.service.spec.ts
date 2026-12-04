@@ -208,12 +208,12 @@ describe('IncidentsService fotos', () => {
     );
   });
 
-  it('una autorización ya consumida al confirmar responde no encontrado', async () => {
+  it('una autorización vencida o ya usada al confirmar responde conflicto', async () => {
     const { service, db } = setup();
     db.incidentPhotoAuthorization.deleteMany.mockResolvedValueOnce({ count: 0 });
 
     await expect(service.registerPhoto('inc-1', credential, 'pid')).rejects.toThrow(
-      NotFoundException,
+      new ConflictException('La autorización de la foto venció o ya fue usada'),
     );
   });
 

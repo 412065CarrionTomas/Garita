@@ -204,7 +204,8 @@ export class IncidentsService {
             expiresAt: { gt: this.clock.now() },
           },
         });
-        if (consumed.count !== 1) throw new NotFoundException();
+        if (consumed.count !== 1)
+          throw new ConflictException('La autorización de la foto venció o ya fue usada');
         const photo = await transaction.incidentPhoto.create({
           data: { incidentId: incident.id, cloudinaryPublicId: publicId, ...uploaded },
         });
