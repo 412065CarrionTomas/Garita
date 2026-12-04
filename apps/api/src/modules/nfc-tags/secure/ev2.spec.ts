@@ -146,8 +146,9 @@ describe('EV2 ramas de validación y de sesión', () => {
 
   it('cambia la clave de aplicación sin enmascarar, con la versión al final del payload', () => {
     const newKey = Buffer.alloc(16, 1);
+    // Clave anterior no nula: si la rama de la clave 0 enmascarara, el bloque cambiaría.
     const command = Buffer.from(
-      changeKey(0, newKey, 1, 0, state, FACTORY_KEY, Buffer.alloc(0)),
+      changeKey(0, newKey, 1, 0, state, FACTORY_KEY, Buffer.alloc(16, 0xff)),
       'hex',
     );
     const { enc } = sessionKeys(FACTORY_KEY, state);
@@ -158,6 +159,7 @@ describe('EV2 ramas de validación y de sesión', () => {
     );
     // Sin cabecera de 6 bytes (CLA..Lc y número de clave) ni firma de 8 bytes más Le.
     const plain = aesCbc(enc, iv, command.subarray(6, -9), true);
-    expect(plain.subarray(0, 17)).toEqual(Buffer.concat([newKey, Buffer.from([1])]));
+    // Bloque completo de 32 bytes: clave, versión, padding ISO (0x80 y ceros); sin CRC32.
+    expect(plain).toEqual(Buffer.concat([newKey, Buffer.from([1, 0x80]), Buffer.alloc(14)]));
   });
 });
