@@ -7,7 +7,7 @@ import { ReportDetail } from './report-detail';
 
 jest.mock('@/lib/api-client', () => ({ apiGet: jest.fn() }));
 
-const ventanaBase: {
+const baseWindow: {
   id: string;
   shiftId: string;
   roundName: string;
@@ -26,7 +26,7 @@ const ventanaBase: {
   endsAt: '2026-10-01T12:00:00Z',
   status: 'complete',
 };
-const ventana = (overrides: Partial<typeof ventanaBase>) => ({ ...ventanaBase, ...overrides });
+const ventana = (overrides: Partial<typeof baseWindow>) => ({ ...baseWindow, ...overrides });
 
 function detail(items: ReturnType<typeof ventana>[], total = items.length) {
   return { total, page: 1, pageSize: 10, items };

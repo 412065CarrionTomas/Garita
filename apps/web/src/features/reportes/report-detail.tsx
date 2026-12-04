@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
-import { reportDetailResponseSchema } from '@garita/shared';
+import { reportDetailResponseSchema, type RoundWindowStatus } from '@garita/shared';
 import type { z } from 'zod';
 import { apiGet } from '@/lib/api-client';
 import { clockTime, fullDate } from '@/lib/format-date';
@@ -84,9 +84,7 @@ export function ReportDetail({
       width: 200,
       cell: (item) => {
         const state = states[item.status];
-        return (
-          <StatusBadge tone={state?.tone ?? 'neutral'}>{state?.label ?? item.status}</StatusBadge>
-        );
+        return <StatusBadge tone={state.tone}>{state.label}</StatusBadge>;
       },
     },
     {
@@ -167,7 +165,7 @@ export function ReportDetail({
   );
 }
 
-const states: Record<string, { label: string; tone: StatusTone } | undefined> = {
+const states: Record<RoundWindowStatus, { label: string; tone: StatusTone }> = {
   complete: { label: 'Completa', tone: 'success' },
   complete_late: { label: 'Con demora', tone: 'warning' },
   incomplete: { label: 'Incompleta', tone: 'danger' },
