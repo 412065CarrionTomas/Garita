@@ -48,9 +48,11 @@ beforeEach(() => {
 
 const site = (id: string, name: string) => ({ id, name });
 
-/** Etiqueta del sello del predio (hechos/total, o '–' sin ventanas); su nombre accesible trae la descripción. */
-function expectSiteLabel(name: string, label: string) {
-  expect(within(screen.getByRole('button', { name })).getByText(label)).toBeInTheDocument();
+/** Sello del predio: su etiqueta visible (hechos/total, o '–') y su estado en data-state (off, late, normal). */
+function expectSite(name: string, label: string, state: string) {
+  const button = screen.getByRole('button', { name });
+  expect(within(button).getByText(label)).toBeInTheDocument();
+  expect(button).toHaveAttribute('data-state', state);
 }
 
 function renderPage() {
@@ -259,7 +261,7 @@ describe('mapa de la lista', () => {
     jest.mocked(fetch).mockReset();
   });
 
-  it('pinta cada predio con coordenadas y su avance de ventanas; el que no tiene coordenadas no aparece', async () => {
+  it('pinta cada predio con coordenadas, con su estado y sus ventanas; el que no tiene coordenadas no aparece', async () => {
     mockSupervisionApi({
       predios: [
         predio('p1', '-34.60', '-58.40'),
@@ -297,11 +299,11 @@ describe('mapa de la lista', () => {
     });
     renderPage();
     await screen.findByRole('button', { name: 'Depósito Ruta 9: 1 de 3 ventanas completas' });
-    // La etiqueta visible (hechos/total, o "–" sin ventanas) va dentro del botón del predio.
-    expectSiteLabel('Depósito Ruta 9: 1 de 3 ventanas completas', '1/3');
-    expectSiteLabel('Torre Alvear: 2 de 3 ventanas completas', '2/3');
-    expectSiteLabel('Puerto Norte: 0 de 0 ventanas completas', '–');
-    expectSiteLabel('Ribera Sur: 0 de 0 ventanas completas', '–');
+    // Depósito: sin contacto (off); Torre: ventana atrasada (late); Puerto: normal; Ribera: programado, que el mapa pinta como normal.
+    expectSite('Depósito Ruta 9: 1 de 3 ventanas completas', '1/3', 'off');
+    expectSite('Torre Alvear: 2 de 3 ventanas completas', '2/3', 'late');
+    expectSite('Puerto Norte: 0 de 0 ventanas completas', '–', 'normal');
+    expectSite('Ribera Sur: 0 de 0 ventanas completas', '–', 'normal');
     expect(screen.queryByRole('button', { name: /Sin Mapa/ })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Sin Mapa' })).toBeInTheDocument();
   });

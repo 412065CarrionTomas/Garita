@@ -86,6 +86,7 @@ function SiteMarker({
         type="button"
         aria-label={`${site.name}: ${site.description}`}
         aria-pressed={selected}
+        data-state={site.state}
         onClick={() => onSelect?.(site.id)}
         className="absolute bottom-0 left-0 flex -translate-x-1/2 cursor-pointer flex-col items-center"
       >
