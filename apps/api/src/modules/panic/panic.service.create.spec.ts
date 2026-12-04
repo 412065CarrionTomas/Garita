@@ -54,6 +54,7 @@ function setupCreate(
   options: {
     linked?: { alertId: string | null };
     existingBySms?: Record<string, unknown> | null;
+    smsTwin?: Record<string, unknown> | null;
     duplicate?: Record<string, unknown> | null;
     repeated?: { alert: Record<string, unknown> } | null;
     shift?: { assignments: unknown[]; status?: string } | null;
@@ -70,12 +71,13 @@ function setupCreate(
       update: jest.fn().mockResolvedValue({}),
     },
     panicAlert: {
-      // La búsqueda por SMS es la que trae OR; la de alerta activa no.
-      findFirst: jest.fn((args: { where: Record<string, unknown> }) =>
-        Promise.resolve(
-          'OR' in args.where ? (options.existingBySms ?? null) : (options.active ?? null),
-        ),
-      ),
+      // Cada findFirst tiene una forma propia: OR (SMS repetido), channel (gemelo SMS)
+      // y status (alerta activa del turno). Sin discriminar, el gemelo devolvía la activa.
+      findFirst: jest.fn((args: { where: Record<string, unknown> }) => {
+        if ('OR' in args.where) return Promise.resolve(options.existingBySms ?? null);
+        if ('channel' in args.where) return Promise.resolve(options.smsTwin ?? null);
+        return Promise.resolve(options.active ?? null);
+      }),
       findUnique: jest.fn().mockResolvedValue(options.duplicate ?? null),
       findUniqueOrThrow: jest.fn().mockResolvedValue(storedAlert({ id: 'linked-alert' })),
       create: jest.fn().mockResolvedValue(storedAlert({ id: alertId })),
@@ -221,9 +223,13 @@ describe('PanicService.create, ramas de alta y verificación', () => {
 
     await service.create(request, credential);
 
-    expect(tx.panicAlert.update).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'existing-alert' } }),
-    );
+    expect(tx.panicAlert.update).toHaveBeenCalledWith({
+      where: { id: 'existing-alert' },
+      data: expect.objectContaining({
+        activationCount: { increment: 1 },
+        events: { create: expect.objectContaining({ type: 'activation' }) as unknown },
+      }) as unknown,
+    });
     expect(notifications.notifySiteStaff).toHaveBeenCalledTimes(1);
   });
 
