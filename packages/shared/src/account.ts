@@ -84,7 +84,7 @@ export const accountStateResponseSchema = z.object({
 });
 export type AccountStateResponse = z.infer<typeof accountStateResponseSchema>;
 
-/** Error code of the 403 every role gets while the account is suspended (HU-43). */
+/** Error code of the 409 when a guard is added or reactivated while the account is suspended. */
 export const ACCOUNT_SUSPENDED_CODE = 'account_suspended';
 /** Error code of the 409 when a new or reactivated guard would exceed the plan limit. */
 export const GUARD_LIMIT_REACHED_CODE = 'guard_limit_reached';
