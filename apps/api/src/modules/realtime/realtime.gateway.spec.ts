@@ -245,7 +245,6 @@ describe('RealtimeGateway', () => {
 
       expect(siteFindMany).toHaveBeenCalledTimes(1);
       expect(socket.rooms.has('site:site-9')).toBe(true);
-      await gateway.onModuleDestroy();
     });
 
     it('registra el error de un refresco fallido y sigue con el resto de los sockets', async () => {
@@ -269,7 +268,6 @@ describe('RealtimeGateway', () => {
       expect(error).toHaveBeenCalledWith('base caída');
       expect(siteFindMany).toHaveBeenCalledTimes(1);
       expect(healthy.rooms.has('site:site-3')).toBe(true);
-      await gateway.onModuleDestroy();
     });
 
     it('usa un mensaje genérico si el refresco falla con algo que no es un Error', async () => {
@@ -286,7 +284,6 @@ describe('RealtimeGateway', () => {
       await jest.advanceTimersByTimeAsync(60_000);
 
       expect(error).toHaveBeenCalledWith('No se actualizaron las rooms');
-      await gateway.onModuleDestroy();
     });
 
     it('registra conexiones y desconexiones de sockets', async () => {
@@ -312,7 +309,6 @@ describe('RealtimeGateway', () => {
       server.sockets.delete('new');
       (onDisconnect as () => void)();
       expect(debug).toHaveBeenCalledWith({ event: 'realtime.disconnected', activeConnections: 0 });
-      await gateway.onModuleDestroy();
     });
   });
 
@@ -335,7 +331,6 @@ describe('RealtimeGateway', () => {
       expect(Redis).toHaveBeenCalledWith('redis://localhost:6379');
       expect(createAdapter).toHaveBeenCalledWith(publisher, subscriber);
       expect(server.adapter).toBe(adapter);
-      await gateway.onModuleDestroy();
     });
 
     it('espera a que Redis esté listo antes de iniciar el adaptador', async () => {
@@ -352,9 +347,12 @@ describe('RealtimeGateway', () => {
 
       const starting = gateway.afterInit(asServer);
       publisher.emit('ready');
+      // Un setImmediate deja correr todas las microtareas pendientes antes de la comprobación.
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(createAdapter).not.toHaveBeenCalled();
       subscriber.emit('ready');
       await expect(starting).resolves.toBeUndefined();
-      await gateway.onModuleDestroy();
+      expect(createAdapter).toHaveBeenCalledTimes(1);
     });
 
     it('falla si Redis no puede conectarse y registra el error', async () => {
@@ -393,7 +391,6 @@ describe('RealtimeGateway', () => {
 
       expect(error).toHaveBeenCalledWith('publicador caído');
       expect(error).toHaveBeenCalledWith('suscriptor caído');
-      await gateway.onModuleDestroy();
     });
   });
 
