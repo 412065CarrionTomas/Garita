@@ -304,7 +304,7 @@ describe('ReportsService rondas, detalle y pendientes', () => {
           id: 'a4',
           startsAt: at('2026-10-04T06:00:00Z'),
           result: 'started',
-          guard: guard('g2', 'Bruno', 'Paz', 'inactive'),
+          guard: guard('g2', 'Bruno', 'Paz', 'deactivated'),
         },
       ],
     },
@@ -375,17 +375,31 @@ describe('ReportsService rondas, detalle y pendientes', () => {
     expect(report.filters.sites).toEqual([{ id: 's1', name: 'Depósito' }]);
   });
 
-  it('el reporte filtrado por vigilador y por sin asignar no falla', async () => {
+  it('el reporte filtrado por vigilador cuenta solo sus ventanas', async () => {
     const { service } = build();
 
-    await expect(service.report({ ...period, vigilador: 'g1' }, user)).resolves.toMatchObject({
-      timezone: 'UTC',
+    const report = await service.report({ ...period, vigilador: 'g1' }, user);
+
+    expect(report.timezone).toBe('UTC');
+    // Ana tiene w1 (grave) y w4 (leve), ambas completas; el resto del período no entra.
+    expect(report.totals).toMatchObject({
+      complete: 2,
+      validated: 1,
+      leve: 1,
+      evaluated: 2,
+      percentage: 100,
     });
-    await expect(
-      service.report({ ...period, vigilador: 'unassigned' }, user),
-    ).resolves.toMatchObject({
-      timezone: 'UTC',
-    });
+    expect(report.byGuard.map((guard) => guard.id)).toEqual(['g1']);
+  });
+
+  it('el reporte filtrado por sin asignar cuenta solo las ventanas sin vigilador', async () => {
+    const { service } = build();
+
+    const report = await service.report({ ...period, vigilador: 'unassigned' }, user);
+
+    // w2 quedó sin hacer y no tenía vigilador.
+    expect(report.totals).toMatchObject({ not_done: 1, evaluated: 1, percentage: 0 });
+    expect(report.byGuard).toEqual([expect.objectContaining({ id: null, name: 'Sin vigilador' })]);
   });
 
   it('una ventana de un turno que no se encuentra corta el reporte con 404', async () => {
@@ -445,7 +459,10 @@ describe('ReportsService rondas, detalle y pendientes', () => {
       _min: { inReviewSince: at('2026-10-20T10:00:00Z') },
     });
     db.incident.aggregate.mockResolvedValue({ _count: 0, _min: { createdAt: null } });
-    db.notice.aggregate.mockResolvedValue({ _count: 1, _min: {} });
+    db.notice.aggregate.mockResolvedValue({
+      _count: 1,
+      _min: { createdAt: at('2026-10-15T09:00:00Z') },
+    });
     db.shift.aggregate.mockResolvedValue({
       _count: 3,
       _min: { startsAt: at('2026-11-05T08:00:00Z') },
@@ -455,8 +472,22 @@ describe('ReportsService rondas, detalle y pendientes', () => {
 
     expect(pending.inReview).toEqual({ count: 2, oldestAt: '2026-10-20T10:00:00.000Z' });
     expect(pending.incidents).toEqual({ count: 0, oldestAt: null });
-    expect(pending.unsynced).toEqual({ count: 1, oldestAt: null });
+    expect(pending.unsynced).toEqual({ count: 1, oldestAt: '2026-10-15T09:00:00.000Z' });
     expect(pending.unassigned).toEqual({ count: 3, nextAt: '2026-11-05T08:00:00.000Z' });
+    expect(db.notice.aggregate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { siteId: { in: ['s1'] }, kind: 'shift_unsynced', status: 'open' },
+      }),
+    );
+    expect(db.shift.aggregate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          siteId: { in: ['s1'] },
+          status: 'unassigned',
+          startsAt: { gt: new Date('2026-11-01T00:00:00Z') },
+        },
+      }),
+    );
   });
 });
 
@@ -476,16 +507,14 @@ describe('ReportsService.points, desempates y descartes', () => {
       tenantPrisma: {
         company: { findUniqueOrThrow: jest.fn().mockResolvedValue({ timezone: 'UTC' }) },
         site: {
-          findMany: jest
-            .fn()
-            .mockResolvedValue([
-              {
-                id: 's1',
-                name: 'Depósito',
-                clientId: 'cl1',
-                client: { id: 'cl1', name: 'Cliente' },
-              },
-            ]),
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 's1',
+              name: 'Depósito',
+              clientId: 'cl1',
+              client: { id: 'cl1', name: 'Cliente' },
+            },
+          ]),
         },
         checkpointRecord: { groupBy },
         checkpoint: { findMany: checkpointFind },
@@ -507,14 +536,14 @@ describe('ReportsService.points, desempates y descartes', () => {
   it('ordena por proporción, luego por marcados e id, y descarta puntos sin checkpoint', async () => {
     const { service } = pointsWith(
       [
-        { checkpointId: 'p1', _count: { _all: 6 } },
         { checkpointId: 'p2', _count: { _all: 6 } },
+        { checkpointId: 'p1', _count: { _all: 6 } },
         { checkpointId: 'p3', _count: { _all: 8 } },
         { checkpointId: 'p4', _count: { _all: 6 } },
       ],
       [
-        { checkpointId: 'p1', assignmentId: 'a1', _count: { _all: 3 } },
         { checkpointId: 'p2', assignmentId: 'a1', _count: { _all: 3 } },
+        { checkpointId: 'p1', assignmentId: 'a1', _count: { _all: 3 } },
         { checkpointId: 'p3', assignmentId: 'a1', _count: { _all: 4 } },
         { checkpointId: 'p4', assignmentId: 'a1', _count: { _all: 3 } },
         // Sin registros válidos en la primera consulta: el denominador es lo marcado.

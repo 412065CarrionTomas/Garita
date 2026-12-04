@@ -22,7 +22,7 @@ describe('IncidentReportsService.incidents, seguimientos abiertos', () => {
           findUniqueOrThrow: jest.fn().mockResolvedValue({ timezone: 'UTC' }),
         },
         site: { findMany: jest.fn().mockResolvedValue([]) },
-        incident: { findMany, count: jest.fn().mockResolvedValue(0) },
+        incident: { findMany },
       },
     };
     const service = new IncidentReportsService(
@@ -34,7 +34,7 @@ describe('IncidentReportsService.incidents, seguimientos abiertos', () => {
       ),
       { now: () => new Date('2026-11-01T00:00:00Z') },
     );
-    return { service, detailWheres, findMany };
+    return { service, detailWheres };
   }
 
   it('no pide el detalle cuando no hay seguimientos abiertos', async () => {
@@ -68,20 +68,30 @@ describe('IncidentReportsService.incidentDetail, filtros de franja, día y clasi
   const lastWhere = (findMany: jest.Mock) =>
     (findMany.mock.calls.at(-1) as [{ where: Record<string, unknown> }])[0].where;
 
-  it('la franja de 8 a 10 cubre cada día del período en la hora local', async () => {
-    const { service, findMany } = setupDetail();
+  it('la franja de 8 a 10 cubre cada día del período en la hora local de la empresa', async () => {
+    // Buenos Aires está en UTC-3: 8 a 10 locales son 11 a 13 UTC.
+    const { service, findMany } = setupDetail('America/Argentina/Buenos_Aires');
 
     await service.incidentDetail(
       { desde: '2026-10-01', hasta: '2026-11-01', franja: 8, page: 1, pageSize: 10 },
       user,
     );
 
-    expect(lastWhere(findMany).OR).toEqual(
+    // Un rango por cada día de octubre, con trustedAt y con occurredAtDevice: 31 × 2 cláusulas.
+    const or = lastWhere(findMany).OR as unknown[];
+    expect(or).toHaveLength(62);
+    expect(or).toEqual(
       expect.arrayContaining([
         {
           trustedAt: {
-            gte: new Date('2026-10-01T08:00:00Z'),
-            lt: new Date('2026-10-01T10:00:00Z'),
+            gte: new Date('2026-10-01T11:00:00Z'),
+            lt: new Date('2026-10-01T13:00:00Z'),
+          },
+        },
+        {
+          trustedAt: {
+            gte: new Date('2026-10-31T11:00:00Z'),
+            lt: new Date('2026-10-31T13:00:00Z'),
           },
         },
       ]),
@@ -113,13 +123,30 @@ describe('IncidentReportsService.incidentDetail, filtros de franja, día y clasi
   it('el día de la semana elige solo sus fechas dentro del período', async () => {
     const { service, findMany } = setupDetail();
 
-    // 0 = lunes: en octubre de 2026 caen el 5, 12, 19 y 26.
+    // 3 = jueves: en octubre de 2026 caen el 1, 8, 15, 22 y 29 (cinco, no cuatro).
     await service.incidentDetail(
-      { desde: '2026-10-01', hasta: '2026-11-01', dia: 0, page: 1, pageSize: 10 },
+      { desde: '2026-10-01', hasta: '2026-11-01', dia: 3, page: 1, pageSize: 10 },
       user,
     );
 
-    expect(lastWhere(findMany).OR).toHaveLength(8);
+    const or = lastWhere(findMany).OR as unknown[];
+    expect(or).toHaveLength(10);
+    expect(or).toEqual(
+      expect.arrayContaining([
+        {
+          trustedAt: {
+            gte: new Date('2026-10-01T00:00:00Z'),
+            lt: new Date('2026-10-02T00:00:00Z'),
+          },
+        },
+        {
+          trustedAt: {
+            gte: new Date('2026-10-29T00:00:00Z'),
+            lt: new Date('2026-10-30T00:00:00Z'),
+          },
+        },
+      ]),
+    );
   });
 
   it('un día de la semana sin fechas en el período no devuelve incidentes', async () => {
@@ -160,11 +187,11 @@ describe('IncidentReportsService.incidentDetail, filtros de franja, día y clasi
   });
 });
 
-function setupDetail() {
+function setupDetail(timezone = 'UTC') {
   const findMany = jest.fn().mockResolvedValue([]);
   const prisma = {
     tenantPrisma: {
-      company: { findUniqueOrThrow: jest.fn().mockResolvedValue({ timezone: 'UTC' }) },
+      company: { findUniqueOrThrow: jest.fn().mockResolvedValue({ timezone }) },
       site: { findMany: jest.fn().mockResolvedValue([]) },
       incident: { findMany, count: jest.fn().mockResolvedValue(0) },
     },
