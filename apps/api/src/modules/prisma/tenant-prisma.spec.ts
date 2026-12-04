@@ -440,6 +440,17 @@ describe('bloqueo de SQL crudo', () => {
     ).toThrow('SQL crudo');
     expect(tx.$queryRawUnsafe).not.toHaveBeenCalled();
   });
+
+  it('deja pasar el argumento de una transacción que no es una función', () => {
+    const client = createTenantPrismaClient(
+      {
+        $extends: (config: object) => ({ ...config, $transaction: (arg: unknown) => arg }),
+      } as unknown as PrismaClient,
+      { user: undefined } as never,
+    ) as unknown as { $transaction: (arg: unknown) => unknown };
+
+    expect(client.$transaction(['consulta-1', 'consulta-2'])).toEqual(['consulta-1', 'consulta-2']);
+  });
 });
 
 describe('aislamiento del portal por cliente', () => {
@@ -685,7 +696,7 @@ describe('ramas del aislamiento tenant', () => {
     );
   });
 
-  it('aplica el tenant a creaciones masivas, descarta lo que no es objeto y no toca modelos ajenos', () => {
+  it('aplica el tenant a creaciones masivas, conserva lo que no es objeto y no toca modelos ajenos', () => {
     expect(scopeArgs('Client', 'createMany', { data: ['raw', { name: 'x' }] }, 'norte')).toEqual({
       data: ['raw', { name: 'x', companyId: 'norte' }],
     });
@@ -837,20 +848,6 @@ describe('ramas del aislamiento tenant', () => {
       await expect(
         run({ model: 'Invitation', operation: 'update', args: 'sin-objeto', query: passThrough }),
       ).resolves.toBe('sin-objeto');
-    });
-
-    it('deja pasar el argumento de una transacción que no es una función', () => {
-      const client = createTenantPrismaClient(
-        {
-          $extends: (config: object) => ({ ...config, $transaction: (arg: unknown) => arg }),
-        } as unknown as PrismaClient,
-        { user: supervisor } as never,
-      ) as unknown as { $transaction: (arg: unknown) => unknown };
-
-      expect(client.$transaction(['consulta-1', 'consulta-2'])).toEqual([
-        'consulta-1',
-        'consulta-2',
-      ]);
     });
   });
 });
