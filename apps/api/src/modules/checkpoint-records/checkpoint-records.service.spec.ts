@@ -861,7 +861,7 @@ describe('CheckpointRecordsService', () => {
         {
           status: 'active',
           kind: 'basic',
-          checkpoint: { id: 'cp-1', siteId: 'site-1', status: 'retired' },
+          checkpoint: { id: 'cp-1', siteId: 'site-1', status: 'inactive' },
         },
       ],
     ])('rechaza con tag_not_associated si la etiqueta NFC está %s', async (_label, tag) => {
