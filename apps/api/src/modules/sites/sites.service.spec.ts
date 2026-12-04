@@ -847,6 +847,22 @@ describe('SitesService ramas de clientes, predios y supervisores', () => {
     expect(result).toEqual([{ userId: 'u1' }, { userId: 'u2' }]);
   });
 
+  it('devuelve al reemplazar solo los campos de supervisor, sin datos privados del usuario', async () => {
+    const findMany = jest.fn().mockResolvedValue([]);
+    const { service, db } = setup({
+      site: { findFirst: jest.fn().mockResolvedValue({ id: 'site', companyId: 'c1' }) },
+      siteSupervisor: { createMany: jest.fn(), findMany },
+    });
+    db.user.findMany.mockResolvedValueOnce([{ id: 'u1' }]);
+
+    await service.replaceSupervisors('site', ['u1']);
+
+    expect(findMany).toHaveBeenCalledWith({
+      where: { siteId: 'site' },
+      include: { user: { select: { id: true, firstName: true, lastName: true, status: true } } },
+    });
+  });
+
   it('consulta los supervisores activos del predio', async () => {
     const findMany = jest.fn().mockResolvedValue([{ userId: 'u1' }]);
     const { service } = setup({ siteSupervisor: { findMany } });

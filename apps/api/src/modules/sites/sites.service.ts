@@ -681,7 +681,10 @@ export class SitesService {
         supervisorIds: uniqueUserIds,
         reason: 'asignación de supervisores reemplazada',
       });
-      return tx.siteSupervisor.findMany({ where: { siteId }, include: { user: true } });
+      return tx.siteSupervisor.findMany({
+        where: { siteId },
+        include: { user: { select: SUPERVISOR_FIELDS } },
+      });
     });
   }
 
