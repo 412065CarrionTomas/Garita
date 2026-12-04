@@ -221,14 +221,14 @@ describe('GuardLayout', () => {
     expect(jest.mocked(createDefaultFieldRepository).mock.calls.length).toBeGreaterThan(before);
   });
 
-  it('si la revisión del turno falla, muestra el encabezado y no reconcilia ni registra el pánico bloqueado', async () => {
+  it('si la revisión del turno falla, muestra el encabezado, registra el pánico bloqueado fallido y no reconcilia', async () => {
     mockPathname = '/recorridos';
     jest.mocked(getRunningPanicShift).mockRejectedValueOnce(new Error('sin base'));
     const view = await render(<GuardLayout />);
     await act(async () => undefined);
     expect(elementsOf(view, 'guard-header')).toHaveLength(1);
+    expect(recordLockedPanicFailure).toHaveBeenCalledTimes(1);
     expect(reconcilePanicNotification).not.toHaveBeenCalled();
-    expect(recordLockedPanicFailure).not.toHaveBeenCalled();
   });
 
   it('pide reconciliar el aviso de pánico cuando la revisión del turno termina', async () => {
