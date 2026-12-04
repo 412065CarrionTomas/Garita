@@ -109,6 +109,10 @@ function setup(overrides: Overrides = {}) {
   return { service, db, resources, firebase, users, systemUser };
 }
 describe('SitesService audit regressions', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it('pagina clientes buscando cada palabra y no ordena por predios al supervisor', async () => {
     const { service, db } = setup();
     db.client.count.mockResolvedValueOnce(14).mockResolvedValueOnce(3);
@@ -585,6 +589,24 @@ describe('SitesService ramas de clientes, predios y supervisores', () => {
         error: 'sin red',
       }),
     );
+  });
+
+  it('reactiva cliente y predios, y restaura el acceso del contacto', async () => {
+    const { service, db, users } = setup();
+    db.user.findFirst.mockResolvedValueOnce({
+      id: 'u9',
+      email: 'old@example.invalid',
+      firebaseUid: 'f9',
+    });
+
+    const client = await service.reactivateClient('client', 'admin');
+
+    expect(client.access).toBe('restored');
+    expect(db.site.updateMany).toHaveBeenCalledWith({
+      where: { clientId: 'client' },
+      data: { status: 'active' },
+    });
+    expect(users.reactivate).toHaveBeenCalledWith('u9', 'admin');
   });
 
   it('informa que el acceso no se restauró si el cliente no tiene contacto', async () => {
